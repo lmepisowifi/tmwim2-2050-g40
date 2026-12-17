@@ -338,7 +338,7 @@
         var sta = STATIONS.find(function (s) { return staKey(s) === selectedMac; });
         var macDisp = sta ? sta.mac : macraw;
 
-        if (!confirm('Disconnect client ' + macDisp + ' on ' + bandLabel(iface) + ' (' + iface + ')?\n\nThe device will be kicked off the WiFi.')) {
+        if (!(await lmeConfirm('Disconnect client ' + macDisp + ' on ' + bandLabel(iface) + ' (' + iface + ')?\n\nThe device will be kicked off the WiFi.', {title:'Disconnect client', okText:'Disconnect', danger:true}))) {
             return;
         }
 

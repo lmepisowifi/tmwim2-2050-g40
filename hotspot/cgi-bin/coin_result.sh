@@ -27,6 +27,69 @@ USERS_FILE="${USERS_FILE:-/lmepisowifi/hotspot_data/users.txt}"
 # --- 2c. WiFi Rates expiry/validity bucket tracking (see ratevalidity.sh) ---
 [ -f /lmepisowifi/hotspot/ratevalidity.sh ] && . /lmepisowifi/hotspot/ratevalidity.sh
 
+# --- 2d. Data-based rates (spec DATA_RATES_SPEC.md 8.3; issue #24 T2) ---
+# ratevalidity.sh loads datalib.sh (grant_data, _fmt_bytes) when it is installed. With no data rate none of the code below runs a new command.
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+# Same test as lmehspt.sh's _rates_have_peso: a rate list is "enabled" when at least one token has pesos > 0 (GOAL.md 2). Shell only, no fork.
+_rates_on() {
+    local _rt _rp
+    for _rt in $1; do
+        _rp=${_rt%%:*}
+        case "$_rp" in ''|*[!0-9.]*) continue ;; esac
+        case "$_rp" in *[1-9]*) return 0 ;; esac
+    done
+    return 1
+}
+# The greedy calculation, largest denomination first (spec 5.1.3). _greedy KIND RATES PESOS prints "TOTAL LEFTOVER EXP VALID":
+#   time: minutes, pesos, expiring minutes, summed validity minutes   (this is the awk this file has always had, kept as it was)
+#   data: BYTES, pesos, expiring BYTES, summed validity SECONDS       (MB -> bytes as int(mb*1000000+0.5) per tier, all in awk: D-7, S1-9)
+# coin.sh carries an identical copy (each CGI keeps its own helpers); files/C/harness_t2_coin_result.sh checks that the two are the same text.
+_greedy() {
+    printf '%s %s\n' "$2" "$3" | $BB awk -v kind="$1" '
+    {
+        amt=$NF; n=NF-1
+        for(i=1;i<=n;i++){split($i,a,":");pesos[i]=a[1]+0;mins[i]=a[2]+0;vals[i]=a[3]+0}
+        for(i=1;i<n;i++) for(j=i+1;j<=n;j++)
+            if(pesos[j]>pesos[i]){
+                tp=pesos[i];pesos[i]=pesos[j];pesos[j]=tp
+                tm=mins[i]; mins[i]=mins[j]; mins[j]=tm
+                tv=vals[i]; vals[i]=vals[j]; vals[j]=tv
+            }
+        rem=amt+0; total=0; expmins=0; totval=0
+        if(kind=="data"){
+            for(i=1;i<=n;i++){
+                b=int(mins[i]*1000000+0.5)
+                if(pesos[i]>0 && b>0){
+                    c=int(rem/pesos[i])
+                    if(c>0){
+                        total+=c*b; rem-=c*pesos[i]
+                        if(vals[i]>0){ expmins+=c*b; totval+=c*vals[i] }
+                    }
+                }
+            }
+            printf "%.0f %.0f %.0f %.0f\n", total, rem, expmins, totval*60
+            exit
+        }
+        for(i=1;i<=n;i++) if(pesos[i]>0){
+            c=int(rem/pesos[i])
+            if(c>0){
+                total+=c*mins[i]; rem-=c*pesos[i]
+                if(vals[i]>0){
+                    expmins+=c*mins[i]
+                    totval+=c*vals[i]
+                }
+            }
+        }
+        print total, rem, expmins, totval
+    }'
+}
+DATA_ON=0; TIME_ON=0
+_rates_on "$DATA_RATES" && DATA_ON=1
+[ "$DATA_ON" = 1 ] && _rates_on "$COIN_RATES" && TIME_ON=1
+# Reply suffix of the early replies below; empty unless a data rate exists (A-17: a time-only install answers byte for byte as before).
+_DSUF=""; [ "$DATA_ON" = 1 ] && _DSUF=',"data_bytes":0'
+
 # --- 3. Define response and processing helpers ---
 _err() { printf '{"error":"%s"}\n' "$1"; exit 0; }
 _ok()  { printf '%s\n' "$1";           exit 0; }
@@ -312,12 +375,13 @@ if [ "$RECOVER" = "1" ]; then
     if [ -f "$RESULT_PATH" ]; then
         PREV_MIN=$(awk '{print $2}' "$RESULT_PATH")
         _clear_pending "$SID"   # already credited → mirror no longer needed
-        _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true,\"recovered\":true}"
+        _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+        _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true,\"recovered\":true${_PB}}"
     fi
 
     CLIENT_MAC="$RECOVER_MAC"
     # A recovery with no coins is meaningless — nothing to restore.
-    [ "${AMOUNT:-0}" -gt 0 ] || { _clear_pending "$SID"; _ok '{"ok":true,"amount":0,"minutes":0,"recovered":true}'; }
+    [ "${AMOUNT:-0}" -gt 0 ] || { _clear_pending "$SID"; _ok "{\"ok\":true,\"amount\":0,\"minutes\":0,\"recovered\":true${_DSUF}}"; }
 else
     # ── NORMAL END-OF-SESSION PATH ──────────────────────────────────────
     # --- Guard 3: Verify PSK-based signature ---
@@ -329,7 +393,8 @@ else
     if [ -f "$RESULT_PATH" ]; then
         PREV_MIN=$(awk '{print $2}' "$RESULT_PATH")
         _clear_pending "$SID"
-        _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true}"
+        _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+        _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true${_PB}}"
     fi
 
     # --- Guard 4: Reject stale replays ---
@@ -376,10 +441,10 @@ if [ "${AMOUNT:-0}" -eq 0 ]; then
             fi
         fi
 
-        printf '0 0\n' > "$RESULT_PATH"
+        if [ "$DATA_ON" = 1 ]; then printf '0 0 0 grant\n' > "$RESULT_PATH"; else printf '0 0\n' > "$RESULT_PATH"; fi
         rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PATH}.rem" "/tmp/coin_lock_${CALL_NODE}"
         _clear_pending "$SID"
-        _ok '{"ok":true,"amount":0,"minutes":0}'
+        _ok "{\"ok\":true,\"amount\":0,\"minutes\":0${_DSUF}}"
     fi
     # else: fall through — the banked balance gets folded and evaluated
     # against the rate tiers below, same as any other top-up.
@@ -424,6 +489,22 @@ BANK_AFTER=$(printf '%s' "$_MB" | awk '{print $2}')
 EXP_MINUTES=$(printf '%s' "$_MB" | awk '{print $3}')
 VALID_MINUTES=$(printf '%s' "$_MB" | awk '{print $4}')
 
+# ---- Which rate types exist decides what this session buys (spec 8.3, A-17 to A-20) ----
+#   time only (or neither): the path above, unchanged.
+#   data only:  the same fold over DATA_RATES; the grant is grant_data (datalib.sh) below.
+#   both:       grant NOTHING. The whole total stays banked, the .result marker says "choose", and the customer picks time or data
+#               through coin.sh's convert, which runs the greedy once on the full amount (A-20).
+MODE=grant; DBYTES=0; DEXP=0; DVALID=0; DATA_GRANTED=0; DATA_NOTE=""
+if [ "$DATA_ON" = 1 ]; then
+    if [ "$TIME_ON" = 1 ]; then
+        MODE=choose; MINUTES=0; EXP_MINUTES=0; VALID_MINUTES=0; BANK_AFTER=$TOTAL_FOR_TIME
+    else
+        set -- $(_greedy data "$DATA_RATES" "$TOTAL_FOR_TIME")
+        DBYTES=${1:-0}; BANK_AFTER=${2:-$TOTAL_FOR_TIME}; DEXP=${3:-0}; DVALID=${4:-0}
+        MINUTES=0; EXP_MINUTES=0; VALID_MINUTES=0
+    fi
+fi
+
 # Whatever's left over (0 once TOTAL_FOR_TIME exactly covers whole tiers)
 # REPLACES the pre-top-up balance rather than adding to it — BANKED was
 # already folded into TOTAL_FOR_TIME above, so re-adding it here would
@@ -440,6 +521,7 @@ _bank_set "$CLIENT_MAC" "$BANK_AFTER"
 # "₱1" reported for a sale that actually took ₱2 (₱1 banked + ₱1 just
 # inserted) to reach the rate.
 CONSUMED=$(( TOTAL_FOR_TIME - BANK_AFTER ))
+[ "$MODE" = choose ] && CONSUMED=$TOTAL_FOR_TIME   # A-18: in choose mode the marker's first field is the banked total
 
 # --- Grant or extend session (3-COLUMN AWARE) ---
 if [ "${MINUTES:-0}" -gt 0 ]; then
@@ -450,6 +532,9 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
     SECS=$(( MINUTES * 60 ))
     EXISTING=$(grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | head -1)
     PAUSED=$(grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | head -1)
+    # A customer who is running DATA keeps running data: a time purchase is balance-only (A-19, D-8). Only reachable when a data session exists.
+    BALANCE_ONLY=0
+    [ -s "$DATA_ACTIVE_FILE" ] && [ -z "$EXISTING" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null && BALANCE_ONLY=1
 
     if [ -n "$EXISTING" ]; then
         OLD_EXP=$(printf '%s' "$EXISTING" | awk '{print $2}')
@@ -467,6 +552,21 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
         printf '%s %s %s\n' "$CLIENT_MAC" "$NEW_EXP" "$NEW_TOTAL" >> "${SESSION_FILE}.tmp"
         mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
         chmod 600 "$SESSION_FILE" 2>/dev/null
+    elif [ "$BALANCE_ONLY" = 1 ]; then
+        # No SESSION_FILE row, no firewall rule: the time goes onto the PAUSED row (or creates one) and stays frozen (spec 8.3 rule 3).
+        PAUSED_REM=0; PAUSED_TOT=0
+        if [ -n "$PAUSED" ]; then
+            PAUSED_REM=$(printf '%s' "$PAUSED" | awk '{print $3+0}')
+            PAUSED_TOT=$(printf '%s' "$PAUSED" | awk '{print $4+0}')
+            [ "$PAUSED_TOT" -ge "$PAUSED_REM" ] || PAUSED_TOT=$PAUSED_REM
+        fi
+        SECS=$(( SECS + PAUSED_REM ))
+        NEW_TOTAL=$(( PAUSED_TOT + (MINUTES * 60) ))
+        NEW_EXP=$(( NOW + SECS ))
+        if _users_file_stage_excl "$CLIENT_MAC"; then
+            printf '%s paused %s %s %s\n' "$CLIENT_MAC" "$SECS" "$NEW_TOTAL" "$(_fmt_secs "$SECS")" >> "${USERS_FILE}.tmp"
+            _users_file_commit
+        fi
     else
         # Correctly stack coin time onto paused sessions
         if [ -n "$PAUSED" ]; then
@@ -489,7 +589,7 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
 
     # Immediately write state to persistent Flash database as 'active'
     N_REMAIN=$(( NEW_EXP - NOW ))
-    if _users_file_stage_excl "$CLIENT_MAC"; then
+    if [ "$BALANCE_ONLY" != 1 ] && _users_file_stage_excl "$CLIENT_MAC"; then
         printf '%s active %s %s %s\n' "$CLIENT_MAC" "$N_REMAIN" "$NEW_TOTAL" "$(_fmt_secs "$N_REMAIN")" >> "${USERS_FILE}.tmp"
         _users_file_commit
     fi
@@ -501,8 +601,79 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
     # see ratevalidity.sh. A purchase with no validity at all (the common
     # case for existing/legacy rates) leaves the bucket untouched beyond
     # resolving whatever was already there.
-    rv_grant "$CLIENT_MAC" "$(( ${EXP_MINUTES:-0} * 60 ))" "$(( ${VALID_MINUTES:-0} * 60 ))" "$NOW"
+    _RV_MODE=""; [ "$BALANCE_ONLY" = 1 ] && _RV_MODE=frozen
+    rv_grant "$CLIENT_MAC" "$(( ${EXP_MINUTES:-0} * 60 ))" "$(( ${VALID_MINUTES:-0} * 60 ))" "$NOW" $_RV_MODE
 fi
+
+# LASTMODE=time (spec 1.2 rule 6, 6.4.4 path A step 5, S6-8): a TIME session starts while this MAC holds a DATA_FILE row, so the customer now runs time and
+# a later Resume must pick time first. Field 4 of that one row only; REMAIN and TOTAL are written back as read. Best effort: a short DATA_LOCK wait (1 s), the
+# guarded stage and commit of datalib.sh, and any failure is logged and NEVER blocks the grant. No row, no file, no library: it returns at once, no fork.
+_cr_lastmode_time() {
+    [ -s "$DATA_FILE" ] || return 0
+    $BB grep -q "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null || return 0
+    type data_lock >/dev/null 2>&1 && type _data_file_stage_excl >/dev/null 2>&1 && type _data_file_commit >/dev/null 2>&1 || return 0
+    local _lr
+    if ! data_lock 10; then
+        logger -t lastmode "DATA_LOCK busy: LASTMODE of $CLIENT_MAC left as it was" 2>/dev/null
+        return 0
+    fi
+    _lr=$($BB grep "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null | $BB head -1)
+    set -- $_lr
+    if [ -n "$1" ] && [ "${4:-}" != time ]; then
+        if _data_file_stage_excl "$CLIENT_MAC"; then
+            printf '%s %s %s time\n' "$1" "${2:-0}" "${3:-0}" >> "${DATA_FILE}.tmp"
+            _data_file_commit
+        else
+            logger -t lastmode "DATA_FILE could not be staged: LASTMODE of $CLIENT_MAC left as it was" 2>/dev/null
+        fi
+    fi
+    data_unlock
+    return 0
+}
+# A time purchase that starts or extends a LIVE session while the customer holds a data row (a data rate removed later, or a leftover balance): time is now the
+# mode it runs (spec 1.2 rule 6). A balance-only purchase (the customer runs data) leaves LASTMODE alone.
+[ "${MINUTES:-0}" -gt 0 ] && [ "${BALANCE_ONLY:-0}" != 1 ] && _cr_lastmode_time
+
+# --- Data grant (spec 8.3 rules 4 and 5; A-19). Only when a data rate exists and the greedy reached a tier. ---
+# grant_data (datalib.sh) credits, merges the expiring bucket (rvd_grant) and, for RESUME, starts the session. RESUME unless the customer is
+# running TIME: then the purchase is balance-only and the running mode is never changed under them (A-19, D-8).
+case "$DBYTES" in 0|'') ;; *)
+    $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
+    $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
+    $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+    _GM=RESUME
+    $BB grep -q "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null && _GM=BALANCE_ONLY
+    # Hold DATA_LOCK around the grant with a BOUNDED wait (5 s). datalib's contract: a caller that holds it keeps it throughout and the rvd_* calls
+    # inside grant_data then do not wait for it. Without this, rvd_resolve's own unbounded data_lock could keep this CGI, and the session _lock it
+    # holds, waiting up to the 30 s failsafe. Lock order: _lock, then DATA_LOCK (spec 8.3 rule 4).
+    _GOT=0; DATA_GRANT_REASON=""
+    if type grant_data >/dev/null 2>&1 && type data_lock >/dev/null 2>&1; then
+        if data_lock "${DATA_CGI_POLLS:-50}"; then
+            grant_data "$CLIENT_MAC" "$DBYTES" "$DEXP" "$DVALID" "$_GM" && _GOT=1
+            data_unlock
+        else
+            DATA_GRANT_REASON=lock
+        fi
+    fi
+    if [ "$_GOT" = 1 ]; then
+        DATA_GRANTED=1
+        [ "$_GM" = BALANCE_ONLY ] && DATA_NOTE=balance_only
+    else
+        case "${DATA_GRANT_REASON:-}" in
+            no_class|whitelisted|rules)
+                # credited and PAUSED: the coins are spent on a real balance the customer can resume from the portal (spec 6.4.4 path D)
+                DATA_GRANTED=1; DATA_NOTE="${DATA_GRANT_REASON}" ;;
+            *)
+                # NOTHING was credited: give the coins back and let the NodeMCU retry. Its session file and non-volatile mirror are untouched,
+                # so a retry starts from the same state (the sketch keeps the result queued and retries it: every 5 s for its first
+                # attempts, then every 20 s, for up to 10 minutes; "try_again" is not a final refusal, so it does not drop the result).
+                _bank_set "$CLIENT_MAC" "$BANKED"
+                logger -t coin_result "grant_data failed (${DATA_GRANT_REASON:-no_lib}): coins returned, NodeMCU will retry" 2>/dev/null
+                _unlock
+                _err "try_again" ;;
+        esac
+    fi ;;
+esac
 _unlock
 
 # --- Income tracking + coin-sale notification ----------------------------
@@ -535,6 +706,8 @@ if [ "${AMOUNT:-0}" -gt 0 ]; then
         # Active sessions count (includes this session, already written)
         _ACTIVE=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null)
         [ -n "$_ACTIVE" ] || _ACTIVE=0
+        # running data sessions are active users too (spec 8.1 #15, 8.3 rule 8); no data session, no extra fork
+        if [ -s "$DATA_ACTIVE_FILE" ]; then _DA=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null); case "$_DA" in ''|*[!0-9]*) ;; *) _ACTIVE=$(( _ACTIVE + _DA )) ;; esac; fi
 
         # NTP-synced system time
         _DT=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)
@@ -553,6 +726,31 @@ if [ "${AMOUNT:-0}" -gt 0 ]; then
             yearlyamt "${_I_Y:-0}" \
             date "$_DT")
         N_EVT="new_sale"
+    elif [ "$DATA_GRANTED" = 1 ] && [ -n "${TPL_DATA_NEW_SALE:-}" ]; then
+        # Data sale: its own text (TPL_DATA_NEW_SALE, notify_templates.sh). Revenue is recorded once, above, at insertion (8.3 rule 8).
+        _INCOME=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
+        _I_D=$(printf '%s' "$_INCOME" | awk -F'"daily":'   '{split($2,a,"[,}]"); print a[1]+0}')
+        _I_M=$(printf '%s' "$_INCOME" | awk -F'"monthly":' '{split($2,a,"[,}]"); print a[1]+0}')
+        _I_Y=$(printf '%s' "$_INCOME" | awk -F'"yearly":'  '{split($2,a,"[,}]"); print a[1]+0}')
+        _DAa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _DAb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)   # a missing file prints nothing: default each to 0
+        _ACTIVE=$(( ${_DAa:-0} + ${_DAb:-0} ))
+        _DAF="$DATA_ACTIVE_FILE"; [ -f "$_DAF" ] || _DAF=/dev/null     # a missing file would stop awk (BusyBox: fatal), and the number would read 0
+        _DFF="$DATA_FILE"; [ -f "$_DFF" ] || _DFF=/dev/null
+        _DRM=$($BB awk -v m="$CLIENT_MAC" 'FILENAME == ARGV[1] { if ($1 == m) { r = $5; f = 1 } next } !f && $1 == m { r = $2 } END { printf "%.0f", r + 0 }' "$_DAF" "$_DFF" 2>/dev/null)
+        _DTT=$($BB awk -v m="$CLIENT_MAC" '$1 == m { printf "%.0f", $3; exit }' "$DATA_FILE" 2>/dev/null)
+        N_MSG=$(tpl_render "$TPL_DATA_NEW_SALE" \
+            addeddata "$(_fmt_bytes "$DBYTES")" \
+            totaldata "$(_fmt_bytes "${_DTT:-0}")" \
+            remainingdata "$(_fmt_bytes "${_DRM:-0}")" \
+            insertcoinamt "$CONSUMED" \
+            mac "$CLIENT_MAC" \
+            nodemcu "$(_node_label "$CALL_NODE")" \
+            activeusrcount "${_ACTIVE:-0}" \
+            dailyamt "${_I_D:-0}" \
+            monthlyamt "${_I_M:-0}" \
+            yearlyamt "${_I_Y:-0}" \
+            date "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)")
+        N_EVT="new_sale"
     else
         N_MSG=$(tpl_render "$TPL_COINS_INSERTED" insertcoinamt "$AMOUNT" mac "$CLIENT_MAC" nodemcu "$(_node_label "$CALL_NODE")")
         N_EVT="coins_inserted"
@@ -561,11 +759,18 @@ if [ "${AMOUNT:-0}" -gt 0 ]; then
 fi
 # -------------------------------------------------------------------------
 
-printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"
+# AMOUNT MINUTES BYTES MODE (A-18). A time-only install keeps the two-field marker exactly as before; coin.sh reads a missing field as 0 / grant.
+if [ "$DATA_ON" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
 rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PATH}.rem" "/tmp/coin_lock_${CALL_NODE}"
 _clear_pending "$SID"   # coins credited → drop the non-volatile crash mirror
 
-if [ "$RECOVER" = "1" ]; then
-    _ok "{\"ok\":true,\"amount\":${AMOUNT},\"minutes\":${MINUTES},\"banked\":${BANK_AFTER:-0},\"recovered\":true}"
+# Only with a data rate: the bytes granted, and "choose" when both types exist and nothing was granted (spec 2.3). "ok":true stays (A-22).
+_DREPLY=""
+if [ "$DATA_ON" = 1 ]; then
+    _DREPLY=",\"data_bytes\":${DBYTES:-0}"
+    [ "$MODE" = choose ] && _DREPLY="${_DREPLY},\"choose\":true"
 fi
-_ok "{\"ok\":true,\"amount\":${AMOUNT},\"minutes\":${MINUTES},\"banked\":${BANK_AFTER:-0}}"
+if [ "$RECOVER" = "1" ]; then
+    _ok "{\"ok\":true,\"amount\":${AMOUNT},\"minutes\":${MINUTES},\"banked\":${BANK_AFTER:-0},\"recovered\":true${_DREPLY}}"
+fi
+_ok "{\"ok\":true,\"amount\":${AMOUNT},\"minutes\":${MINUTES},\"banked\":${BANK_AFTER:-0}${_DREPLY}}"

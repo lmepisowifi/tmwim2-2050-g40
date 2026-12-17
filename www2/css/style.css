@@ -102,6 +102,7 @@
 
     /* status text / fills: pastel-on-dark -> deeper shades readable on light */
     --lme-ok: #1a7f37;
+    --lme-port-up: #4d7c0f;   /* LAN port tile, link up (dark-mode fallback lives in index.html) */
     --lme-warn: #9a6700;
     --lme-orange: #bc4c00;
     --lme-danger: #cf222e;

@@ -20,6 +20,12 @@
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
         .field-hint{ font-size:11.5px;color:var(--text-secondary);margin-top:3px; }
+        /* ── Hardware NAT warning (same look as the warn-banner of hotspot-ifaces.html) ── */
+        .hwnat-warn{
+            display:none; margin-bottom:12px; padding:10px 14px; border-radius:6px;
+            font-size:12.5px; color:var(--lme-warn, #ffb74d);
+            background:rgba(255,152,0,.1); border:1px solid rgba(255,152,0,.3);
+        }
         /* ── Coin rate entries ── */
         .coin-rate-entry{
             position:relative;
@@ -82,24 +88,53 @@
         .add-rate-btn{ background:none;border:1px dashed var(--border-color);color:var(--text-secondary);border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;width:100%;margin-top:4px;transition:border-color .18s,color .18s; }
         .add-rate-btn:hover{ border-color:var(--lme-border-strong, #888);color:var(--text-primary); }
         .empty-state{ color:var(--text-secondary);font-size:13px;text-align:center;padding:14px 0; }
+
+        /* ── Time | Data tab bar (own classes: style.css restyles .nav-link for the top menu) ── */
+        .rate-tabs{ display:flex; margin-bottom:14px; border-bottom:1px solid var(--border-color); }
+        .rate-tab{
+            flex:1 1 0; min-height:42px; margin:0; padding:0 12px;
+            background:none; border:0; border-bottom:3px solid transparent; border-radius:0;
+            color:var(--text-secondary); font-family:inherit; font-size:13px; font-weight:700;
+            text-transform:uppercase; letter-spacing:.06em; cursor:pointer;
+            transition:color .15s, border-color .15s;
+        }
+        .rate-tab:hover{ color:var(--text-primary); }
+        .rate-tab[aria-selected="true"]{ color:var(--text-primary); border-bottom-color:var(--accent-color); }
+        .rate-tab:focus-visible{ outline:2px solid var(--accent-color); outline-offset:-3px; }
+        .rate-panel[hidden]{ display:none; }
     </style>
 </head>
 <body>
 <div id="overlay"><div id="overlay-blur"></div><div id="overlay-msg"><div id="overlay-spinner"></div><span id="overlay-text"></span></div></div>
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:640px;">
 
-    <!-- ═══ WiFi Rates ═══ -->
+    <!-- Export / Import cover BOTH lists: one .txt with a "# time" block and a "# data" block -->
+    <div class="d-flex align-items-center justify-content-end gap-2 mb-2">
+        <span class="field-hint me-auto" style="margin-top:0;">Export / Import include the time and the data rates.</span>
+        <button class="btn btn-sm btn-outline-secondary" onclick="exportRates()">Export</button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('rates-import-file-input').click()">Import</button>
+        <input type="file" id="rates-import-file-input" accept=".txt" style="display:none;" onchange="handleImportRatesFile(this)">
+    </div>
+
+    <!-- Hardware NAT warning: about data usage and speed limits, so it sits above the tabs and shows on both -->
+    <div class="hwnat-warn" id="hwnat-warn" role="alert"></div>
+
+    <!-- One tab per internet type. Both editors stay in the page (only hidden), so unsaved edits
+         survive a switch; each list still saves on its own button. -->
+    <div class="rate-tabs" id="rate-tabs" role="tablist" aria-label="Internet type">
+        <button type="button" class="rate-tab" id="tab-time" role="tab" aria-controls="panel-time" aria-selected="true" onclick="showRateTab('time')">Time</button>
+        <button type="button" class="rate-tab" id="tab-data" role="tab" aria-controls="panel-data" aria-selected="false" tabindex="-1" onclick="showRateTab('data')">Data</button>
+    </div>
+
+    <!-- ═══ Time rates ═══ -->
+    <div class="rate-panel" id="panel-time" role="tabpanel" aria-labelledby="tab-time">
     <div class="card">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>WiFi Rates</span>
-            <div class="d-flex gap-2">
-                <button class="btn btn-sm btn-outline-secondary" onclick="exportRates()">Export</button>
-                <button class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('rates-import-file-input').click()">Import</button>
-                <input type="file" id="rates-import-file-input" accept=".txt" style="display:none;" onchange="handleImportRatesFile(this)">
-            </div>
-        </div>
+        <div class="card-header">Time Rates</div>
         <div class="card-body">
             <div class="field-hint mb-2">
                 Peso amounts and the time each one buys. Customers see these exact rates in the
@@ -107,20 +142,49 @@
                 Each rate can also have a validity/expiry — leave it blank for no expiry.
                 If a customer pauses their time and doesn't come back before the validity
                 deadline, that rate's unused time is forfeited (any no-expiry time they still
-                have is never affected). Export/Import always include the validity field
-                (0 = no expiry) — older 2-field exports still import fine too.
+                have is never affected).
             </div>
             <div id="coin-rate-rows"></div>
-            <div id="coin-rate-empty" class="empty-state" style="display:none;">No rates configured yet — add one below.</div>
-            <button class="add-rate-btn" onclick="addRateRow()">+ Add Rate</button>
+            <div id="coin-rate-empty" class="empty-state" style="display:none;">No time rates configured — add one below.</div>
+            <button class="add-rate-btn" onclick="addRateRow()">+ Add Time Rate</button>
 
             <hr class="my-3" style="border-color:var(--border-color);">
             <div class="d-flex gap-2">
-                <button class="btn btn-primary" onclick="saveRates()">Save Rates</button>
+                <button class="btn btn-primary" onclick="saveRates('time')">Save Time Rates</button>
                 <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
             </div>
         </div>
     </div>
+
+    </div><!-- /panel-time -->
+
+    <!-- ═══ Data rates ═══ -->
+    <div class="rate-panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
+    <div class="card">
+        <div class="card-header">Data Rates</div>
+        <div class="card-body">
+            <div class="field-hint mb-2">
+                Peso amounts and the amount of data each one buys, in MB or GB (1 GB = 1,000 MB;
+                a GB amount may have up to three decimals). Customers can buy data once at least one
+                data rate is added below.
+                Each rate can also have a validity window — leave it blank for no limit. The window
+                applies to a <b>frozen</b> data balance (one that is not in use): it keeps running while
+                the customer is online on time, and data not yet used when the window lapses is
+                forfeited (any no-expiry data they still have is never affected). Time with the router
+                off does not count against the window.
+            </div>
+            <div id="data-rate-rows"></div>
+            <div id="data-rate-empty" class="empty-state" style="display:none;">No data rates configured — add one below.</div>
+            <button class="add-rate-btn" onclick="addDataRow()">+ Add Data Rate</button>
+
+            <hr class="my-3" style="border-color:var(--border-color);">
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary" onclick="saveRates('data')">Save Data Rates</button>
+                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
+            </div>
+        </div>
+    </div>
+    </div><!-- /panel-data -->
 
 </div><!-- /container -->
 
@@ -128,11 +192,29 @@
 <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
+/* Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The last value is
+   kept for the tab so the page paints right at once; the router's value arrives a moment later. */
+var LME_CUR = '₱';
+try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+function lmeCurPaint() {
+    var n = document.querySelectorAll('.lme-cur');
+    for (var i = 0; i < n.length; i++) n[i].textContent = LME_CUR;
+}
+function lmeCurSet(c) {
+    LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+    try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+    lmeCurPaint();
+}
+lmeCurPaint();
+fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .catch(function () {});
 toastr.options = {positionClass:'toast-bottom-right',timeOut:3000,progressBar:true,closeButton:true};
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 
-/* ── Coin rate rows ── */
+/* ── Shared: minutes <-> d/h/m, byte text ── */
 function minsToDHM(t){ t=parseInt(t)||0; return{d:Math.floor(t/1440),h:Math.floor((t%1440)/60),m:t%60}; }
 function dhmToMins(d,h,m){ return(parseInt(d)||0)*1440+(parseInt(h)||0)*60+(parseInt(m)||0); }
 function fmtDuration(t){
@@ -143,48 +225,73 @@ function fmtDuration(t){
     if(m) parts.push(m+'m');
     return parts.length?'= '+parts.join(' '):'';
 }
+/* One byte-text rule for the portal, the admin pages and the Telegram text (spec 4.1.3, D-7): decimal
+   units, always rounded DOWN, so a page never promises more than there is. */
+function fmtBytes(n){
+    n=Number(n)||0;
+    if(n<=0) return '0 MB';
+    if(n<1000) return '<1 KB';
+    if(n<1000000) return Math.floor(n/1000)+' KB';
+    if(n<1000000000) return Math.floor(n/1000000)+' MB';
+    var g=Math.floor(n/100000000)/10;
+    return (g===Math.floor(g)?String(g):g.toFixed(1))+' GB';
+}
+function toggleEmptyState(){
+    document.getElementById('coin-rate-empty').style.display = document.getElementById('coin-rate-rows').children.length ? 'none' : 'block';
+    document.getElementById('data-rate-empty').style.display = document.getElementById('data-rate-rows').children.length ? 'none' : 'block';
+}
+function dhmFields(cls,v,label,title){
+    var x=minsToDHM(v), up='updateRateSummary(this.closest(\'.coin-rate-entry\'))';
+    return '<div class="cr-duration">'
+        +(label?'<span class="cr-valid-label" title="'+title+'">'+label+'</span>':'')
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'days" placeholder="0" value="'+(x.d||'')+'" min="0" oninput="'+up+'"><span>d</span></div>'
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'hours" placeholder="0" value="'+(x.h||'')+'" min="0" max="23" oninput="'+up+'"><span>h</span></div>'
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'mins" placeholder="0" value="'+(x.m||'')+'" min="0" max="59" oninput="'+up+'"><span>m</span></div>'
+        +'</div>';
+}
+function pesoField(peso){
+    return '<div class="cr-peso-wrap"><span class="cr-peso-sign lme-cur">'+LME_CUR+'</span>'
+        +'<input type="number" class="cr-peso" placeholder="0" value="'+(peso||'')+'" min="1"></div>';
+}
+function removeBtn(){ return '<button type="button" class="cr-remove" title="Remove rate" onclick="this.closest(\'.coin-rate-entry\').remove();toggleEmptyState();">&times;</button>'; }
+function entryValidity(entry){
+    return dhmToMins(entry.querySelector('.cr-vdays').value,entry.querySelector('.cr-vhours').value,entry.querySelector('.cr-vmins').value);
+}
+/* Reads the data amount of a row: {mb:int} or {err:text}. MB must be whole; GB may carry up to three
+   decimals (x 1000 gives whole MB, D-7); anything else is rejected, never rounded. */
+function readDataAmount(entry){
+    var s=entry.querySelector('.dr-amt').value.trim(), unit=entry.querySelector('.dr-unit').value;
+    if(!s) return {empty:true};
+    if(unit==='GB'){
+        if(!/^\d+(\.\d{1,3})?$/.test(s)) return {err:'a GB amount has at most three decimals'};
+        var mb=Math.round(parseFloat(s)*1000);
+        return mb>0?{mb:mb}:{err:'the amount must be more than 0'};
+    }
+    if(!/^\d+$/.test(s)) return {err:'a MB amount must be a whole number'};
+    var m=parseInt(s,10);
+    return m>0?{mb:m}:{err:'the amount must be more than 0'};
+}
+
+/* ── Time rate rows (unchanged behaviour: tokens "PESO:MINUTES:VALIDITY_MIN", 0 = no expiry) ── */
 function updateRateSummary(entry){
+    if(entry.classList.contains('data-rate-entry')){ updateDataSummary(entry); return; }
     var total=dhmToMins(
         entry.querySelector('.cr-days').value,
         entry.querySelector('.cr-hours').value,
         entry.querySelector('.cr-mins').value);
-    var validity=dhmToMins(
-        entry.querySelector('.cr-vdays').value,
-        entry.querySelector('.cr-vhours').value,
-        entry.querySelector('.cr-vmins').value);
+    var validity=entryValidity(entry);
     var parts=[];
     var timeStr=fmtDuration(total);
     if(timeStr) parts.push(timeStr);
     parts.push(validity>0 ? ('valid '+fmtDuration(validity).replace(/^= /,'')) : 'no expiry');
     entry.querySelector('.rate-summary').textContent=parts.join(' • ');
 }
-function toggleEmptyState(){
-    var wrap=document.getElementById('coin-rate-rows');
-    document.getElementById('coin-rate-empty').style.display = wrap.children.length ? 'none' : 'block';
-}
 function addRateRow(peso,mins,validity){
     var wrap=document.getElementById('coin-rate-rows');
-    var dhm=minsToDHM(mins);
-    var vdhm=minsToDHM(validity);
     var entry=document.createElement('div');
     entry.className='coin-rate-entry';
-    entry.innerHTML=
-        '<button type="button" class="cr-remove" title="Remove rate" onclick="this.closest(\'.coin-rate-entry\').remove();toggleEmptyState();">&times;</button>'
-        +'<div class="cr-peso-wrap">'
-        +  '<span class="cr-peso-sign">₱</span>'
-        +  '<input type="number" class="cr-peso" placeholder="0" value="'+(peso||'')+'" min="1">'
-        +'</div>'
-        +'<div class="cr-duration">'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-days" placeholder="0" value="'+(dhm.d||'')+'" min="0" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>d</span></div>'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-hours" placeholder="0" value="'+(dhm.h||'')+'" min="0" max="23" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>h</span></div>'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-mins" placeholder="0" value="'+(dhm.m||'')+'" min="0" max="59" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>m</span></div>'
-        +'</div>'
-        +'<div class="cr-duration">'
-        +  '<span class="cr-valid-label" title="Blank = never expires">Valid:</span>'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-vdays" placeholder="0" value="'+(vdhm.d||'')+'" min="0" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>d</span></div>'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-vhours" placeholder="0" value="'+(vdhm.h||'')+'" min="0" max="23" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>h</span></div>'
-        +  '<div class="cr-dur-field"><input type="number" class="cr-vmins" placeholder="0" value="'+(vdhm.m||'')+'" min="0" max="59" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))"><span>m</span></div>'
-        +'</div>'
+    entry.innerHTML=removeBtn()+pesoField(peso)+dhmFields('cr-',mins,'','')
+        +dhmFields('cr-v',validity,'Valid:','Blank = never expires')
         +'<div class="rate-summary"></div>';
     wrap.appendChild(entry);
     updateRateSummary(entry);
@@ -205,17 +312,74 @@ function collectRates(){
     document.querySelectorAll('#coin-rate-rows .coin-rate-entry').forEach(function(entry){
         var p=entry.querySelector('.cr-peso').value.trim();
         var total=dhmToMins(entry.querySelector('.cr-days').value,entry.querySelector('.cr-hours').value,entry.querySelector('.cr-mins').value);
-        var validity=dhmToMins(entry.querySelector('.cr-vdays').value,entry.querySelector('.cr-vhours').value,entry.querySelector('.cr-vmins').value);
+        var validity=entryValidity(entry);
         if(p&&total>0) pairs.push(p+':'+total+':'+validity);
     });
     return pairs.join(' ');
 }
 
-/* ── Export / Import ── */
+/* ── Data rate rows: tokens "PESO:MB:VALIDITY_MIN" (whole MB; 0 = no window) ── */
+function updateDataSummary(entry){
+    var r=readDataAmount(entry), validity=entryValidity(entry), parts=[];
+    if(r.mb) parts.push('= '+fmtBytes(r.mb*1000000));
+    else if(r.err) parts.push(r.err);
+    parts.push(validity>0 ? ('valid '+fmtDuration(validity).replace(/^= /,'')) : 'no expiry');
+    entry.querySelector('.rate-summary').textContent=parts.join(' • ');
+}
+function addDataRow(peso,mb,validity){
+    var wrap=document.getElementById('data-rate-rows');
+    var n=parseFloat(mb), unit='MB', shown=(mb===undefined||mb===null)?'':String(mb);
+    if(n>=1000 && n%1000===0){ unit='GB'; shown=String(n/1000); }
+    var entry=document.createElement('div');
+    entry.className='coin-rate-entry data-rate-entry';
+    entry.innerHTML=removeBtn()+pesoField(peso)
+        +'<div class="cr-duration"><div class="cr-dur-field" style="min-width:88px;">'
+        +  '<input type="number" class="dr-amt" placeholder="0" value="'+shown+'" min="0" step="any" style="width:64px;" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
+        +  '<select class="dr-unit" style="background:transparent;border:none;color:var(--text-secondary);font-size:11px;" onchange="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
+        +    '<option value="MB"'+(unit==='MB'?' selected':'')+'>MB</option><option value="GB"'+(unit==='GB'?' selected':'')+'>GB</option></select>'
+        +'</div></div>'
+        +dhmFields('cr-v',validity,'Valid:','Blank = no limit')
+        +'<div class="rate-summary"></div>';
+    wrap.appendChild(entry);
+    updateDataSummary(entry);
+    toggleEmptyState();
+}
+function buildDataRows(rateStr){
+    var wrap=document.getElementById('data-rate-rows'); wrap.innerHTML='';
+    if(rateStr){
+        rateStr.trim().split(/\s+/).forEach(function(tok){
+            if(!tok) return;
+            var parts=tok.split(':'); addDataRow(parts[0]||'',parts[1]||'',parts[2]||'');
+        });
+    }
+    toggleEmptyState();
+}
+/* Returns {tokens:'p:mb:v …'} or {err:'Data rate row N: …'}. A row with neither a peso nor an amount is
+   skipped (an unfilled row); anything else half-filled or out of range is an error, never silently fixed. */
+function collectDataRates(){
+    var out=[], rows=document.querySelectorAll('#data-rate-rows .coin-rate-entry'), i, entry, p, r, v;
+    for(i=0;i<rows.length;i++){
+        entry=rows[i]; p=entry.querySelector('.cr-peso').value.trim(); r=readDataAmount(entry); v=entryValidity(entry);
+        if(!p && r.empty) continue;
+        if(r.err) return {err:'Data rate row '+(i+1)+': '+r.err};
+        if(r.empty) return {err:'Data rate row '+(i+1)+': enter an amount'};
+        if(!/^\d{1,6}$/.test(p)||parseInt(p,10)<1) return {err:'Data rate row '+(i+1)+': the peso must be a whole number from 1 to 999999'};
+        if(r.mb>999999) return {err:'Data rate row '+(i+1)+': the amount is limited to 999,999 MB'};
+        if(v>999999) return {err:'Data rate row '+(i+1)+': the validity is limited to 999,999 minutes'};
+        out.push(parseInt(p,10)+':'+r.mb+':'+v);
+    }
+    return {tokens:out.join(' ')};
+}
+
+/* ── Export / Import: ONE .txt with two marked blocks ("# time", "# data") ──
+   A data token such as 5:100 is also a legal time token, so only the marker keeps the lists apart:
+   the importer never reads a data token into the time list or the reverse. A file with no marker
+   (every export made before data rates existed) is a time list. */
 function exportRates(){
-    var rates=collectRates();
-    if(!rates){ toastr.warning('No rates to export'); return; }
-    var text=rates.split(' ').join('\n')+'\n';
+    var time=collectRates(), d=collectDataRates();
+    if(d.err){ toastr.error(d.err); return; }
+    if(!time && !d.tokens){ toastr.warning('No rates to export'); return; }
+    var text='# time\n'+(time?time.split(' ').join('\n')+'\n':'')+'# data\n'+(d.tokens?d.tokens.split(' ').join('\n')+'\n':'');
     var blob=new Blob([text],{type:'text/plain'});
     var url=URL.createObjectURL(blob);
     var a=document.createElement('a');
@@ -225,59 +389,109 @@ function exportRates(){
     URL.revokeObjectURL(url);
 }
 function parseRatesText(text){
-    var pairs=[], skipped=0;
-    (text||'').split(/\s+/).forEach(function(tok){
-        if(!tok) return;
-        // Third field (validity, in minutes) is optional for backward
-        // compatibility with exports/pasted lists made before rate
-        // validity existed - missing means "no expiry", same as a rate
-        // configured with its Valid fields left blank.
-        var m=tok.match(/^(\d+):(\d+)(?::(\d+))?$/);
-        if(m && parseInt(m[1],10)>0 && parseInt(m[2],10)>0) pairs.push(m[1]+':'+m[2]+':'+(m[3]||'0'));
-        else skipped++;
+    var time=[], data=[], skipped=0, section='time';
+    (text||'').split(/\r?\n/).forEach(function(line){
+        line=line.trim();
+        if(!line) return;
+        if(line.charAt(0)==='#'){
+            var mk=line.slice(1).trim().toLowerCase();
+            if(mk==='time'||mk==='data') section=mk;
+            return;
+        }
+        line.split(/\s+/).forEach(function(tok){
+            if(!tok) return;
+            // Third field (validity, in minutes) is optional: missing means "no expiry".
+            var m=tok.match(/^(\d+):(\d+)(?::(\d+))?$/);
+            if(m && parseInt(m[1],10)>0 && parseInt(m[2],10)>0){
+                (section==='data'?data:time).push(m[1]+':'+m[2]+':'+(m[3]||'0'));
+            } else skipped++;
+        });
     });
-    return{rateStr:pairs.join(' '),count:pairs.length,skipped:skipped};
+    return{rateStr:time.join(' '),count:time.length,dataStr:data.join(' '),dataCount:data.length,skipped:skipped};
 }
 function handleImportRatesFile(input){
     var file=input.files&&input.files[0];
     if(!file) return;
     var reader=new FileReader();
-    reader.onload=function(e){
+    reader.onload=async function(e){
         var parsed=parseRatesText(e.target.result);
-        if(!parsed.count){ toastr.error('No valid rates found in file'); return; }
+        if(!parsed.count && !parsed.dataCount){ toastr.error('No valid rates found in file'); return; }
+        // Only a list the file actually carries is replaced; the other editor is left alone.
+        var ask=[];
         var existing=document.querySelectorAll('#coin-rate-rows .coin-rate-entry').length;
-        if(existing && !confirm('Replace the '+existing+' rate row(s) below with the '+parsed.count+' from this file?\n\nClick Save Rates afterward to apply.')) return;
-        buildRateRows(parsed.rateStr);
-        var msg='Imported '+parsed.count+' rate'+(parsed.count!==1?'s':'');
-        if(parsed.skipped) msg+=' ('+parsed.skipped+' line'+(parsed.skipped!==1?'s':'')+' skipped)';
-        toastr.info(msg+' — click Save Rates to apply');
+        var existingD=document.querySelectorAll('#data-rate-rows .coin-rate-entry').length;
+        if(parsed.count && existing) ask.push('the '+existing+' time rate row(s) with the '+parsed.count+' from this file');
+        if(parsed.dataCount && existingD) ask.push('the '+existingD+' data rate row(s) with the '+parsed.dataCount+' from this file');
+        if(ask.length && !(await lmeConfirm('Replace '+ask.join(' and ')+'?\n\nClick Save afterward (on each list) to apply.', {title:'Replace rates', okText:'Replace'}))) return;
+        if(parsed.count) buildRateRows(parsed.rateStr);
+        if(parsed.dataCount) buildDataRows(parsed.dataStr);
+        var msg='Imported '+parsed.count+' time and '+parsed.dataCount+' data rate'+((parsed.count+parsed.dataCount)!==1?'s':'');
+        if(parsed.skipped) msg+=' ('+parsed.skipped+' entr'+(parsed.skipped!==1?'ies':'y')+' skipped)';
+        toastr.info(msg+' — click Save to apply');
     };
     reader.onerror=function(){ toastr.error('Could not read file'); };
     reader.readAsText(file);
     input.value='';
 }
 
+/* ── Hardware NAT warning (O3-4): a line for "failed" and "config-off" only.
+   Every other value, a missing key (an older CGI) and any unknown word show nothing. ── */
+var HWNAT_WARN={
+    'failed':'Hardware NAT could not be turned off. Data usage and speed limits may not apply to long downloads.',
+    'config-off':'Hardware NAT control is turned off by setting (DISABLE_HWNAT=0). If hardware NAT is on, data usage and speed limits may not apply to long downloads.'
+};
+function showHwnatWarn(state){
+    var el=document.getElementById('hwnat-warn');
+    if(!el) return;
+    var text=(typeof state==='string' && Object.prototype.hasOwnProperty.call(HWNAT_WARN,state))?HWNAT_WARN[state]:'';
+    el.textContent=text;
+    el.style.display=text?'block':'none';
+}
+
 /* ── Config load ── */
+var SRV={time:'',data:''};   // the lists as the server last reported/accepted them
 function loadConfig(){
     fetch('/cgi-bin/hotspot.cgi?action=config_get',{cache:'no-store'})
         .then(function(r){return r.json();})
         .then(function(d){
             if(!d.ok){toastr.error('Failed to load config');return;}
-            buildRateRows(d.coin_rates||'');
+            SRV.time=d.coin_rates||''; SRV.data=d.data_rates||'';
+            buildRateRows(SRV.time);
+            buildDataRows(SRV.data);
+            showHwnatWarn(d.hwnat_state);
         })
         .catch(function(){toastr.error('Network error loading config');});
 }
 
 /* ── Save rates ── */
-function saveRates(){
-    var rates=collectRates();
-    if(!rates){toastr.warning('Add at least one rate row');return;}
-    showOverlay('Saving rates…');
-    var body='coin_rates='+encodeURIComponent(rates);
+/* Each list is saved on its own, the other one is never sent.
+   A list that is meant to be empty goes through the clear mechanism (<list>_clear=1): an empty
+   field alone can never clear anything on the server. */
+async function saveRates(kind){
+    var tokens, other, label, field;
+    if(kind==='data'){
+        var d=collectDataRates();
+        if(d.err){ toastr.error(d.err); return; }
+        tokens=d.tokens; other=SRV.time; label='data'; field='data_rates';
+    } else {
+        tokens=collectRates(); other=SRV.data; label='time'; field='coin_rates';
+    }
+    var body;
+    if(!tokens){
+        var msg='Remove all '+label+' rates? Customers will no longer be able to buy '+label+'.';
+        if(!other) msg+='\n\nThe other list is empty too: there would be NOTHING left to buy.';
+        if(!(await lmeConfirm(msg, {title:'Remove all rates', okText:'Remove all', danger:true}))) return;
+        body=field+'_clear=1';
+    } else {
+        body=field+'='+encodeURIComponent(tokens);
+    }
+    showOverlay('Saving '+label+' rates…');
     postForm('config_set',body,function(d){
         hideOverlay();
-        if(d.ok) toastr.success('WiFi rates saved');
-        else toastr.error('Save failed: '+(d.error||''));
+        if(d.ok){
+            if(kind==='data') SRV.data=tokens; else SRV.time=tokens;
+            toastr.success(label.charAt(0).toUpperCase()+label.slice(1)+' rates saved');
+        } else toastr.error('Save failed: '+(d.error||''));
     });
 }
 
@@ -288,7 +502,31 @@ function postForm(action,body,cb){
     .catch(function(e){toastr.error('Network error');console.error(e);});
 }
 
-window.addEventListener('DOMContentLoaded', loadConfig);
+/* ── Time | Data tabs: the last tab used is remembered in this browser ── */
+function showRateTab(kind){
+    if(kind!=='data') kind='time';
+    ['time','data'].forEach(function(k){
+        var on=(k===kind), tab=document.getElementById('tab-'+k);
+        tab.setAttribute('aria-selected',on?'true':'false');
+        tab.tabIndex=on?0:-1;
+        document.getElementById('panel-'+k).hidden=!on;
+    });
+    try{ localStorage.setItem('lme_rates_tab',kind); }catch(e){}
+}
+document.getElementById('rate-tabs').addEventListener('keydown',function(ev){
+    if(ev.key!=='ArrowLeft' && ev.key!=='ArrowRight') return;
+    var next=(document.getElementById('tab-data').getAttribute('aria-selected')==='true')?'time':'data';
+    showRateTab(next);
+    document.getElementById('tab-'+next).focus();
+    ev.preventDefault();
+});
+
+window.addEventListener('DOMContentLoaded', function(){
+    var t='time';
+    try{ t=localStorage.getItem('lme_rates_tab')||'time'; }catch(e){}
+    showRateTab(t);
+    loadConfig();
+});
 </script>
 </body>
 </html>

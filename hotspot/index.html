@@ -631,6 +631,40 @@
     .input-group .form-control:focus { z-index: 3 !important; }
     .input-group .btn { width: auto !important; border-radius: 0 8px 8px 0 !important; margin: 0 !important; }
 
+    /* Mode dropdown (part 4, 4.3). It is merged into the right end of Pause /
+       Resume (.split-btn) and is shown only while the customer holds both a time
+       and a data balance; otherwise the button stands alone and its label says
+       "Pause Time" / "Resume Data". .has-mode is set by renderModeSelects(). */
+    .split-btn { display: flex; width: 100%; }
+    .split-btn .btn { flex: 1 1 auto; min-width: 0; width: auto; }
+    .split-btn.has-mode .btn { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; border-right-width: 0 !important; }
+    .mode-wrap { position: relative; flex: 0 0 auto; align-items: stretch; background: var(--btn-danger-bg); border: 1px solid var(--btn-danger-border); border-left-color: var(--btn-danger-border); color: var(--btn-danger-color); border-radius: 0 8px 8px 0; }
+    .mode-wrap:hover { background: var(--btn-danger-hover-bg); color: var(--btn-danger-hover-color); }
+    /* the caret: a CSS triangle in the label colour, never intercepts the tap */
+    .mode-wrap::after { content: ""; position: absolute; right: .75em; top: 50%; margin-top: -.15em; border: .32em solid transparent; border-top-color: currentColor; border-bottom-width: 0; pointer-events: none; }
+    .mode-select { -webkit-appearance: none; -moz-appearance: none; appearance: none; flex: 1 1 auto; align-self: stretch; width: auto; height: auto !important; min-width: 0; margin: 0; background: transparent !important; border: 0 !important; border-radius: 0 !important; color: inherit !important; font-weight: 700 !important; text-transform: none; letter-spacing: 0; padding: 0 1.9em 0 .9em !important; cursor: pointer; text-overflow: clip; }
+    .mode-select:focus { box-shadow: none !important; }
+    .mode-wrap:focus-within { box-shadow: var(--focus-shadow); }
+    .mode-select option { background: var(--bg-surface); color: var(--text-primary); }
+    /* The dropdown must be 16px on phones (iOS zooms into a smaller one), but the stock
+       theme's buttons are 12px. So there the real <select> stays 16px, covers the whole
+       dropdown invisibly and takes the taps, and .mode-label under it shows the chosen
+       kind in the button's own size (syncModeLabel keeps it in step). The other themes
+       size the button and the dropdown alike and keep the plain select. */
+    .mode-label { display: none; }
+    @media (max-width: 768px), (pointer: coarse) {
+      html[data-lme-theme="default"] .mode-label { display: block; align-self: center; font-size: 12px; font-weight: 700; line-height: 1.5; white-space: nowrap; padding: 0 28px 0 12px; }
+      html[data-lme-theme="default"] .mode-wrap .mode-select { position: absolute; top: 0; left: 0; width: 100%; height: 100% !important; padding: 0 !important; opacity: 0; }
+    }
+    .mode-select option:disabled { color: var(--text-secondary); }
+
+    /* Choose view of the coin window (4.4.3) and the tappable Available Coins row (4.4.4) */
+    .coin-choose { display: flex; flex-direction: column; gap: 8px; }
+    .coin-choose[hidden], .coin-win-head[hidden], .coin-bar-bg[hidden] { display: none !important; }
+    .convert-sub { display: block; font-size: 0.78em; font-weight: 400; text-transform: none; letter-spacing: 0; opacity: 0.85; margin-top: 2px; }
+    .coin-row-tap { cursor: pointer; }
+    .coin-row-tap:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
+
     /* ======================================= LOADING SPINNER ======================================= */
     .portal-spinner {
       width: 34px; height: 34px;
@@ -759,6 +793,30 @@
     .rates-row:hover { border-color: var(--coin-val-color) !important; background: var(--bg-surface-hover); }
     .rates-row .rp { color: var(--coin-val-color) !important; font-weight: 700; font-size: 15px; font-family: 'SFMono-Regular', Consolas, monospace; }
     .rates-row .rt { color: var(--text-primary); font-size: 13px; font-weight: 700; }
+    /* WiFi Rates popup (spec 4.4.7, #32): one table per type, a Time | Data tab bar when both types have
+       rates. Every colour is a theme variable; banner-classic and rainbow-line add their own rules. */
+    .rates-tabs { display: flex; flex-shrink: 0; border-bottom: 1px solid var(--border-color); background: var(--bg-surface); }
+    .rates-tabs[hidden] { display: none; }
+    .rates-tab { flex: 1 1 0; min-height: 44px; margin: 0; padding: 0 12px; background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; color: var(--text-secondary); font-family: inherit; font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; cursor: pointer; }
+    .rates-tab[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--coin-val-color); }
+    .rates-tab:focus-visible { outline: 2px solid var(--accent-color); outline-offset: -3px; }
+    /* with tabs the popup is pinned to the top, so the tab bar stays where the finger is when a shorter or
+       longer list takes over (a centred popup would move by half the difference in height) */
+    .rates-modal.tabbed { align-self: flex-start; margin-top: 4vh; max-height: calc(96vh - 2.5rem); }
+    .rates-table-wrap { border: 1px solid var(--border-color); border-radius: 8px; overflow: hidden; background: var(--bg-input); }
+    .rates-table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: center; }
+    .rates-table th { padding: 9px 6px; background: var(--bg-surface-hover); color: var(--text-secondary); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; overflow-wrap: anywhere; }
+    .rates-table td { padding: 11px 6px; border-top: 1px solid var(--border-color); overflow-wrap: anywhere; }
+    .rates-table th + th, .rates-table td + td { border-left: 1px solid var(--border-color); }
+    .rates-table tbody tr:nth-child(even) td { background: var(--bg-surface); }
+    .rates-table tbody tr:hover td { background: var(--bg-surface-hover); }
+    .rates-table .rp { color: var(--coin-val-color) !important; font-weight: 700; font-size: 15px; font-family: 'SFMono-Regular', Consolas, monospace; }
+    .rates-table .rt, .rates-table .rv { color: var(--text-primary); font-size: 13px; font-weight: 700; }
+    .rates-table .rv.none { color: var(--text-secondary); font-weight: 400; }
+    @media (max-width: 300px) {   /* a 360 px phone at 150 % zoom: keep the headings whole */
+      .rates-table th { padding: 9px 3px; font-size: 10px; letter-spacing: 0; }
+      .rates-table td { padding-left: 3px; padding-right: 3px; }
+    }
     .nodemcu-row { display: flex; align-items: center; justify-content: space-between; background: var(--bg-input); border: 1px solid var(--border-color); border-radius: 8px; padding: 14px 16px; transition: border-color 0.2s, background-color 0.2s; cursor: pointer; }
     .nodemcu-row:hover, .nodemcu-row:active { border-color: var(--coin-val-color) !important; background: var(--bg-surface-hover); }
     .nodemcu-row .nm-name { color: var(--text-primary); font-size: 15px; font-weight: 700; }
@@ -1035,6 +1093,10 @@
               <span class="sv" id="l-snr">--</span>
             </div>
           </div>
+          <div class="session-row" id="l-other-row" style="display:none;">
+            <span class="sk" id="l-other-k">Data balance</span>
+            <span class="sv" id="l-other-v">--</span>
+          </div>
           <div class="session-row" id="l-coins-row" style="display:none;">
             <span class="sk">Available Coins</span>
             <span class="sv" id="l-coins" style="color: var(--coin-val-color);">--</span>
@@ -1045,7 +1107,16 @@
         <div class="d-flex flex-column gap-2">
           <button class="btn btn-free" id="btn-free-login" onclick="doFreeWifi()" style="display:none;">Free WiFi</button>
           <button class="btn btn-coin" id="btn-coin-login" onclick="startCoinFlow(false)" style="display:none;">Insert Coin</button>
-          <button class="btn btn-primary" id="btn-resume" onclick="doResume()" style="display:none;">Resume Time</button>
+          <div class="split-btn" id="split-login" style="display:none;">
+            <button class="btn btn-primary" id="btn-resume" onclick="doResume()" style="display:none;">Resume Time</button>
+            <div class="mode-wrap" id="mode-wrap-login" style="display:none;">
+              <span class="mode-label" id="mode-label-login" aria-hidden="true">Time</span>
+              <select class="form-control mode-select" id="mode-select-login" aria-label="Mode" onchange="onModeChange('login')">
+                <option value="time">Time</option>
+                <option value="data">Data</option>
+              </select>
+            </div>
+          </div>
           <button class="btn btn-rates" id="btn-rates-login" onclick="openRatesModal()" style="display:none;">WiFi Rates</button>
         </div>
 
@@ -1098,6 +1169,10 @@
               <span class="sv" id="s-snr">--</span>
             </div>
           </div>
+          <div class="session-row" id="s-other-row" style="display:none;">
+            <span class="sk" id="s-other-k">Data balance</span>
+            <span class="sv" id="s-other-v">--</span>
+          </div>
           <div class="session-row" id="s-coins-row" style="display:none;">
             <span class="sk">Available Coins</span>
             <span class="sv" id="s-coins" style="color: var(--coin-val-color);">--</span>
@@ -1106,7 +1181,16 @@
 
         <div class="d-flex flex-column gap-2">
           <button class="btn btn-coin" id="btn-coin-status" onclick="startCoinFlow(true)" style="display:none;">Insert Coin</button>
-          <button class="btn btn-danger" id="btn-pause" onclick="doLogout()">Pause Time</button>
+          <div class="split-btn" id="split-status">
+            <button class="btn btn-danger" id="btn-pause" onclick="doLogout()">Pause Time</button>
+            <div class="mode-wrap" id="mode-wrap-status" style="display:none;">
+              <span class="mode-label" id="mode-label-status" aria-hidden="true">Time</span>
+              <select class="form-control mode-select" id="mode-select-status" aria-label="Mode" onchange="onModeChange('status')">
+                <option value="time">Time</option>
+                <option value="data">Data</option>
+              </select>
+            </div>
+          </div>
           <button class="btn btn-rates" id="btn-rates-status" onclick="openRatesModal()" style="display:none;">WiFi Rates</button>
         </div>
 
@@ -1151,13 +1235,13 @@
 </div>
 
 <div class="rates-modal-overlay" id="rates-modal-overlay" onclick="if (event.target === this) closeRatesModal();">
-  <div class="rates-modal">
+  <div class="rates-modal" id="rates-modal">
     <div class="rates-modal-header">
       <span class="rates-modal-title">· WiFi Rates</span>
       <button class="rates-modal-close" onclick="closeRatesModal()" aria-label="Close">&times;</button>
     </div>
+    <div class="rates-tabs" id="rates-tabs" role="tablist" aria-label="Rates" hidden></div>
     <div class="rates-modal-body">
-      <p class="rates-modal-sub">Amount | Time </p>
       <div class="rates-list" id="rates-list"></div>
     </div>
   </div>
@@ -1179,15 +1263,15 @@
 <div class="coin-modal-overlay" id="coin-modal-overlay">
   <div class="coin-modal">
     <div class="rates-modal-header">
-      <span class="rates-modal-title">· Insert Coin</span>
+      <span class="rates-modal-title" id="coin-modal-title">· Insert Coin</span>
       <button class="rates-modal-close" onclick="closeCoinModal()" aria-label="Close">&times;</button>
     </div>
     <div class="rates-modal-body">
-      <p class="rates-modal-sub">Drop coins into the slot now.</p>
+      <p class="rates-modal-sub" id="coin-modal-sub">Drop coins into the slot now.</p>
 
       <div class="coin-display">
         <div class="coin-amount-row">
-          <span class="coin-sym">&#8369;</span>
+          <span class="coin-sym lme-cur">&#8369;</span>
           <span class="coin-val" id="coin-amount">0</span>
         </div>
         <div class="coin-preview" id="coin-preview">insert coins to begin</div>
@@ -1204,6 +1288,12 @@
       <div class="coin-reconnect" id="coin-reconnect" role="status" aria-live="polite" hidden>
         <span class="coin-reconnect-spinner" aria-hidden="true"></span>
         <span class="coin-reconnect-txt">Reconnecting to coin slot&hellip; your coins are safe and the timer is paused.</span>
+      </div>
+
+      <div class="coin-choose" id="coin-choose" hidden>
+        <button class="btn btn-primary" id="btn-convert-time" onclick="doConvert('time')"><span class="convert-lbl">Convert to Time</span><span class="convert-sub" id="convert-time-sub"></span></button>
+        <button class="btn btn-primary" id="btn-convert-data" onclick="doConvert('data')"><span class="convert-lbl">Convert to Data</span><span class="convert-sub" id="convert-data-sub"></span></button>
+        <button class="btn btn-outline-secondary" id="btn-coin-notnow" onclick="closeChoose()">Not now</button>
       </div>
 
       <button class="btn btn-coin-done" id="btn-coin-done" onclick="doCoinDone()" disabled>Done</button>
@@ -1265,6 +1355,8 @@ document.addEventListener('DOMContentLoaded', function() {
 // This line used to be unguarded and was the actual cause of views staying
 // display:none forever: an uncaught exception here aborts the rest of this
 // script block before show()/the config fetch ever run.
+// Currency symbol (www2 > Hotspot > Portal > Branding): the peso sign until portal_config.sh says otherwise.
+var LME_CUR = '₱';
 var _audioMuted = false;
 try {
   _audioMuted = localStorage.getItem('audioMuted') === '1';
@@ -1541,6 +1633,23 @@ var _pendingFromStatus = false;  // fromStatus flag stashed while the picker is 
 var _wlanRefreshID    = null;    // polls WLAN signal stats while the Connection dropdown is open
 var _wlanRefreshPrefix = null;   // which view ('s'/'l') owns the open dropdown
 
+// Data balances (spec part 4). DATA_POLL_MS is 4.6's poll while data runs and
+// the tab is visible; it is the only recurring status source in data mode.
+var DATA_POLL_MS      = 5000;
+var _lastS            = null;    // the last status.sh reply (S, part 2 2.1); redraws that need no request read it
+var _userSel          = null;    // the mode the customer picked in the paused view's dropdown (4.1.2 selMode)
+var _selMode          = 'time';  // the mode the main display and the Resume button refer to
+var _retryID          = null;    // the one pending status retry (4.6 rule 4)
+var _dataPollID       = null;    // 4.6: exactly one of _timerID and _dataPollID is active while a mode runs
+var _dataZeroID       = null;    // 4.6 rule 7: the 1 s re-check while a data row reads 0 and is still running
+var _modeBusy         = false;   // a mode switch (4.3.3) is in flight
+var _cfg              = null;    // the last coin.sh?action=config reply (C, part 2 2.2)
+var _chooseOpen       = false;   // the choose view (4.4.3) is what the coin window shows
+var _convertBusy      = false;   // a convert request is in flight
+var _chooseState      = null;    // {amount, pm, pb} the choose view is drawn from
+var _prevRun          = null;    // the running mode of the previous non-legacy reply (4.8.3 compares it with the next)
+var _ownChangeUntil   = 0;       // Date.now() before which a change of the running mode was the customer's own action
+
 /* ────────────────────────────────────────────────────────────────
    Utilities
 ──────────────────────────────────────────────────────────────── */
@@ -1601,6 +1710,289 @@ function updateExpiryNotice(elId, remainSecs, deadlineSecs) {
   el.textContent = fmtMinutesLong(mins) + ' expires in ' + fmtMinutesLong(dmins);
   el.style.display = 'block';
 }
+
+/* ────────────────────────────────────────────────────────────────
+   Data balances (spec part 4). Everything here is inert on a time-only
+   install: status.sh then has no data_enabled key ("legacy", 4.1.2) and every
+   view, label and request is today's.
+──────────────────────────────────────────────────────────────── */
+
+/* Decimal units (D-7), always rounded down, so the page never promises more
+   than remains and a non-zero balance never shows as 0 (4.1.3). */
+function fmtBytes(n) {
+  n = Math.floor(Number(n));
+  if (!(n > 0)) return '0 MB';
+  if (n < 1000)       return '<1 KB';
+  if (n < 1000000)    return Math.floor(n / 1000) + ' KB';
+  if (n < 1000000000) return Math.floor(n / 1000000) + ' MB';
+  var g = Math.floor(n / 100000000) / 10;
+  return (g % 1 === 0 ? String(g) : g.toFixed(1)) + ' GB';
+}
+
+/* Data twin of updateExpiryNotice: "<bytes> expires in <time>", hidden when
+   either number is 0. */
+function updateExpiryNoticeData(elId, remBytes, deadlineSecs) {
+  var el = document.getElementById(elId);
+  if (!el) return;
+  if (!(remBytes > 0) || !(deadlineSecs > 0)) {
+    el.style.display = 'none';
+    return;
+  }
+  var dmins = Math.max(1, Math.ceil(deadlineSecs / 60));
+  el.textContent = fmtBytes(remBytes) + ' expires in ' + fmtMinutesLong(dmins);
+  el.style.display = 'block';
+}
+
+/* 4.1.2: the flags every view is built from. */
+function portalFlags(d) {
+  var f = {};
+  f.legacy       = !Object.prototype.hasOwnProperty.call(d, 'data_enabled');
+  f.timeEnabled  = f.legacy ? true  : !!d.time_enabled;
+  f.dataEnabled  = f.legacy ? false : !!d.data_enabled;
+  f.bothEnabled  = f.timeEnabled && f.dataEnabled;
+  f.timeUsable   = d.remaining > 0;
+  f.dataUsable   = d.data_remaining > 0;
+  f.running      = d.logged_in ? (d.mode === 'data' ? 'data' : 'time') : 'none';
+  f.selectorShown = f.bothEnabled || (f.timeUsable && f.dataUsable);
+  // The Time / Data dropdown inside Pause / Resume: only while the customer holds
+  // both balances. The running mode counts as held, so the dropdown does not
+  // blink out for the poll in which the running balance reads 0 (rule 7).
+  f.dropdownShown = (f.timeUsable || f.running === 'time') && (f.dataUsable || f.running === 'data');
+  return f;
+}
+
+/* D-45: while the Time / Data dropdown shows, the Resume button says only "Resume" and the
+   dropdown names the kind, so a hint to try Resume again must say which kind to choose. kind is
+   the one just added (so it is held); the other kind is judged from the last status reply. */
+function resumeTap(kind) {
+  var Kd = (kind === 'data') ? 'Data' : 'Time';
+  var f = _lastS ? portalFlags(_lastS) : null;
+  var other = !!f && !f.legacy && (kind === 'data' ? (f.timeUsable || f.running === 'time')
+                                                   : (f.dataUsable || f.running === 'data'));
+  return other ? 'Choose ' + Kd + ' and tap Resume' : 'Tap Resume ' + Kd;
+}
+
+/* selMode (4.1.2). Running: the running mode. Paused: the customer's last pick
+   in the dropdown if that mode is still usable, else the server's resume_mode. */
+function pickSelMode(d, f) {
+  var m;
+  if (f.running !== 'none') {
+    _userSel = null;            // a running period consumes the paused view's pick
+    m = f.running;
+  } else {
+    m = _userSel;
+    if (!((m === 'time' && f.timeUsable) || (m === 'data' && f.dataUsable))) {
+      m = (d.resume_mode === 'data' || d.resume_mode === 'time')
+            ? d.resume_mode
+            : (f.timeUsable ? 'time' : (f.dataUsable ? 'data' : 'time'));
+    }
+  }
+  _selMode = m;
+  return m;
+}
+
+/* Data display on the same elements the time display uses (4.2 item 1). */
+function setGauge(txtId, fillId, txt, ratio) {
+  var el = document.getElementById(txtId);
+  el.textContent = txt;
+  if (txt.length > 8) el.style.fontSize = '1.6rem';
+  else                el.style.fontSize = '';
+  var fill = document.getElementById(fillId);
+  fill.style.width = (ratio * 100) + '%';
+  if (ratio > 0.4)       fill.style.background = '#4ade80';
+  else if (ratio > 0.15) fill.style.background = '#fbbf24';
+  else                   fill.style.background = '#f87171';
+}
+
+function dataRatio(d) {
+  return (d.data_total > 0) ? Math.min(1, Math.max(0, d.data_remaining / d.data_total)) : 1;
+}
+
+function setMainLabel(viewId, text) {
+  var el = document.querySelector('#' + viewId + ' .time-label-main');
+  if (el) el.textContent = text;
+}
+
+/* 4.2 item 3: the other balance, one .session-row per view. */
+function renderOtherBalance(d, f, selM) {
+  var showData = (selM === 'time');            // time on screen -> the other one is data
+  var usable   = showData ? f.dataUsable : f.timeUsable;
+  var show     = usable || f.selectorShown;
+  ['l', 's'].forEach(function(prefix) {
+    var row = document.getElementById(prefix + '-other-row');
+    if (!row) return;
+    if (!show) { row.style.display = 'none'; return; }
+    document.getElementById(prefix + '-other-k').textContent = showData ? 'Data balance' : 'Time balance';
+    var txt = 'none';
+    if (usable) {
+      txt = showData ? fmtBytes(d.data_remaining) : fmtCountdown(d.remaining);
+      if (d.logged_in) txt += ' (paused)';
+    }
+    document.getElementById(prefix + '-other-v').textContent = txt;
+    row.style.display = 'flex';
+  });
+}
+
+function stopTimer() {
+  if (_timerID) { clearInterval(_timerID); _timerID = null; }
+}
+
+/* 4.8.3 (and 4.7.6): the page compares the previous reply with the next one.
+   Only a mode that really ran out counts: its own balance is 0 in the new
+   reply (a pause, an idle pause or a kick leaves the balance), and the change
+   is not the customer's own Pause, switch or Resume. */
+function noteRunChange(d, f) {
+  var prev = _prevRun;
+  _prevRun = f.legacy ? null : f.running;
+  if (f.legacy || !prev || prev === 'none' || f.running === prev) return;
+  if (Date.now() < _ownChangeUntil) return;
+  if (prev === 'time' ? f.timeUsable : f.dataUsable) return;
+  var P = (prev === 'data') ? 'Data' : 'Time';
+  var O = (prev === 'data') ? 'Time' : 'Data';
+  if (f.running !== 'none') {
+    // an auto-switch put the customer on the other mode
+    toastr.info(P + ' ran out. Switched to ' + O + '.');
+    if (_chooseOpen) closeCoinModalUI();
+    return;
+  }
+  if (f.timeUsable || f.dataUsable) {
+    // nothing runs and the other mode is usable: the customer stays paused
+    toastr.warning('Your ' + P.toLowerCase() + ' ran out. Tap Resume ' + O + ' to use your ' + O.toLowerCase() + '.');
+    return;
+  }
+  toastr.warning('Your ' + P.toLowerCase() + ' ran out.');
+  // both empty: the choose view opens by itself when there are coins to spend (4.8.3, O4-4)
+  if (coinMode() === 'both' && (parseInt(d.available_coins, 10) || 0) > 0) openChooseFromBank(true);
+}
+
+/* 4.6 rule 4: today's retry, but one at a time, so a poll interval on top of
+   it cannot grow a retry chain per failed tick. */
+function retryStatusSoon() {
+  if (_retryID) return;
+  _retryID = setTimeout(function() { _retryID = null; checkStatus(); }, 1500);
+}
+
+/* D-45: the default theme on phones draws the chosen kind in .mode-label and hides the
+   real select (see .mode-label in the CSS), so the text follows the select's own value. */
+function syncModeLabel(which) {
+  var sel = document.getElementById('mode-select-' + which);
+  var lab = document.getElementById('mode-label-' + which);
+  if (sel && lab && sel.selectedIndex >= 0) lab.textContent = sel.options[sel.selectedIndex].text;
+}
+
+/* 4.3.1: the dropdown. Updated in place; a <select> that has focus is never
+   rebuilt or reassigned (a rebuild closes the native picker on many phones). */
+function renderModeSelects(d, f, selM) {
+  ['login', 'status'].forEach(function(which) {
+    var wrap  = document.getElementById('mode-wrap-' + which);
+    var sel   = document.getElementById('mode-select-' + which);
+    var split = document.getElementById('split-' + which);
+    if (!wrap || !sel) return;
+    // The dropdown is the right end of Pause / Resume, so it needs the button:
+    // on the login view only while the Resume button is on screen.
+    var btn  = document.getElementById(which === 'login' ? 'btn-resume' : 'btn-pause');
+    var show = !!f.dropdownShown && !!btn && btn.style.display !== 'none';
+    wrap.style.display = show ? 'flex' : 'none';
+    if (split) {
+      if (show) split.classList.add('has-mode'); else split.classList.remove('has-mode');
+      if (which === 'login') split.style.display = (btn && btn.style.display !== 'none') ? 'flex' : 'none';
+    }
+    sel.options[0].disabled = !(f.timeUsable || selM === 'time');
+    sel.options[1].disabled = !(f.dataUsable || selM === 'data');
+    if (!_modeBusy && sel.value !== selM && document.activeElement !== sel) sel.value = selM;
+    syncModeLabel(which);
+  });
+}
+
+var _modeMsgs = {
+  no_data_balance:   'You have no data balance to switch to.',
+  no_paused_session: 'You have no time balance to switch to.',
+  no_class:          "Can't start data on this device yet. Please try again in a moment.",
+  whitelisted:       'This device has unlimited access.'
+};
+
+/* 4.3.2 / 4.3.3: the dropdown changed. Paused: only selMode and the display
+   change, no request. Running: switch now. */
+function onModeChange(which) {
+  var sel = document.getElementById('mode-select-' + which);
+  syncModeLabel(which);
+  if (!sel || !_lastS) return;
+  if (which === 'login') {
+    _userSel = sel.value;
+    var f = portalFlags(_lastS);
+    var m = pickSelMode(_lastS, f);
+    if (pausedShown(_lastS, f)) renderPausedView(_lastS, f, m);
+    renderOtherBalance(_lastS, f, m);
+    renderModeSelects(_lastS, f, m);
+    return;
+  }
+  doSwitchMode(sel.value);
+}
+
+function doSwitchMode(to) {
+  if (_modeBusy || !_lastS) return;
+  var running = portalFlags(_lastS).running;
+  if (running === 'none' || to === running) return;
+  var sel = document.getElementById('mode-select-status');
+  var pb  = document.getElementById('btn-pause');
+  _modeBusy = true;
+  if (sel) sel.disabled = true;
+  if (pb)  pb.disabled = true;
+  function done() {
+    _modeBusy = false;
+    if (sel) sel.disabled = false;
+    if (pb)  pb.disabled = false;
+  }
+  function failed(msg) {
+    done();
+    if (sel) { sel.value = running; syncModeLabel('status'); }
+    toastr.error(msg);
+  }
+  // The old mode keeps running until the server answers (a failed switch never
+  // leaves the MAC in neither mode), so nothing is stopped here.
+  fetch('/cgi-bin/login.sh', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'resume=1&mode=' + to
+  })
+  .then(function(r) { return r.json(); })
+  .then(function(d) {
+    if (d.ok) {
+      done();
+      _ownChangeUntil = Date.now() + 10000;
+      checkStatus();
+      toastr.success(to === 'data' ? 'Switched to Data.' : 'Switched to Time.');
+    } else {
+      failed(_modeMsgs[d.error] || "Couldn't switch. Please try again.");
+    }
+  })
+  .catch(function() { failed('Connection error.'); });
+}
+
+/* 4.6: while data runs and the tab is visible, poll status every DATA_POLL_MS.
+   Time counts down in the browser, so nothing polls while time runs. */
+function stopDataPoll() {
+  if (_dataPollID) { clearInterval(_dataPollID); _dataPollID = null; }
+  if (_dataZeroID) { clearTimeout(_dataZeroID);  _dataZeroID = null; }
+}
+
+function syncDataPoll(d, f) {
+  if (f.legacy || f.running !== 'data' || document.hidden) { stopDataPoll(); return; }
+  if (!(d.data_remaining > 0)) {
+    // Rule 7: a row the meter has not cut off yet reads 0 while still running.
+    // Re-check after 1 s, instead of the interval, until the reply changes.
+    if (_dataPollID) { clearInterval(_dataPollID); _dataPollID = null; }
+    if (!_dataZeroID) _dataZeroID = setTimeout(function() { _dataZeroID = null; checkStatus(); }, 1000);
+    return;
+  }
+  if (_dataZeroID) { clearTimeout(_dataZeroID); _dataZeroID = null; }
+  if (!_dataPollID) _dataPollID = setInterval(checkStatus, DATA_POLL_MS);
+}
+
+// A hidden tab does not poll; the handler above refreshes once on return.
+document.addEventListener('visibilitychange', function() {
+  if (document.hidden) stopDataPoll();
+});
 
 function fmtExp(mins) {
   var d = Math.floor(mins / 1440);
@@ -1714,7 +2106,11 @@ function tickTimer() {
     clearInterval(_timerID);
     _timerID = null;
     updateDisplay(0, _sessionTotal);
-    document.getElementById('time-txt').textContent = 'Expired';
+    // 4.7.6: with auto-switch effective and data usable the 0 state is a switch, not an expiry
+    var zl = 'Expired';
+    if (_cfg && _cfg.auto_switch === true && coinMode() === 'both' && _lastS &&
+        !portalFlags(_lastS).legacy && _lastS.data_remaining > 0) zl = 'Switching...';
+    document.getElementById('time-txt').textContent = zl;
     setTimeout(function() { checkStatus(); }, 3000);
   } else {
     updateDisplay(currentRemaining, _sessionTotal);
@@ -1729,12 +2125,12 @@ document.addEventListener("visibilitychange", function() {
     
     // Pause portal audio by suspending the hardware audio context, 
     // EXCLUDING when the insert coin window is open (e.g. user switching to GCash)
-    if (!isCoinWindowOpen && _audioCtx.state === 'running') {
+    if (!isCoinWindowOpen && _audioCtx && _audioCtx.state === 'running') {
       _audioCtx.suspend();
     }
   } else {
     // Resume the exact playback position when returning to the portal
-    if (!_audioMuted && _audioCtx.state === 'suspended') {
+    if (!_audioMuted && _audioCtx && _audioCtx.state === 'suspended') {
       var p = _audioCtx.resume();
       if (p && p.catch) p.catch(function(){}); // Catch autoplay policy errors if no interaction happened yet
     }
@@ -1802,10 +2198,14 @@ function updateAvailCoinsRow(d) {
     var val = document.getElementById(prefix + '-coins');
     if (!row || !val) return;
     if (amt > 0) {
-      val.textContent = '\u20B1' + amt;
+      // Both types enabled: the row opens the choose view (4.4.4). Else read-only, as today.
+      var tap = (coinMode() === 'both');
+      val.textContent = '\u20B1' + amt + (tap ? ' \u203a' : '');
       row.style.display = 'flex';
+      setCoinRowTap(row, tap);
     } else {
       row.style.display = 'none';
+      setCoinRowTap(row, false);
     }
   });
 }
@@ -1819,13 +2219,30 @@ function checkStatus() {
   fetch(url, { cache: 'no-store' })
     .then(function(r) { return r.json(); })
     .then(function(d) {
+      var f = portalFlags(d);
+      var selM = pickSelMode(d, f);
+      _lastS = d;     // before anything below: doResume(true) reads it
       updateAvailCoinsRow(d);
       _reloadAfterTimeAdded = (d.reload_after_time_added === true || d.reload_after_time_added === '1' || d.reload_after_time_added === 1);
       if (d.logged_in) {
         renderDeviceInfo(d, 's');
         if (!_coinSID && !_queuePollID && !_coinPendingWait) show('v-status');
-        startTimer(d.remaining, d.total, d.used);
-        updateExpiryNotice('status-expiry-notice', d.expiring_remaining, d.expiring_deadline_secs);
+        // With the dropdown on the button the mode is read from the dropdown, so
+        // the label is just "Pause"; alone, it names the mode that runs.
+        document.getElementById('btn-pause').textContent = f.dropdownShown ? 'Pause' : ((f.running === 'data') ? 'Pause Data' : 'Pause Time');
+        if (f.running === 'data') {
+          // Data cannot count down in the browser (4.6): no local timer, the
+          // figure is the server's, and a time countdown left over from before
+          // a switch must not keep writing over it.
+          stopTimer();
+          setMainLabel('v-status', 'remaining data');
+          setGauge('time-txt', 'prog-fill', fmtBytes(d.data_remaining), dataRatio(d));
+          updateExpiryNoticeData('status-expiry-notice', d.data_expiring_remaining, d.data_expiring_deadline_secs);
+        } else {
+          setMainLabel('v-status', 'remaining time');
+          startTimer(d.remaining, d.total, d.used);
+          updateExpiryNotice('status-expiry-notice', d.expiring_remaining, d.expiring_deadline_secs);
+        }
       } else {
         renderDeviceInfo(d, 'l');
         // Free WiFi button/hint (status.sh only sends free_* while the admin
@@ -1845,29 +2262,8 @@ function checkStatus() {
         var loginTitle = document.getElementById('login-title');
         var loginSub   = document.getElementById('login-sub');
 
-        if (d.has_paused && d.remaining > 0) {
-          loginTitle.textContent = 'Time Paused';
-          loginSub.textContent   = 'You can click the Resume Time Button to continue surfing.';
-          
-          document.getElementById('resume-progress-wrap').style.display = '';
-          updateExpiryNotice('resume-expiry-notice', d.expiring_remaining, d.expiring_deadline_secs);
-          
-          var resumeStr = fmtCountdown(d.remaining);
-          var resumeEl = document.getElementById('resume-time');
-          resumeEl.textContent = resumeStr;
-          
-          // Match the font resizing logic used in updateDisplay()
-          if (resumeStr.length > 8) resumeEl.style.fontSize = '1.6rem';
-          else                      resumeEl.style.fontSize = '';
-          
-          var ratio = (d.total > 0) ? Math.max(0, d.remaining / d.total) : 1;
-          var rFill = document.getElementById('resume-prog-fill');
-          rFill.style.width = (ratio * 100) + '%';
-          if (ratio > 0.4)       rFill.style.background = '#4ade80';
-          else if (ratio > 0.15) rFill.style.background = '#fbbf24';
-          else                   rFill.style.background = '#f87171';
-          
-          document.getElementById('btn-resume').style.display = 'block';
+        if (pausedShown(d, f)) {
+          renderPausedView(d, f, selM);
         } else {
           loginTitle.textContent = 'Disconnected';
           loginSub.textContent   = freeAvail
@@ -1879,10 +2275,59 @@ function checkStatus() {
         }
         if (!_coinSID && !_queuePollID && !_coinPendingWait) show('v-login');
       }
+      renderOtherBalance(d, f, selM);
+      renderModeSelects(d, f, selM);
+      syncDataPoll(d, f);
+      noteRunChange(d, f);
     })
     .catch(function() { 
-      setTimeout(checkStatus, 1500); 
+      retryStatusSoon();
     });
+}
+
+/* The paused view is shown when something is usable and nothing runs. A legacy
+   reply keeps today's test (a paused time row). */
+function pausedShown(d, f) {
+  return f.legacy ? !!(d.has_paused && d.remaining > 0)
+                  : !!(d.has_paused && (f.timeUsable || f.dataUsable));
+}
+
+/* The paused view for selM (4.2). Also called from the dropdown, from the
+   cached reply, with no request (4.3.2). */
+function renderPausedView(d, f, selM) {
+  var nm = (selM === 'data') ? 'Data' : 'Time';
+  document.getElementById('login-title').textContent = nm + ' Paused';
+  document.getElementById('login-sub').textContent   = f.dropdownShown
+    ? 'You can click the Resume Button to continue surfing.'
+    : 'You can click the Resume ' + nm + ' Button to continue surfing.';
+
+  document.getElementById('resume-progress-wrap').style.display = '';
+
+  if (selM === 'data') {
+    updateExpiryNoticeData('resume-expiry-notice', d.data_expiring_remaining, d.data_expiring_deadline_secs);
+    setGauge('resume-time', 'resume-prog-fill', fmtBytes(d.data_remaining), dataRatio(d));
+  } else {
+    updateExpiryNotice('resume-expiry-notice', d.expiring_remaining, d.expiring_deadline_secs);
+
+    var resumeStr = fmtCountdown(d.remaining);
+    var resumeEl = document.getElementById('resume-time');
+    resumeEl.textContent = resumeStr;
+
+    // Match the font resizing logic used in updateDisplay()
+    if (resumeStr.length > 8) resumeEl.style.fontSize = '1.6rem';
+    else                      resumeEl.style.fontSize = '';
+
+    var ratio = (d.total > 0) ? Math.max(0, d.remaining / d.total) : 1;
+    var rFill = document.getElementById('resume-prog-fill');
+    rFill.style.width = (ratio * 100) + '%';
+    if (ratio > 0.4)       rFill.style.background = '#4ade80';
+    else if (ratio > 0.15) rFill.style.background = '#fbbf24';
+    else                   rFill.style.background = '#f87171';
+  }
+
+  var rb = document.getElementById('btn-resume');
+  rb.textContent = f.dropdownShown ? 'Resume' : 'Resume ' + nm;
+  rb.style.display = 'block';
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -1997,15 +2442,20 @@ function doFreeWifi() {
 }
 
 function doResume(auto) {
+  // Time-only: today's body. Otherwise the mode is explicit (4.3.4), and a
+  // silent auto-resume can only ever start time (4.3.5).
+  var body = 'resume=1';
+  if (_lastS && !portalFlags(_lastS).legacy) body += '&mode=' + (auto ? 'time' : _selMode);
   fetch('/cgi-bin/login.sh', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'resume=1'
+    body: body
   })
   .then(function(r) { return r.json(); })
   .then(function(d) {
     _autoResuming = false;
     if (d.ok) {
+      _ownChangeUntil = Date.now() + 10000;
       show('v-status');
       // Same captive-portal-compatibility reload as the coin-success path
       // (see RELOAD_AFTER_TIME_ADDED_ENABLED) — applies to both a manual
@@ -2021,7 +2471,10 @@ function doResume(auto) {
     } else {
       var msgs = {
         no_mac: "Can't detect your device MAC.",
-        no_paused_session: "No paused session found. It may have expired."
+        no_paused_session: "No paused session found. It may have expired.",
+        no_data_balance: _modeMsgs.no_data_balance,
+        no_class: _modeMsgs.no_class,
+        whitelisted: _modeMsgs.whitelisted
       };
       toastr.error(msgs[d.error] || 'Failed to resume session.');
     }
@@ -2030,6 +2483,32 @@ function doResume(auto) {
     _autoResuming = false;
     if (!auto) toastr.error('Connection error.');
   });
+}
+
+/* 6.9.2: the toast for a voucher reply that carries the new keys. null for a
+   reply without type: that is a time voucher and keeps today's behaviour. */
+function voucherToast(d) {
+  if (d.type !== 'time' && d.type !== 'data') return null;
+  if (d.type === 'time') {
+    if (d.balance_only === true)
+      return ['success', 'Added to your time balance: ' + fmtCountdown(d.remaining) + ' in total. You are still using data.'];
+    return ['success', d.stacked
+      ? '\u2714\ufe0f Time stacked! ' + fmtCountdown(d.remaining) + ' remaining total.'
+      : '\u2714\ufe0f Connected! '    + fmtCountdown(d.remaining) + ' remaining.'];
+  }
+  var added = fmtBytes(d.data_added);
+  if (d.balance_only === true)
+    return ['success', 'Added ' + added + ' to your data balance. You are still using time.'];
+  if (d.online === false) {
+    var tap = resumeTap('data');
+    var why = {
+      no_class:    'Your device could not be set up for data yet. ' + tap + ' to try again.',
+      whitelisted: 'This device has unlimited access.',
+      rules:       'It could not be started right now. ' + tap + ' to try again.'
+    }[d.reason];
+    return ['warning', 'Data added: ' + added + '. It is saved in your balance.' + (why ? ' ' + why : '')];
+  }
+  return ['success', 'Data added: ' + added + '. ' + fmtBytes(d.data_remaining) + ' left.'];
 }
 
 function doLogin() {
@@ -2045,8 +2524,11 @@ function doLogin() {
   .then(function(d) {
     if (d.ok) {
       document.getElementById('login-code').value = '';
-      show('v-status');
+      var lvt = voucherToast(d);
+      // A data voucher that left nothing running stays on this view (4.5 item 2).
+      if (!(lvt && d.online === false)) show('v-status');
       checkStatus();
+      if (lvt) toastr[lvt[0]](lvt[1]);
     } else if (d.error === 'voucher_suspended') {
       var vmins = d.wait_minutes || 1;
       toastr.error('Too many wrong voucher codes. Please wait ' + vmins + ' more minute' + (vmins !== 1 ? 's' : '') + '.');
@@ -2058,6 +2540,7 @@ function doLogin() {
         expired:   'This voucher has expired and can no longer be redeemed.',
         no_internet:'No internet connection right now — voucher redemption is temporarily unavailable.',
         voucher_disabled:'Voucher redemption is currently unavailable.',
+        try_again:'Something went wrong — please try again.',
         cooldown:'Too many attempts. Please wait a moment.'
       };
       toastr.error(msgs[d.error] || 'Something went wrong — please try again.');
@@ -2083,7 +2566,9 @@ function doAddTime() {
       document.getElementById('add-code').value = '';
       checkStatus();
 
-      toastr.success(
+      var avt = voucherToast(d);
+      if (avt) toastr[avt[0]](avt[1]);
+      else toastr.success(
         d.stacked
           ? '\u2714\ufe0f Time stacked! ' + fmtCountdown(d.remaining) + ' remaining total.'
           : '\u2714\ufe0f Connected! '    + fmtCountdown(d.remaining) + ' remaining.'
@@ -2098,6 +2583,7 @@ function doAddTime() {
         expired: 'This voucher has expired.',
         no_internet:'No internet connection right now — voucher redemption is temporarily unavailable.',
         voucher_disabled:'Voucher redemption is currently unavailable.',
+        try_again:'Something went wrong — please try again.',
         cooldown:'Too many attempts. Please wait a moment.'
       };
       toastr.error(msgs[d.error] || 'Error — please try again.');
@@ -2109,6 +2595,7 @@ function doAddTime() {
 }
 
 function doLogout() {
+  _ownChangeUntil = Date.now() + 10000;
   if (_timerID) { clearInterval(_timerID); _timerID = null; }
 
   fetch('/cgi-bin/logout.sh', {
@@ -2140,6 +2627,8 @@ document.addEventListener('keydown', function(e) {
 
   if (e.key !== 'Enter') return;
   if (coinOpen) return;
+  var ratesBox = document.getElementById('rates-modal-overlay');
+  if (ratesBox && ratesBox.classList.contains('open')) return;   // #32: Enter on a tab must not resume or log in behind the popup
 
   var loginView     = document.getElementById('v-login');
   var statusView    = document.getElementById('v-status');
@@ -2161,13 +2650,15 @@ function checkCoinEnabled(pendingRetries) {
   fetch('/cgi-bin/coin.sh?action=config', { cache: 'no-store' })
     .then(function(r) { return r.json(); })
     .then(function(d) {
+      _cfg = d;
+      if (_lastS) updateAvailCoinsRow(_lastS);   // the Available Coins row depends on which types are enabled
       var on = d.enabled === true;
       // Insert Coin: needs the coin acceptor ON *and* at least one configured
       // NodeMCU (nothing to insert a coin into otherwise).
       var haveNodes = Array.isArray(d.nodemcus) && d.nodemcus.length > 0;
       // WiFi Rates: shown whenever rates are configured, independent of the
       // coin on/off toggle (coin.sh returns the rates string in both states).
-      var hasRates = !!(d.rates && d.rates.trim());
+      var hasRates = !!((d.rates && d.rates.trim()) || (d.data_rates && d.data_rates.trim()));
       ['btn-coin-login', 'btn-coin-status'].forEach(function(id) {
         var el = document.getElementById(id);
         if (el) el.style.display = (on && haveNodes) ? 'block' : 'none';
@@ -2258,35 +2749,153 @@ function doQueueCancel() {
 /* ────────────────────────────────────────────────────────────────
    Coin — rates modal
 ─────────────────────────────────────────────��────────────────── */
-function renderRatesList(ratesStr) {
-  var list = document.getElementById('rates-list');
-  if (!list) return;
-  list.innerHTML = '';
+/* Spec 4.4.7 (D-47, D-48, #32). One table per type: Amount | Time (or Data), plus Validity when at
+   least one rate in that list has one. With both types and a rate in each, a Time | Data tab bar
+   (outside the scrolling body, so it stays in view) and one table at a time; the opening tab is the
+   one the customer last tapped, remembered on the device. */
+var _ratesTabMem = null;   // the last tab tapped, for the life of the page (storage can be unavailable)
+function ratesTabGet() {
+  var v = null;
+  try { v = localStorage.getItem('ratesTab'); } catch (e) {}
+  return (v === 'time' || v === 'data') ? v : _ratesTabMem;
+}
+function ratesTabSet(v) {
+  _ratesTabMem = v;
+  try { localStorage.setItem('ratesTab', v); } catch (e) {}
+}
 
-  var pairs = (ratesStr || '').trim().split(/\s+/).filter(Boolean);
-  if (!pairs.length) {
-    list.innerHTML = '<div class="rates-empty">No rates configured.</div>';
-    return;
-  }
-
-  pairs.forEach(function(pair) {
+/* rows of one list: the peso amount, the time or data cell, and the validity cell ('' = none).
+   The third field of the token is the validity in whole minutes; absent, 0 or not a number is none. */
+function rateRows(str, isData) {
+  return ratePairs(str).map(function(pair) {
     var kv = pair.split(':');
-    if (kv.length < 2) return;
-    var row = document.createElement('div');
-    row.className = 'rates-row';
-    var pesoEl = document.createElement('span');
-    pesoEl.className = 'rp';
-    pesoEl.textContent = '\u20b1' + kv[0];
-    var timeEl = document.createElement('span');
-    timeEl.className = 'rt';
-    timeEl.textContent = fmtMinutesLong(kv[1]);
-    row.appendChild(pesoEl);
-    row.appendChild(timeEl);
-    list.appendChild(row);
+    var v = parseInt(kv[2], 10);
+    return { peso: kv[0],
+             val: isData ? fmtBytes(Math.floor(parseFloat(kv[1]) * 1000000 + 0.5)) : fmtMinutesLong(kv[1]),
+             valid: (v > 0) ? fmtMinutesLong(v) : '' };
   });
 }
 
+function rateCell(tag, cls, text) {
+  var c = document.createElement(tag);
+  if (cls) c.className = cls;
+  c.textContent = text;
+  return c;
+}
+
+function rateTable(name, rows) {
+  var withValidity = rows.some(function(r) { return r.valid !== ''; });
+  var wrap = document.createElement('div');
+  wrap.className = 'rates-table-wrap';
+  var t = document.createElement('table');
+  t.className = 'rates-table';
+  var hr = document.createElement('tr');
+  ['Amount', name].concat(withValidity ? ['Validity'] : []).forEach(function(h) {
+    var th = rateCell('th', '', h);
+    th.setAttribute('scope', 'col');
+    hr.appendChild(th);
+  });
+  var head = document.createElement('thead');
+  head.appendChild(hr);
+  t.appendChild(head);
+  var body = document.createElement('tbody');
+  rows.forEach(function(r) {
+    var tr = document.createElement('tr');
+    tr.appendChild(rateCell('td', 'rp', LME_CUR + r.peso));
+    tr.appendChild(rateCell('td', 'rt', r.val));
+    if (withValidity) tr.appendChild(rateCell('td', r.valid === '' ? 'rv none' : 'rv', r.valid === '' ? 'No expiry' : r.valid));
+    body.appendChild(tr);
+  });
+  t.appendChild(body);
+  wrap.appendChild(t);
+  return wrap;
+}
+
+/* secs: the lists that have rates, Time first: [{ key: 'time' | 'data', name: 'Time' | 'Data', rows: [...] }] */
+function renderRatesPopup(secs) {
+  var list = document.getElementById('rates-list');
+  var bar  = document.getElementById('rates-tabs');
+  var box  = document.getElementById('rates-modal');
+  if (!list) return;
+  list.innerHTML = '';
+  if (box) box.className = 'rates-modal';
+  if (bar) { bar.innerHTML = ''; bar.hidden = true; }
+  if (!secs.length) {
+    list.innerHTML = '<div class="rates-empty">No rates configured.</div>';
+    return;
+  }
+  if (secs.length === 1 || !bar) {
+    list.appendChild(rateTable(secs[0].name, secs[0].rows));
+    return;
+  }
+  if (box) box.className = 'rates-modal tabbed';
+  bar.hidden = false;
+  var want = ratesTabGet();
+  var cur = secs[0].key;
+  secs.forEach(function(s) { if (s.key === want) cur = want; });
+  var tabs = [];
+  function pick(key, focus) {
+    secs.forEach(function(s, i) {
+      var on = (s.key === key);
+      tabs[i].tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tabs[i].tab.tabIndex = on ? 0 : -1;
+      tabs[i].panel.hidden = !on;
+      if (on && focus) tabs[i].tab.focus();
+    });
+  }
+  secs.forEach(function(s, i) {
+    var tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'rates-tab';
+    tab.id = 'rates-tab-' + s.key;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', 'rates-panel-' + s.key);
+    tab.textContent = s.name;
+    var panel = document.createElement('div');
+    panel.className = 'rates-panel';
+    panel.id = 'rates-panel-' + s.key;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', tab.id);
+    panel.appendChild(rateTable(s.name, s.rows));
+    tab.onclick = function() { pick(s.key, false); ratesTabSet(s.key); };
+    tab.onkeydown = function(e) {
+      var to = -1;
+      if (e.key === 'ArrowRight') to = (i + 1) % secs.length;
+      else if (e.key === 'ArrowLeft') to = (i + secs.length - 1) % secs.length;
+      else if (e.key === 'Home') to = 0;
+      else if (e.key === 'End') to = secs.length - 1;
+      if (to < 0) return;
+      e.preventDefault();
+      pick(secs[to].key, true);
+      ratesTabSet(secs[to].key);
+    };
+    bar.appendChild(tab);
+    list.appendChild(panel);
+    tabs.push({ tab: tab, panel: panel });
+  });
+  pick(cur, false);
+}
+
+/* time-only install (the config has no data keys): the rates string alone */
+function renderRatesList(ratesStr) {
+  var rows = rateRows(ratesStr, false);
+  renderRatesPopup(rows.length ? [{ key: 'time', name: 'Time', rows: rows }] : []);
+}
+
+/* 4.4.7: the config of an install with a data rate; only the enabled types with a rate count */
+function renderRatesBlocks(c) {
+  var secs = [];
+  if (c.time_enabled !== false) { var tr = rateRows(c.rates, false); if (tr.length) secs.push({ key: 'time', name: 'Time', rows: tr }); }
+  if (c.data_enabled === true)  { var dr = rateRows(c.data_rates, true); if (dr.length) secs.push({ key: 'data', name: 'Data', rows: dr }); }
+  renderRatesPopup(secs);
+}
+
 function openRatesModal() {
+  if (_cfg && _cfg.data_enabled === true) {
+    renderRatesBlocks(_cfg);
+    document.getElementById('rates-modal-overlay').classList.add('open');
+    return;
+  }
   if (_cachedRates) {
     renderRatesList(_cachedRates);
     document.getElementById('rates-modal-overlay').classList.add('open');
@@ -2298,6 +2907,7 @@ function openRatesModal() {
     .then(function(r) { return r.json(); })
     .then(function(d) {
       _cachedRates = d.rates || '';
+      if (d.data_enabled === true) { _cfg = d; renderRatesBlocks(d); return; }
       renderRatesList(_cachedRates);
     })
     .catch(function() { });
@@ -2306,6 +2916,281 @@ function openRatesModal() {
 function closeRatesModal() {
   var overlay = document.getElementById('rates-modal-overlay');
   if (overlay) overlay.classList.remove('open');
+}
+
+/* ────────────────────────────────────────────────────────────────
+   Coin — which types exist, previews, choose view, convert (spec 4.4)
+──────────────────────────────────────────────────────────────── */
+/* 'time' (today's flow), 'data' (data-only, 4.4.6) or 'both' (choose flow). The
+   config has time_enabled / data_enabled only when a data rate exists. */
+function coinMode() {
+  var c = _cfg || {};
+  var t = c.time_enabled !== false;
+  var dd = c.data_enabled === true;
+  return (t && dd) ? 'both' : (dd ? 'data' : 'time');
+}
+
+function coinNums(d) {
+  return { m: (typeof d.minutes === 'number') ? d.minutes : 0,
+           b: (typeof d.data_bytes === 'number') ? d.data_bytes : 0 };
+}
+
+/* Is there anything to take yet? Time-only: today's test (minutes). */
+function coinGot(m, b) {
+  var k = coinMode();
+  return (k === 'data') ? b > 0 : ((k === 'both') ? (m > 0 || b > 0) : m > 0);
+}
+
+function coinPreviewText(m, b) {
+  var k = coinMode();
+  if (k === 'both') {
+    if (m > 0 && b > 0) return fmtMinutesLong(m) + ' of time or ' + fmtBytes(b) + ' of data';
+    if (m > 0) return fmtMinutesLong(m) + ' of time';
+    return fmtBytes(b) + ' of data';
+  }
+  if (k === 'data') return fmtBytes(b) + ' Internet Access.';
+  return fmtMinutesLong(m) + ' Internet Access.';
+}
+
+function coinAddedText(m, b) {
+  var k = coinMode();
+  if (k === 'data' || (k === 'both' && !(m > 0))) return fmtBytes(b) + ' added.';
+  return '' + fmtMinutesLong(m) + ' added.';
+}
+
+/* 4.4.4: the page's own preview of what an amount buys, one type at a time.
+   Same loop as the server's _greedy (coin.sh, coin_result.sh): every token of the
+   list, an exchange sort on the pesos with a strict ">" (it does not keep list
+   order among equal pesos, spec 5.1.1 rule 3), then c = floor(rem / peso) per token.
+   The server is the contract: do not "improve" the sort here. */
+function greedyTotal(ratesStr, amount, isData) {
+  var num = function(s) { var n = parseFloat(s); return isNaN(n) ? 0 : n; };
+  var P = [], V = [], n, i, j, t;
+  (ratesStr || '').trim().split(/\s+/).filter(Boolean).forEach(function(tok) {
+    var kv = tok.split(':');
+    P.push(num(kv[0]));
+    V.push(num(kv[1]));
+  });
+  n = P.length;
+  for (i = 0; i < n - 1; i++) {
+    for (j = i + 1; j < n; j++) {
+      if (P[j] > P[i]) {
+        t = P[i]; P[i] = P[j]; P[j] = t;
+        t = V[i]; V[i] = V[j]; V[j] = t;
+      }
+    }
+  }
+  var rem = amount, total = 0;
+  for (i = 0; i < n; i++) {
+    var b = isData ? Math.floor(V[i] * 1000000 + 0.5) : V[i];
+    if (!(P[i] > 0) || (isData && !(b > 0))) continue;
+    var c = Math.floor(rem / P[i]);
+    if (c > 0) { total += c * b; rem -= c * P[i]; }
+  }
+  return total;
+}
+
+function smallestPeso(ratesStr) {
+  var min = 0;
+  (ratesStr || '').trim().split(/\s+/).filter(Boolean).forEach(function(tok) {
+    var kv = tok.split(':');
+    var peso = parseInt(kv[0], 10);
+    if (kv.length >= 2 && peso > 0 && (!min || peso < min)) min = peso;
+  });
+  return min;
+}
+
+/* 4.4.7 helpers */
+function ratePairs(str) {
+  return (str || '').trim().split(/\s+/).filter(Boolean).filter(function(t) { return t.split(':').length >= 2; });
+}
+
+function withConfig(cb) {
+  if (_cfg) { cb(_cfg); return; }
+  fetch('/cgi-bin/coin.sh?action=config', { cache: 'no-store' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { _cfg = d; cb(d); })
+    .catch(function() { });
+}
+
+/* The choose view's two convert buttons from the two previews (4.4.3 item 3). */
+function renderChoose(amount, pm, pb) {
+  _chooseState = { amount: amount, pm: pm, pb: pb };
+  var c = _cfg || {};
+  document.getElementById('coin-amount').textContent = amount;
+  [['time', pm, fmtMinutesLong(pm), c.rates], ['data', pb, fmtBytes(pb), c.data_rates]].forEach(function(k) {
+    var btn = document.getElementById('btn-convert-' + k[0]);
+    btn.querySelector('.convert-lbl').textContent = 'Convert to ' + (k[0] === 'time' ? 'Time' : 'Data');
+    var sub = document.getElementById('convert-' + k[0] + '-sub');
+    if (k[1] > 0) {
+      sub.textContent = k[2];
+      btn.disabled = false;
+    } else {
+      sub.textContent = 'Minimum ' + LME_CUR + smallestPeso(k[3]);
+      btn.disabled = true;
+    }
+  });
+}
+
+function openChooseView(amount, pm, pb) {
+  var g = function(id) { return document.getElementById(id); };
+  _chooseOpen = true;
+  _convertBusy = false;
+  _hideCoinButtons();
+  g('coin-modal-title').textContent = '· Your Coins';
+  g('coin-modal-sub').textContent = 'Choose what to buy with your coins.';
+  var prev = g('coin-preview');
+  prev.textContent = '';
+  prev.className = 'coin-preview';
+  document.querySelector('.coin-win-head').hidden = true;
+  document.querySelector('.coin-bar-bg').hidden = true;
+  g('coin-reconnect').hidden = true;
+  g('coin-choose').hidden = false;
+  renderChoose(amount, pm, pb);
+  g('coin-modal-overlay').classList.add('open');
+}
+
+/* Back to the insert view: every fresh coin window starts here. */
+function showInsertView() {
+  _chooseOpen = false;
+  var g = function(id) { return document.getElementById(id); };
+  g('coin-choose').hidden = true;
+  document.querySelector('.coin-win-head').hidden = false;
+  document.querySelector('.coin-bar-bg').hidden = false;
+  g('coin-modal-title').textContent = '· Insert Coin';
+  g('coin-modal-sub').textContent = 'Drop coins into the slot now.';
+}
+
+function closeChoose() {
+  _chooseOpen = false;
+  closeCoinModalUI();
+  checkStatus();
+}
+
+/* A poll answered complete with choose:true (4.4.3). */
+function onCoinChoose(d) {
+  _pauseCoinBgMusic();
+  _hideCoinButtons();
+  _coinSID = null;     // the coin session is over (checkStatus's guards must not wait for it)
+  var amount = (typeof d.amount === 'number') ? d.amount : 0;
+  var pm = d.preview_minutes > 0 ? d.preview_minutes : 0;
+  var pb = d.preview_data_bytes > 0 ? d.preview_data_bytes : 0;
+  if (!(pm > 0) && !(pb > 0)) {
+    // Nothing to choose: today's below-minimum branch (4.4.3 item 4).
+    document.getElementById('coin-amount').textContent = amount;
+    toastr.error('Not enough coins yet. Your ' + LME_CUR + amount + ' is saved under Available Coins.');
+    setTimeout(function() { closeCoinModalUI(); checkStatus(); }, 2000);
+    return;
+  }
+  openChooseView(amount, pm, pb);
+}
+
+/* 4.4.4: reopen the choose view from the Available Coins row, no request but
+   the config when it has not loaded. silent: no toast when nothing is
+   convertible (the automatic opening of 4.8.3). */
+function openChooseFromBank(silent) {
+  if (_coinSID) return;
+  var amt = _lastS ? (parseInt(_lastS.available_coins, 10) || 0) : 0;
+  if (!(amt > 0)) return;
+  withConfig(function(c) {
+    if (!(c.time_enabled === true && c.data_enabled === true)) return;
+    var pm = greedyTotal(c.rates, amt, false);
+    var pb = greedyTotal(c.data_rates, amt, true);
+    if (!(pm > 0) && !(pb > 0)) {
+      if (!silent) toastr.error('Not enough coins yet. Your ' + LME_CUR + amt + ' is saved under Available Coins.');
+      return;
+    }
+    openChooseView(amt, pm, pb);
+  });
+}
+
+function setCoinRowTap(row, on) {
+  if (on) {
+    row.setAttribute('role', 'button');
+    row.tabIndex = 0;
+    row.classList.add('coin-row-tap');
+    row.onclick = function() { openChooseFromBank(false); };
+    row.onkeydown = function(e) {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openChooseFromBank(false); }
+    };
+  } else if (row.classList.contains('coin-row-tap')) {
+    row.removeAttribute('role');
+    row.removeAttribute('tabindex');
+    row.classList.remove('coin-row-tap');
+    row.onclick = null;
+    row.onkeydown = null;
+  }
+}
+
+/* 4.4.5: turn the banked coins into a balance. */
+function doConvert(to) {
+  if (_convertBusy) return;
+  _convertBusy = true;
+  var bt = document.getElementById('btn-convert-time');
+  var bd = document.getElementById('btn-convert-data');
+  bt.disabled = true;
+  bd.disabled = true;
+  (to === 'data' ? bd : bt).querySelector('.convert-lbl').textContent = 'Converting.';
+  fetch('/cgi-bin/coin.sh?action=convert&to=' + to, { cache: 'no-store' })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { _convertBusy = false; onConvertReply(to, d); })
+    .catch(function() {
+      _convertBusy = false;
+      if (_chooseState) renderChoose(_chooseState.amount, _chooseState.pm, _chooseState.pb);
+      toastr.error('Connection error.');
+    });
+}
+
+function onConvertReply(to, d) {
+  var again = function() { if (_chooseState) renderChoose(_chooseState.amount, _chooseState.pm, _chooseState.pb); };
+  if (!d.ok) {
+    var msgs = {
+      no_coins:      'No coins to convert.',
+      below_minimum: 'Not enough coins for ' + (to === 'data' ? 'data' : 'time') + ' yet.',
+      type_disabled: 'That option is not available.',
+      busy:          'Please try again.',
+      no_mac:        "Can't detect your device MAC."
+    };
+    toastr.error(msgs[d.error] || "Couldn't convert. Please try again.");
+    if (d.error === 'no_coins') closeChoose(); else again();
+    return;
+  }
+  var Tm  = (to === 'data') ? 'Data' : 'Time';
+  var amt = (to === 'data') ? fmtBytes(d.data_bytes) : fmtMinutesLong(d.minutes);
+  var banked = (typeof d.banked === 'number') ? d.banked : 0;
+  var msg, warn = false, online = false;
+  if (d.resumed === true) {
+    msg = amt + " added. You're online on " + Tm + '.';
+    online = true;
+  } else if (d.reason === 'no_class') {
+    msg = amt + ' added. Your device could not be set up for data yet. ' + resumeTap('data') + ' to try again.';
+    warn = true;
+  } else if (d.mode === 'none') {
+    msg = 'Added ' + amt + ' to your ' + Tm + ' balance. Tap Resume to use it.';
+  } else if (d.mode === 'time' || d.mode === 'data') {
+    msg = (d.mode !== to)
+      ? 'Added ' + amt + ' to your ' + Tm + ' balance. You are still using ' + d.mode + '.'
+      : amt + ' added.';
+  } else {
+    msg = amt + ' added.';
+  }
+  // What is left (4.4.5): the view stays open while either type can still be
+  // bought with the leftover pesos, else it closes.
+  var c = _cfg || {};
+  var np = greedyTotal(c.rates, banked, false);
+  var nd = greedyTotal(c.data_rates, banked, true);
+  var keepOpen = !online && (np > 0 || nd > 0);
+  if (!keepOpen && banked > 0) msg += ' ' + LME_CUR + banked + ' left in Available Coins.';
+  if (warn) toastr.warning(msg); else toastr.success(msg);
+  if (keepOpen) {
+    renderChoose(banked, np, nd);
+    checkStatus();
+  } else if (online && _reloadAfterTimeAdded) {
+    // the same captive-portal-compatibility reload as a coin that brings the device online
+    location.reload();
+  } else {
+    closeChoose();
+  }
 }
 
 /* ────────────────────────────────────────────────────────────────
@@ -2320,17 +3205,20 @@ function openCoinModal() {
   if (recon) recon.hidden = true;
   var barBg = document.querySelector('.coin-bar-bg');
   if (barBg) barBg.classList.remove('paused');
+  showInsertView();
 
   var overlay = document.getElementById('coin-modal-overlay');
   if (overlay) overlay.classList.add('open');
 }
 
 function closeCoinModalUI() {
+  _chooseOpen = false;
   var overlay = document.getElementById('coin-modal-overlay');
   if (overlay) overlay.classList.remove('open');  
 }
 
 function closeCoinModal() {
+  if (_chooseOpen) { closeChoose(); return; }   // the x and Escape; Cancel is hidden in this view
   var cancelBtn = document.getElementById('btn-coin-cancel');
   if (cancelBtn && cancelBtn.disabled) return;
   doCoinCancel();
@@ -2474,11 +3362,13 @@ function doCoinStart(fromStatus, isPolling) {
 
       var resumedAmount  = (typeof d.amount === 'number')  ? d.amount  : 0;
       var resumedMinutes = (typeof d.minutes === 'number') ? d.minutes : 0;
+      var resumedBytes   = (typeof d.data_bytes === 'number') ? d.data_bytes : 0;
+      var resumedGot     = coinGot(resumedMinutes, resumedBytes);   // time-only: minutes > 0, as before
 
       document.getElementById('coin-amount').textContent = resumedAmount;
       var prev = document.getElementById('coin-preview');
-      if (resumedMinutes > 0) {
-        prev.textContent = fmtMinutesLong(resumedMinutes) + ' Internet Access.';
+      if (resumedGot) {
+        prev.textContent = coinPreviewText(resumedMinutes, resumedBytes);
         prev.className = 'coin-preview active';
       } else {
         prev.textContent = 'insert coins to begin';
@@ -2487,7 +3377,7 @@ function doCoinStart(fromStatus, isPolling) {
       
       var doneBtn = document.getElementById('btn-coin-done');
       if (doneBtn) { 
-        doneBtn.disabled = !(resumedMinutes > 0); 
+        doneBtn.disabled = !resumedGot;
         doneBtn.innerHTML = 'Done';
       }
       
@@ -2499,7 +3389,7 @@ function doCoinStart(fromStatus, isPolling) {
         // (see coin_result.sh), not lost — so Cancel must stay available
         // while resumedAmount > 0 but resumedMinutes is still 0, letting
         // the user cancel and insert more later instead of getting stuck.
-        if (resumedMinutes > 0) {
+        if (resumedGot) {
           cancelBtn.disabled = true;
         } else {
           cancelBtn.disabled = false;
@@ -2683,8 +3573,10 @@ function startCoinPoll() {
             var doneBtn = document.getElementById('btn-coin-done');
             var cancelBtn = document.getElementById('btn-coin-cancel');
             
-            if (d.minutes > 0) {
-              prev.textContent = fmtMinutesLong(d.minutes) + ' Internet Access.';
+            var pn = coinNums(d);
+            var pgot = coinGot(pn.m, pn.b);       // time-only: d.minutes > 0, as before
+            if (pgot) {
+              prev.textContent = coinPreviewText(pn.m, pn.b);
               prev.className = 'coin-preview active';
               if (doneBtn) doneBtn.disabled = false;
             } else {
@@ -2698,7 +3590,7 @@ function startCoinPoll() {
               // just because d.amount > 0 — a below-minimum amount is banked
               // on cancel, so the user should still be able to cancel and
               // insert more later instead of the button disappearing on them.
-              if (d.minutes > 0) {
+              if (pgot) {
                 cancelBtn.disabled = true;
               } else {
                 cancelBtn.disabled = false;
@@ -2755,10 +3647,12 @@ function startCoinPoll() {
           stopCoinPoll();
           _isFinalizing = false;
           _coinReconnecting = false;
+          if (d.choose === true) { onCoinChoose(d); return; }   // both types: the customer chooses (4.4.3)
           document.getElementById('coin-amount').textContent = d.amount;
           var prev2 = document.getElementById('coin-preview');
-          if (d.minutes > 0) {
-            prev2.textContent = '' + fmtMinutesLong(d.minutes) + ' added.';
+          var cn = coinNums(d);
+          if (coinGot(cn.m, cn.b)) {           // time-only: d.minutes > 0, as before
+            prev2.textContent = coinAddedText(cn.m, cn.b);
             prev2.className = 'coin-preview active';
             _pauseCoinBgMusic();
             _hideCoinButtons();
@@ -2774,7 +3668,9 @@ function startCoinPoll() {
           } else {
             _pauseCoinBgMusic();
             _hideCoinButtons();
-            toastr.error("No time granted, there wasn't enough coins inserted.");
+            toastr.error(coinMode() === 'data'
+              ? "No data granted, there wasn't enough coins inserted."
+              : "No time granted, there wasn't enough coins inserted.");
             setTimeout(function() { _coinSID = null; closeCoinModalUI(); checkStatus(); }, 2000);
           }
 
@@ -2791,7 +3687,7 @@ function startCoinPoll() {
                       ? d.amount
                       : (parseInt(document.getElementById('coin-amount').textContent, 10) || 0);
           if (amt > 0) {
-            if (d.minutes > 0) {
+            if (d.minutes > 0 || d.data_bytes > 0) {
               toastr.success('Coinslot unexpectedly disconnected, but your ' + amt + ' peso(s) was saved to the available coins.');
             } else {
               toastr.error('Coinslot session expired.');
@@ -2876,7 +3772,11 @@ function doCoinDone() {
   _pauseCoinBgMusic(); 
 
   var prev = document.getElementById('coin-preview');
-  if (prev) { prev.textContent = 'Adding time.'; prev.className = 'coin-preview active'; }
+  if (prev) {
+    var dk = coinMode();
+    prev.textContent = (dk === 'both') ? 'Saving your coins.' : (dk === 'data' ? 'Adding data.' : 'Adding time.');
+    prev.className = 'coin-preview active';
+  }
 
   fetch('/cgi-bin/coin.sh?action=cancel&sid=' + sid, { cache: 'no-store' })
     .catch(function() { });
@@ -2912,6 +3812,13 @@ checkCoinEnabled();
     if(c.footer !== undefined){
       var ft = document.getElementById('portal-footer-text');
       if(ft) ft.textContent = c.footer;
+    }
+
+    // Currency symbol: the peso sign unless the admin changed it
+    if(c.currency){
+      LME_CUR = c.currency;
+      var cs = document.querySelectorAll('.lme-cur');
+      for(var ci = 0; ci < cs.length; ci++) cs[ci].textContent = c.currency;
     }
     
     // 2. Update logos

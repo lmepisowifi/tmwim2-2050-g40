@@ -39,19 +39,55 @@
         .pon-signal-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
         .pon-signal-badge.no-signal  { background: rgba(244,67,54,.15); color: var(--lme-danger, #ef9a9a); }
         .pon-signal-badge.has-signal { background: rgba(76,175,80,.15);  color: var(--lme-ok, #81c784); }
-        .pon-signal-badge .dot, .port-status-badge .dot, .wan-status-badge .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+        .pon-signal-badge .dot, .wan-status-badge .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
         .pon-signal-badge.no-signal .dot  { background: var(--lme-danger, #ef9a9a); }
         .pon-signal-badge.has-signal .dot { background: var(--lme-ok, #81c784); }
         .pon-no-signal { color: var(--text-secondary); font-style: italic; font-size: 12px; }
-        .port-status-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
-        .port-status-badge.port-up   { background: rgba(76,175,80,.15);  color: var(--lme-ok, #81c784); }
-        .port-status-badge.port-down { background: var(--lme-tint-2, rgba(255,255,255,.07)); color: var(--text-secondary); }
-        .port-status-badge.port-unknown { background: rgba(255,152,0,.13); color: var(--lme-warn, #ffb74d); }
-        .port-status-badge.port-up .dot   { background: var(--lme-ok, #81c784); animation: port-pulse 2.4s ease-in-out infinite; }
-        .port-status-badge.port-down .dot { background: var(--lme-tint-3, rgba(255,255,255,.25)); }
-        .port-status-badge.port-unknown .dot { background: var(--lme-warn, #ffb74d); }
+        /* LAN Ports: one RJ45 tile per port. Up = accent outline, Down = muted, anything else = amber.
+           The up colour is --lme-port-up (defined for light mode in style.css); change the fallback below to retheme. */
+        /* Four equal columns that shrink with the card (tiles stay 64px on wide screens), so the
+           four ports never wrap to a second row on a phone. */
+        .lan-ports { display: grid; grid-template-columns: repeat(2, minmax(0, 64px)); gap: 14px clamp(6px, 2.5vw, 12px); }
+        .lan-ports > div { min-width: 0; }
+        .lan-port { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; min-width: 0; background: none; border: 0; padding: 0; margin: 0; font: inherit; cursor: pointer; border-radius: 12px; }
+        .lan-port:focus-visible { outline: 2px solid var(--accent-color, #fff); outline-offset: 3px; }
+        .lan-port:hover .lan-port-tile { background: var(--lme-tint-1, rgba(255,255,255,.05)); }
+        .lan-port.sel .lan-port-tile { background: var(--lme-tint-2, rgba(255,255,255,.08)); box-shadow: 0 0 0 1px currentColor; }
+        .lan-port-tile { width: 100%; aspect-ratio: 1 / 1; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 9px; display: block; }
+        .lan-port-tile svg { width: 100%; height: 100%; display: block; }
+        .lan-port-speed { font-size: clamp(9px, 3.2vw, 12px); line-height: 16px; min-height: 16px; color: var(--text-primary); white-space: nowrap; }
+        .lan-port-speed.off { color: var(--text-secondary); }
+        .lan-port.port-up      { color: var(--lme-port-up, #a3d714); }
+        .lan-port.port-down    { color: var(--text-muted, #8a8a8a); }
+        .lan-port.port-unknown { color: var(--lme-warn, #ffb74d); }
+        .lan-port-skel { display: block; width: 100%; aspect-ratio: 1 / 1; border-radius: 9px; }
+        /* click-to-expand detail under the tiles */
+        .lan-detail { margin-top: 14px; padding: 12px 16px; border-radius: 8px; background: var(--lme-tint-1, rgba(255,255,255,.04)); display: flex; flex-wrap: nowrap; justify-content: space-between; align-items: center; gap: 10px 12px; }
+        .lan-detail[hidden] { display: none; }
+        .lan-detail-rows { font-size: 13px; line-height: 1.75; min-width: 0; }
+        .lan-detail-rows .k { color: var(--text-secondary); margin-right: 6px; }
+        .lan-detail-rows .mono { font-family: monospace; word-break: break-all; }
+        .lan-detail-rates { display: flex; flex-direction: column; flex: none; gap: 2px; font-size: 13px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .lan-detail-rates .dir { color: var(--text-secondary); font-weight: 400; margin-right: 4px; }
+        /* The WLAN Interfaces card uses the same tile, caption and detail-panel rules as LAN Ports
+           (.lan-ports, .lan-port, .lan-port-tile, .lan-port-speed, .lan-detail), with a Wi-Fi symbol in the tile.
+           The sub-interface tiles (AP, VAP 1-4, Repeater) of an opened band sit in .wlan-subs under the band row. */
+        .wlan-subs { margin-top: 14px; padding: 12px 16px; border-radius: 8px; background: var(--lme-tint-1, rgba(255,255,255,.04)); }
+        .wlan-subs[hidden] { display: none; }
+        .wlan-subs-title { font-size: 12px; color: var(--text-secondary); margin-bottom: 10px; }
+        /* Sub-interface tiles are 25% smaller than the band / LAN tiles: 48px tile, 9px caption, tighter gaps. */
+        .wlan-subs .lan-ports { grid-template-columns: repeat(3, minmax(0, 48px)); gap: 10px clamp(5px, 1.9vw, 9px); }
+        .wlan-subs .lan-port { gap: 3px; }
+        .wlan-subs .lan-port-tile, .wlan-subs .lan-port-skel { border-radius: 7px; }
+        .wlan-subs .lan-port-speed { font-size: 9px; line-height: 12px; min-height: 12px; }
+        .wlan-subs .lan-detail { background: var(--lme-tint-2, rgba(255,255,255,.07)); }
+        /* number of connected stations, on the corner of a band tile (only while it is above 0) */
+        .wl-has-badge { position: relative; }
+        .wl-badge { position: absolute; top: -7px; right: -7px; min-width: 18px; height: 18px; padding: 0 5px; box-sizing: border-box; border-radius: 9px;
+                    font-size: 11px; line-height: 18px; font-weight: 600; text-align: center; font-variant-numeric: tabular-nums;
+                    color: var(--bg-surface, #1e1e1e); background: var(--lme-port-up, #a3d714); }
+        .port-unknown .wl-badge { background: var(--lme-warn, #ffb74d); }
         @keyframes port-pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
-        .port-link-detail { font-size: 12px; color: var(--text-secondary); margin-left: 8px; }
         .wan-status-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }
         .wan-status-badge.wan-up    { background: rgba(76,175,80,.15);  color: var(--lme-ok, #81c784); }
         .wan-status-badge.wan-down  { background: rgba(244,67,54,.15); color: var(--lme-danger, #ef9a9a); }
@@ -59,12 +95,28 @@
         .wan-status-badge.wan-up .dot   { background: var(--lme-ok, #81c784); animation: port-pulse 2.4s ease-in-out infinite; }
         .wan-status-badge.wan-down .dot { background: var(--lme-danger, #ef9a9a); }
         .wan-status-badge.wan-other .dot { background: var(--lme-warn, #ffb74d); }
-        .wan-iface-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 8px 0; border-bottom: 1px solid var(--lme-tint-1, rgba(255,255,255,.05)); }
-        .wan-iface-row:last-child { border-bottom: none; }
-        .wan-iface-name { font-size: 13px; font-family: monospace; color: var(--text-primary); min-width: 72px; }
+        /* WAN Profile Status: one block per interface, laid out like the Sessions card list (info column left, status pill right) */
+        #wan-profiles-body { padding: 0 !important; }   /* style.css gives .card-body padding:16px !important; each block carries its own */
+        .wan-card { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border-color); }
+        .wan-card:last-child { border-bottom: none; }
+        .wc-info { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; font-size: 14px; line-height: 1.55; }
+        .wc-info code { color: var(--text-primary); font-size: 13px; }   /* bootstrap makes <code> pink; index.html has no global code rule like the Sessions page */
+        .wc-v { white-space: nowrap; }
+        .wc-lbl { color: var(--text-secondary); }
+        .wc-side { flex: none; display: flex; align-items: center; }
+        .wc-pill { display: inline-block; padding: 6px 14px; font-size: 13px; font-weight: 700; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+        .wc-pill.wan-up    { background: rgba(76,175,80,.2);  color: var(--lme-ok, #81c784); }
+        .wc-pill.wan-down  { background: rgba(244,67,54,.15); color: var(--lme-danger, #ef9a9a); }
+        .wc-pill.wan-other { background: rgba(255,152,0,.2);  color: var(--lme-warn, #ffb74d); }
+        @media (max-width: 400px) {
+            .wan-card { padding: 10px; gap: 6px; }
+            .wc-info { font-size: 13px; }
+            .wc-info code { font-size: 12px; }
+            .wc-pill { padding: 4px 8px; font-size: 11px; }
+        }
         .wan-iface-detail { font-size: 12px; color: var(--text-secondary); }
         .wan-iface-detail strong { color: var(--text-primary); font-weight: 500; }
-        .wan-empty { font-size: 13px; color: var(--text-secondary); font-style: italic; padding: 2px 0; }
+        .wan-empty { display: block; font-size: 13px; color: var(--text-secondary); font-style: italic; padding: 14px; }
         /* hotspot stats card */
         .hsp-stat { flex: 1 1 0; min-width: 120px; display: flex; flex-direction: column; align-items: center; padding: 10px 16px; border-radius: 8px; background: var(--lme-tint-1, rgba(255,255,255,.04)); gap: 2px; }
         .hsp-stat-val { font-size: 22px; font-weight: 700; color: var(--text-primary); }
@@ -155,6 +207,17 @@
     </div>
 
     <script>
+    // Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The hotspot stats
+    // reply carries it; the last value is kept for the tab so the labels paint right at once.
+    var LME_CUR = '₱';
+    try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+    function lmeCurSet(c) {
+        LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+        try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+        var n = document.querySelectorAll('.lme-cur');
+        for (var i = 0; i < n.length; i++) if (n[i].textContent !== LME_CUR) n[i].textContent = LME_CUR;
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
     function set(id, html) {
         var el = document.getElementById(id);
@@ -216,19 +279,27 @@
         lan: [
             '<div class="col-12 col-lg-6"><div class="card h-100">',
             '<div class="card-header">LAN Ports</div><div class="card-body">',
-            '<div class="status-row"><span class="status-label">LAN 1</span><span class="status-value" id="lan-p0">'+sk('140px')+'</span></div>',
-            '<div class="status-row"><span class="status-label">LAN 2</span><span class="status-value" id="lan-p1">'+sk('140px')+'</span></div>',
+            '<div class="lan-ports">',
+            [0,1].map(function(n){ return '<div id="lan-p'+n+'">'+'<span class="skeleton lan-port-skel"></span></div>'; }).join(''),
+            '</div>',
+            '<div id="lan-detail" class="lan-detail" role="region" aria-live="off" hidden></div>',
             '</div></div></div>'
         ].join(''),
 
         wlan: [
             '<div class="col-12 col-lg-6"><div class="card h-100">',
             '<div class="card-header">WLAN Interfaces</div><div class="card-body">',
-            '<div class="status-row"><span class="status-label">2.4 GHz AP</span><span class="status-value" id="wlan-24-ap">'+sk('160px')+'</span></div>',
-            '<div class="status-row"><span class="status-label">5 GHz AP</span><span class="status-value" id="wlan-5-ap">'+sk('160px')+'</span></div>',
-            '<div class="status-row"><span class="status-label">2.4 GHz Repeater</span><span class="status-value" id="wlan-24-rep">'+sk('160px')+'</span></div>',
-            '<div class="status-row"><span class="status-label">5 GHz Repeater</span><span class="status-value" id="wlan-5-rep">'+sk('160px')+'</span></div>',
-            '<div class="d-flex gap-2 mt-2">',
+            '<div class="lan-ports">',
+            [0,1].map(function(n){ return '<div id="wlan-p'+n+'">'+'<span class="skeleton lan-port-skel"></span></div>'; }).join(''),
+            '</div>',
+            '<div id="wlan-subs" class="wlan-subs" role="group" hidden>',
+            '  <div id="wlan-subs-title" class="wlan-subs-title"></div>',
+            '  <div class="lan-ports">',
+            [0,1,2,3,4,5].map(function(n){ return '<div id="wlan-s'+n+'">'+'<span class="skeleton lan-port-skel"></span></div>'; }).join(''),
+            '  </div>',
+            '  <div id="wlan-detail" class="lan-detail" role="region" aria-live="off" hidden></div>',
+            '</div>',
+            '<div class="d-flex gap-2 mt-3">',
             '  <a href="/wlanbasic.html" class="btn btn-sm btn-outline-secondary">Basic</a>',
             '  <a href="/wlansecurity.html" class="btn btn-sm btn-outline-secondary">Security</a>',
             '  <a href="/sitesurvey.html" class="btn btn-sm btn-outline-secondary">Site Survey</a>',
@@ -253,7 +324,7 @@
             '<div class="col-12"><div class="card">',
             '<div class="card-header">WAN Profile Status</div>',
             '<div class="card-body" id="wan-profiles-body">',
-            '<div class="wan-iface-row">'+sk('72px')+sk('52px')+sk('130px')+sk('110px')+sk('88px')+sk('88px')+'</div>',
+            '<div class="wan-card"><div class="wc-info"><div>'+sk('90px')+'</div><div>'+sk('130px')+'</div><div>'+sk('110px')+'</div><div>'+sk('80px')+'</div><div>'+sk('80px')+'</div></div><div class="wc-side">'+sk('64px')+'</div></div>',
             '</div></div></div>'
         ].join(''),
 
@@ -266,9 +337,9 @@
             '<div class="card-body">',
             '<div class="hsp-stat-row mb-3" id="hsp-stat-row">',
             '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-sessions">'+sk('36px')+'</span><span class="hsp-stat-lbl">Active Sessions</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-daily">'+sk('48px')+'</span><span class="hsp-stat-lbl">Today ₱</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-monthly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Month ₱</span></div>',
-            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-yearly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Year ₱</span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-daily">'+sk('48px')+'</span><span class="hsp-stat-lbl">Today <span class="lme-cur">'+LME_CUR+'</span></span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-monthly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Month <span class="lme-cur">'+LME_CUR+'</span></span></div>',
+            '  <div class="hsp-stat"><span class="hsp-stat-val" id="hsp-yearly">'+sk('48px')+'</span><span class="hsp-stat-lbl">This Year <span class="lme-cur">'+LME_CUR+'</span></span></div>',
             '</div>',
             '<div class="d-flex gap-2">',
             '  <a href="/hotspot.html" class="btn btn-sm btn-outline-secondary">Settings</a>',
@@ -392,21 +463,165 @@ if(d.disk_avail_mb !== undefined){
             .catch(function(){});
     }
 
+    // ── LAN Ports ─────────────────────────────────────────────────────────────
+    // One RJ45 tile per port. State is carried by colour AND the UP/DOWN/? text inside the tile,
+    // so it still reads without colour. Speed shows under linked ports as e.g. "1000M (F)".
+    // Clicking a tile (or Enter/Space) opens a detail panel under the row: interface name,
+    // link speed and live up/down rates. The rates are computed here by diffing the cumulative
+    // rx/tx byte counters from two consecutive polls. Seen from the client, rx = upload, tx = download.
+    var _lanSel = -1;        // selected port index, -1 = none
+    var _lanData = null;     // last lan_link_status payload
+    var _lanPrev = [];       // last counter sample per port: {t, rx, tx}
+    var _lanRate = [];       // latest computed rate per port: {up, down} in bytes/s, or null
+    var _lanPwr = [null, null];   // saved on/off state per port from lan_status: true on, false off, null unknown
+
+    function fmtRate(b){
+        if(b == null || !isFinite(b)) return '—';
+        var u = ['B/s','KB/s','MB/s','GB/s'], i = 0;
+        while(b >= 1000 && i < 3){ b /= 1000; i++; }
+        return (i === 0 ? Math.round(b) : b.toFixed(b < 10 ? 1 : 0)) + ' ' + u[i];
+    }
+
+    function lanDuplex(p){
+        var d = (p.duplex||'').toLowerCase();
+        return d.indexOf('full')===0 ? 'F' : d.indexOf('half')===0 ? 'H' : '';
+    }
+
+    function lanPortHtml(p, n){
+        p = p || {};
+        var s = (p.status||'').toLowerCase(), cls, word, size, speed = '', desc;
+        if(s==='up'){
+            cls = 'port-up'; word = 'UP'; size = 14;
+            var dl = lanDuplex(p);
+            speed = esc(p.speed) + (dl ? ' ('+dl+')' : '');
+            desc = 'Up, ' + p.speed + (dl ? (dl==='F' ? ' full duplex' : ' half duplex') : '');
+        } else if(s==='down'){
+            cls = 'port-down'; word = 'DOWN'; size = 11; desc = 'Down';
+        } else {
+            cls = 'port-unknown'; word = '?'; size = 16; desc = p.status || 'Unknown';
+        }
+        var off = _lanPwr[n] === false;          // the port is switched off on the LAN page: say so where the speed would be
+        if(off){ speed = '(disabled)'; desc += ' (disabled)'; }
+        var pins = '';
+        for(var k=0;k<4;k++) pins += '<rect x="'+(17.5+k*8)+'" y="43.5" width="5" height="3" rx="1.5" fill="currentColor"'+(s==='up'?'':' opacity=".6"')+'/>';
+        var svg = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false"><g transform="translate(0,-1.5)">'
+            + '<path d="M13 25h9v-5.5c0-1.9 1.1-3 3-3h14c1.9 0 3 1.1 3 3V25h9c2 0 3 1 3 3v20c0 2-1 3-3 3H13c-2 0-3-1-3-3V28c0-2 1-3 3-3z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" opacity="'+(s==='up'?1:.75)+'"/>'
+            + '<text x="32" y="'+(s==='up'?'38':'37')+'" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="'+size+'" fill="currentColor">'+word+'</text>'
+            + pins + '</g></svg>';
+        var label = 'LAN ' + (n+1) + ': ' + desc;
+        var attr = esc(label).replace(/"/g,'&quot;');
+        return '<button type="button" class="lan-port '+cls+(n===_lanSel?' sel':'')+'" data-port="'+n+'"'
+            + ' aria-expanded="'+(n===_lanSel)+'" aria-controls="lan-detail" aria-label="'+attr+'. Show details" title="'+attr+'">'
+            + '<span class="lan-port-tile">'+svg+'</span>'
+            + '<span class="lan-port-speed'+(off?' off':'')+'">'+speed+'</span></button>';
+    }
+
+    // Turn the cumulative counters from this poll into per-second rates against the previous poll.
+    function lanTrack(d){
+        var now = Date.now();
+        for(var n=0;n<2;n++){
+            var p = d && d['port'+n];
+            if(!p || p.rx === undefined || p.tx === undefined){ _lanRate[n] = null; continue; }
+            var rx = Number(p.rx), tx = Number(p.tx), pr = _lanPrev[n];
+            if(pr && now > pr.t && rx >= pr.rx && tx >= pr.tx){
+                var dt = (now - pr.t) / 1000;
+                _lanRate[n] = { up: (rx - pr.rx) / dt, down: (tx - pr.tx) / dt };
+            } else {
+                _lanRate[n] = null;   // first sample, or the counters reset
+            }
+            _lanPrev[n] = { t: now, rx: rx, tx: tx };
+        }
+    }
+
+    // Replace a tile only when its markup changed, so a 5 s poll doesn't drop keyboard focus.
+    function lanSetSlot(n, html){
+        var slot = document.getElementById('lan-p'+n);
+        if(!slot || slot._h === html) return;
+        var hadFocus = slot.contains(document.activeElement);
+        slot.innerHTML = html; slot._h = html;
+        if(hadFocus){ var b = slot.querySelector('.lan-port'); if(b) b.focus(); }
+    }
+
+    function renderLanDetail(){
+        var el = document.getElementById('lan-detail');
+        if(!el) return;
+        var n = _lanSel, p = _lanData && _lanData['port'+n];
+        if(n < 0 || !p){ el.hidden = true; el.innerHTML = ''; return; }
+        var s = (p.status||'').toLowerCase();
+        var iface = p.iface || ('eth0.' + (n+2));
+        var dl = lanDuplex(p);
+        var link = s==='up' ? esc(p.speed) + (dl ? (dl==='F' ? ' full duplex' : ' half duplex') : '')
+                 : s==='down' ? 'Link down' : esc(p.status || 'Unknown');
+        var r = s==='up' ? _lanRate[n] : (s==='down' ? { up: 0, down: 0 } : null);
+        el.innerHTML =
+            '<div class="lan-detail-rows">'
+          +   '<div><span class="k">Name:</span><span class="mono">'+esc(iface)+'</span> (LAN '+(n+1)+')</div>'
+          +   '<div><span class="k">Speed:</span>'+link+'</div>'
+          + '</div>'
+          + '<div class="lan-detail-rates">'
+          +   '<span><span class="dir" aria-hidden="true">&uarr;</span><span class="visually-hidden">Upload </span>'+fmtRate(r && r.up)+'</span>'
+          +   '<span><span class="dir" aria-hidden="true">&darr;</span><span class="visually-hidden">Download </span>'+fmtRate(r && r.down)+'</span>'
+          + '</div>';
+        el.hidden = false;
+    }
+
+    function renderLan(){
+        for(var n=0;n<2;n++) lanSetSlot(n, lanPortHtml(_lanData && _lanData['port'+n], n));
+        renderLanDetail();
+    }
+
     function fetchLanLink() {
         fetch('/cgi-bin/lme.cgi?action=lan_link_status')
             .then(function(r){return r.json();})
-            .then(function(d){
-                function portHtml(p){
-                    var s=(p.status||'').toLowerCase();
-                    if(s==='up') return '<span class="port-status-badge port-up"><span class="dot"></span>Up</span><span class="port-link-detail">'+esc(p.speed)+' &middot; '+esc(p.duplex)+'</span>';
-                    if(s==='down') return '<span class="port-status-badge port-down"><span class="dot"></span>Down</span>';
-                    return '<span class="port-status-badge port-unknown"><span class="dot"></span>'+esc(p.status||'Unknown')+'</span>';
-                }
-                set('lan-p0', portHtml(d.port0));
-                set('lan-p1', portHtml(d.port1));
-            })
-            .catch(function(){ set('lan-p0','—'); set('lan-p1','—'); });
+            .then(function(d){ _lanData = d; lanTrack(d); renderLan(); })
+            .catch(function(){ _lanData = null; _lanRate = []; _lanPrev = []; renderLan(); });
     }
+
+    // Saved on/off state of each port: the same lan_status read the LAN page does. Read only: this page never calls
+    // lan_confirm, so it cannot cancel a pending revert. On any failure the last known state stays.
+    function fetchLanPwr(){
+        fetch('/cgi-bin/lme.cgi?action=lan_status', {cache:'no-store'})
+            .then(function(r){return r.json();})
+            .then(function(d){
+                if(!d || d.error) return;
+                for(var i=0;i<2;i++){ var v = d['port'+(i+1)+'_pwr']; _lanPwr[i] = v==='disabled' ? false : v==='enabled' ? true : null; }
+                if(_lanData) renderLan();     // before the first link sample the tiles are still skeletons
+            })
+            .catch(function(){});
+    }
+
+    // One Escape closes one thing. LAN Ports and WLAN Interfaces both listen on the document, so the key is given
+    // to ONE of them: the card that holds the focus, else the card whose tile was used last; if that card has
+    // nothing open, the other one (when it has). Decided once per key press (cached on the event), because the
+    // first listener closes its panel before the second one looks.
+    var _lastTile = '';   // 'lan' or 'wlan': the tile card used last
+    function _escOwner(e){
+        if(e._tileEscOwner !== undefined) return e._tileEscOwner;
+        var c = e.target && e.target.closest ? e.target.closest('[data-card="lan"],[data-card="wlan"]') : null;
+        var first = c ? c.getAttribute('data-card') : _lastTile;
+        var lanOpen = _lanSel >= 0, wlOpen = _wlSel >= 0;
+        var own;
+        if(first === 'wlan') own = wlOpen ? 'wlan' : (lanOpen ? 'lan' : '');
+        else                 own = lanOpen ? 'lan' : (wlOpen ? 'wlan' : '');
+        e._tileEscOwner = own;
+        return own;
+    }
+
+    // Tiles are rebuilt by the poll, so listen on the document rather than on each button.
+    document.addEventListener('click', function(e){
+        var b = e.target.closest && e.target.closest('.lan-port[data-port]');
+        if(!b) return;
+        _lastTile = 'lan';
+        var n = parseInt(b.getAttribute('data-port'), 10);
+        _lanSel = (_lanSel === n) ? -1 : n;
+        renderLan();
+    });
+    document.addEventListener('keydown', function(e){
+        if(e.key === 'Escape' && _lanSel >= 0 && _escOwner(e) === 'lan'){
+            var n = _lanSel; _lanSel = -1; renderLan();
+            var b = document.querySelector('.lan-port[data-port="'+n+'"]'); if(b) b.focus();
+        }
+    });
 
     // WLAN encrypt code -> short label (same table as wlansecurity.html's
     // ENC_LABELS / sitesurvey.html's mapEnc). `wep` overrides encrypt since
@@ -425,59 +640,262 @@ if(d.disk_avail_mb !== undefined){
         return auto ? 'Ch auto' : '';
     }
 
-    function _wlanApBadge(elId, iface, d) {
-        if (!iface) { set(elId, '—'); return; }
-        var up = iface.disabled === 0;
-        var badge = up
-            ? '<span class="wan-status-badge wan-up"><span class="dot"></span>Up</span>'
-            : '<span class="wan-status-badge wan-other"><span class="dot"></span>Off</span>';
-        if (!up) { set(elId, badge); return; }
-        var secLbl = iface.wep === 1 ? 'WEP' : (WLAN_ENC_SHORT[iface.encrypt] || 'Open');
-        var chLbl = _wlanChanLabel(d);
-        set(elId, badge + '<span class="wan-iface-detail">&nbsp;'+esc(iface.ssid||'—')+' &middot; '+secLbl+
-            (chLbl ? ' &middot; '+esc(chLbl) : '')+'</span>');
+    // ── WLAN Interfaces ───────────────────────────────────────────────────────
+    // Same layout as LAN Ports, with a Wi-Fi symbol instead of the RJ45 port. The row has one tile per band
+    // (2.4 GHz, 5 GHz). Clicking a band opens it: only then do its sub-interfaces (the main AP, VAP 1-4 and the
+    // Repeater) appear, as tiles of their own under the row, and only while it is open can they be clicked.
+    // Clicking a sub-interface opens its detail panel: SSID, security, channel and, for the repeater, the signal.
+    // Escape closes the detail panel first, then the band. Clicking the open band again closes it.
+    // Colours: Up / Connected = accent outline; Off = muted, with a slash through the symbol; anything else
+    // (repeater not connected, authentication problem, no answer) = amber, so state does not rest on colour alone.
+    // A band tile is amber when any of its sub-interfaces is amber, Up when one is up, Off when all are off.
+    // AP and VAP state is the saved enabled/disabled setting; the repeater also reports its live connection.
+    // Live from the driver: the channel and the bandwidth of the radio, and the number of connected stations
+    // of each AP and VAP (the repeater is the router's own client link, so it has none). A band tile shows the
+    // total as a number on its corner while it is above 0; the opened band repeats channel, bandwidth and total
+    // in its title line, and each interface's detail panel has its own Bandwidth and Clients rows.
+    var WL_BANDS = [ { band: '24', name: '2.4 GHz' }, { band: '5', name: '5 GHz' } ];
+    // Sub-interfaces of a band in MIB index order: main AP (0), VAP 1-4 (1-4), repeater VXD (5).
+    var WL_SUBS  = [ { name: 'AP' }, { name: 'VAP 1' }, { name: 'VAP 2' }, { name: 'VAP 3' }, { name: 'VAP 4' },
+                     { name: 'Repeater', rep: true } ];
+    var WL_N = WL_SUBS.length;
+    var WL_ARCS = ['M24.9 36.9A10 10 0 0 1 39.1 36.9', 'M19.3 31.3A18 18 0 0 1 44.7 31.3', 'M13.6 25.6A26 26 0 0 1 50.4 25.6'];
+    var _wlSel = -1;                          // opened band index (0 = 2.4 GHz, 1 = 5 GHz), -1 = none
+    var _wlSub = -1;                          // selected sub-interface of the opened band (0..5), -1 = none
+    var _wlData = Array.apply(null, new Array(2 * WL_N)).map(function(){ return null; });   // index = band * WL_N + sub; null = no answer yet
+    var _wlBand = [null, null];               // per band: {ch: 'Ch 6 (auto)', bw: MHz or 0, sta: stations on the enabled interfaces, -1 = unknown}
+    // state objects: {st:'up'|'off'|'nc'|'auth'|'err', ssid, sec, ch, rssi, authText}
+    //   AP / VAP also have bw (MHz, 0 = unknown) and sta (stations, -1 = unknown); the repeater has bw
+    //   up = AP/VAP enabled or repeater connected, off = interface disabled, nc = repeater enabled but not
+    //   connected, auth = repeater connected but authentication not finished, err = no usable answer
+
+    function wlanDesc(d, rep){
+        var st = d && d.st;
+        return st==='up' ? (rep ? 'Connected' : 'Up') : st==='off' ? 'Off' : st==='nc' ? 'Not connected'
+             : st==='auth' ? 'Connected, ' + (d.authText || 'not authenticated') : 'Unknown';
     }
 
-    function _wlanRepBadge(elId, vxdIface, band) {
-        if (!vxdIface || vxdIface.disabled !== 0) { set(elId, '<span class="wan-status-badge wan-other"><span class="dot"></span>Off</span>'); return; }
+    // State of a band tile from its sub-interfaces; null while an answer is missing and nothing is amber yet.
+    function wlanBandState(b){
+        var s = [];
+        for(var k=0;k<WL_N;k++){ var d = _wlData[b*WL_N + k]; s.push(d && d.st); }
+        var bad = ['auth', 'nc', 'err'].filter(function(x){ return s.indexOf(x) >= 0; })[0];
+        if(bad) return bad;
+        if(s.some(function(x){ return !x; })) return null;
+        return s.indexOf('up') >= 0 ? 'up' : 'off';
+    }
+
+    function wlanClients(n){ return n + (n === 1 ? ' client' : ' clients'); }
+
+    // The live part of a band: its channel, bandwidth and number of clients, e.g. "Ch 36 (auto) \u00b7 80 MHz \u00b7 3 clients".
+    // Only the parts the router answered with are in it, and it is empty while every interface of the band is off
+    // (the radio is not running then).
+    function wlanBandLive(b){
+        var x = _wlBand[b];
+        if(!x || wlanBandState(b) === 'off') return '';
+        var p = [];
+        if(x.ch)       p.push(x.ch);
+        if(x.bw > 0)   p.push(x.bw + ' MHz');
+        if(x.sta >= 0) p.push(wlanClients(x.sta));
+        return p.join(' \u00b7 ');
+    }
+
+    // Spoken/tooltip summary of a band: how many sub-interfaces are up, plus any that need a look.
+    function wlanBandLabel(b){
+        var up = 0, bad = [];
+        WL_SUBS.forEach(function(m, k){
+            var d = _wlData[b*WL_N + k];
+            if(!d) return;
+            if(d.st === 'up') up++;
+            else if(d.st !== 'off') bad.push(m.name + ' ' + wlanDesc(d, m.rep));
+        });
+        var live = wlanBandLive(b);
+        return WL_BANDS[b].name + ': ' + up + ' of ' + WL_N + ' up' + (bad.length ? ', ' + bad.join(', ') : '')
+             + (live ? ', ' + live.replace(/ \u00b7 /g, ', ') : '');
+    }
+
+    // o: {cap, label, data, sel, controls, hint, badge (a number above 0 goes on the tile's corner)}
+    function wlanTileHtml(st, o){
+        var cls = st==='up' ? 'port-up' : st==='off' ? 'port-down' : 'port-unknown';
+        var known = st==='up' || st==='off' || st==='nc' || st==='auth';
+        var svg = '<svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">'
+            + '<g opacity="'+(st==='off' || !known ? .75 : 1)+'">'
+            + '<g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">'
+            + WL_ARCS.map(function(a, i){ return '<path d="'+a+'"'+(st==='nc' && i>0 ? ' opacity=".35"' : '')+'/>'; }).join('')
+            + (st==='off' ? '<path d="M14 14L50 50"/>' : '')
+            + '</g>'
+            + (known ? '<circle cx="32" cy="44" r="3.2" fill="currentColor"/>'
+                     : '<text x="32" y="50" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-size="16" fill="currentColor">?</text>')
+            + '</g></svg>';
+        var attr = esc(o.label).replace(/"/g,'&quot;');
+        return '<button type="button" class="lan-port '+cls+(o.sel?' sel':'')+'" '+o.data
+            + ' aria-expanded="'+(o.sel?'true':'false')+'" aria-controls="'+o.controls+'" aria-label="'+attr+'. '+o.hint+'" title="'+attr+'">'
+            + '<span class="lan-port-tile'+(o.badge > 0 ? ' wl-has-badge' : '')+'">'+svg
+            + (o.badge > 0 ? '<span class="wl-badge" aria-hidden="true">'+(o.badge > 99 ? '99+' : o.badge)+'</span>' : '')
+            + '</span>'
+            + '<span class="lan-port-speed'+(st==='off'?' off':'')+'">'+esc(o.cap)+'</span></button>';
+    }
+
+    // Replace a tile only when its markup changed, so a 10 s poll doesn't drop keyboard focus.
+    function wlanSetSlot(id, html){
+        var slot = document.getElementById(id);
+        if(!slot || slot._h === html) return;
+        var hadFocus = slot.contains(document.activeElement);
+        slot.innerHTML = html; slot._h = html;
+        if(hadFocus){ var b = slot.querySelector('.lan-port'); if(b) b.focus(); }
+    }
+
+    function renderWlanDetail(){
+        var el = document.getElementById('wlan-detail');
+        if(!el) return;
+        var d = (_wlSel >= 0 && _wlSub >= 0) ? _wlData[_wlSel*WL_N + _wlSub] : null;
+        if(!d){ el.hidden = true; el.innerHTML = ''; return; }
+        var m = WL_SUBS[_wlSub], name = WL_BANDS[_wlSel].name + ' ' + m.name, rows = '';
+        function row(k, v){ rows += '<div><span class="k">'+k+':</span>'+v+'</div>'; }
+        if(d.st==='up' || d.st==='auth'){
+            row('SSID', '<span class="mono">'+esc(d.ssid||'—')+'</span> ('+name+')');
+            if(m.rep){
+                row('Signal', 'RSSI '+esc(d.rssi)+'/100');
+                if(d.ch > 0) row('Channel', esc(d.ch));
+                if(d.bw > 0) row('Bandwidth', esc(d.bw)+' MHz');
+                if(d.st==='auth') row('Status', '<span style="color:var(--lme-danger, #ef9a9a)">'+esc(d.authText||'Not authenticated')+'</span>');
+            } else {
+                row('Security', esc(d.sec));
+                if(d.ch) row('Channel', esc(d.ch.replace(/^Ch /, '')));
+                if(d.bw > 0) row('Bandwidth', esc(d.bw)+' MHz');
+                if(d.sta >= 0) row('Clients', esc(d.sta));
+            }
+        } else {
+            row('Interface', name);
+            row('Status', wlanDesc(d, m.rep));
+        }
+        el.innerHTML = '<div class="lan-detail-rows">'+rows+'</div>';
+        el.hidden = false;
+    }
+
+    // The sub-interface tiles of the opened band. Hidden (and so not focusable or clickable) while no band is open.
+    function renderWlanSubs(){
+        var box = document.getElementById('wlan-subs');
+        if(!box) return;
+        var b = _wlSel;
+        if(b < 0 || !wlanBandState(b)){
+            box.hidden = true;
+            for(var k=0;k<WL_N;k++) wlanSetSlot('wlan-s'+k, '<span class="skeleton lan-port-skel"></span>');   // no stale selection left behind
+            renderWlanDetail();
+            return;
+        }
+        var live = wlanBandLive(b);
+        set('wlan-subs-title', esc(WL_BANDS[b].name) + ' interfaces' + (live ? ' \u00b7 ' + esc(live) : ''));
+        box.setAttribute('aria-label', WL_BANDS[b].name + ' interfaces');
+        for(var s=0;s<WL_N;s++){
+            var d = _wlData[b*WL_N + s];
+            wlanSetSlot('wlan-s'+s, d ? wlanTileHtml(d.st, {
+                cap: WL_SUBS[s].name, label: WL_BANDS[b].name + ' ' + WL_SUBS[s].name + ': ' + wlanDesc(d, WL_SUBS[s].rep),
+                data: 'data-wls="'+s+'"', sel: s === _wlSub, controls: 'wlan-detail', hint: 'Show details'
+            }) : '<span class="skeleton lan-port-skel"></span>');
+        }
+        box.hidden = false;
+        renderWlanDetail();
+    }
+
+    function renderWlan(){
+        for(var b=0;b<2;b++){
+            var st = wlanBandState(b);
+            if(!st) continue;
+            wlanSetSlot('wlan-p'+b, wlanTileHtml(st, {
+                cap: WL_BANDS[b].name, label: wlanBandLabel(b),
+                badge: (st !== 'off' && _wlBand[b] && _wlBand[b].sta > 0) ? _wlBand[b].sta : 0,
+                data: 'data-wlb="'+b+'"', sel: b === _wlSel, controls: 'wlan-subs',
+                hint: b === _wlSel ? 'Hide interfaces' : 'Show interfaces'
+            }));
+        }
+        renderWlanSubs();
+    }
+
+    function _wlanSecLabel(iface) { return iface.wep === 1 ? 'WEP' : (WLAN_ENC_SHORT[iface.encrypt] || 'Open'); }
+
+    // State of an AP / VAP from its entry in the action=status ifaces list (d = the whole payload, for the channel).
+    function _wlanIfaceState(iface, d) {
+        if (!iface) return { st: 'err' };
+        if (iface.disabled !== 0) return { st: 'off' };
+        var n = d && d.stas && d.stas[iface.idx];
+        return { st: 'up', ssid: iface.ssid || '', sec: _wlanSecLabel(iface), ch: _wlanChanLabel(d),
+                 bw: d && d.curBw > 0 ? d.curBw : 0, sta: typeof n === 'number' ? n : -1 };
+    }
+
+    function _wlanSetRep(n, vxdIface, band, bw) {
+        if (!vxdIface || vxdIface.disabled !== 0) { _wlData[n] = { st: 'off' }; renderWlan(); return; }
         // VXD enabled — fetch its live connection/auth status
         fetch('/cgi-bin/wlanbasic.cgi?band=' + band + '&action=vxd_status', {cache:'no-store'})
             .then(function(r){ return r.json(); })
             .then(function(vs){
                 if (vs.connected) {
                     var authOk = vs.authFinished === 1 && vs.authStatus === 0;
-                    var badge = '<span class="wan-status-badge wan-up"><span class="dot"></span>Connected</span>';
-                    var detail = esc(vs.ssid||'—') + ' &middot; RSSI ' + esc(vs.rssi) + '/100';
-                    if (vs.channel > 0) detail += ' &middot; Ch ' + esc(vs.channel);
-                    if (!authOk) detail += ' &middot; <span style="color:var(--lme-danger, #ef9a9a)">'+esc(vs.authText)+'</span>';
-                    set(elId, badge + '<span class="wan-iface-detail">&nbsp;'+detail+'</span>');
+                    _wlData[n] = { st: authOk ? 'up' : 'auth', ssid: vs.ssid || '', rssi: vs.rssi,
+                                   ch: vs.channel > 0 ? vs.channel : 0, bw: bw, authText: vs.authText || '' };
                 } else {
-                    set(elId, '<span class="wan-status-badge wan-down"><span class="dot"></span>Not Connected</span>');
+                    _wlData[n] = { st: 'nc' };
                 }
+                renderWlan();
             })
-            .catch(function(){ set(elId, '—'); });
+            .catch(function(){ _wlData[n] = { st: 'err' }; renderWlan(); });
     }
 
     function fetchWlan() {
         ['5','24'].forEach(function(band){
+            var base = (band === '5' ? 1 : 0) * WL_N;
             fetch('/cgi-bin/wlanbasic.cgi?band=' + band + '&action=status', {cache:'no-store'})
                 .then(function(r){ return r.json(); })
                 .then(function(d){
                     var ifaces = d.ifaces || [];
-                    var ap  = ifaces.filter(function(i){ return i.idx === 0; })[0];
-                    var vxd = ifaces.filter(function(i){ return i.idx === 5; })[0];
-                    var apId  = band === '5' ? 'wlan-5-ap'  : 'wlan-24-ap';
-                    var repId = band === '5' ? 'wlan-5-rep' : 'wlan-24-rep';
-                    _wlanApBadge(apId, ap, d);
-                    _wlanRepBadge(repId, vxd, band);
+                    function at(idx){ return ifaces.filter(function(i){ return i.idx === idx; })[0]; }
+                    for (var k = 0; k < WL_N - 1; k++) _wlData[base + k] = _wlanIfaceState(at(k), d);   // AP + VAP 1-4
+                    // channel and width belong to the radio; the stations are those of the interfaces that are on
+                    var tot = -1;
+                    for (var j = 0; j < WL_N - 1; j++) {
+                        var c = _wlData[base + j];
+                        if (c && c.st === 'up' && c.sta >= 0) tot = (tot < 0 ? 0 : tot) + c.sta;
+                    }
+                    _wlBand[band === '5' ? 1 : 0] = { ch: _wlanChanLabel(d), bw: d.curBw > 0 ? d.curBw : 0, sta: tot };
+                    renderWlan();
+                    _wlanSetRep(base + WL_N - 1, at(5), band, d.curBw > 0 ? d.curBw : 0);               // repeater
                 })
                 .catch(function(){
-                    var apId  = band === '5' ? 'wlan-5-ap'  : 'wlan-24-ap';
-                    var repId = band === '5' ? 'wlan-5-rep' : 'wlan-24-rep';
-                    set(apId, '—'); set(repId, '—');
+                    for (var k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' };
+                    _wlBand[band === '5' ? 1 : 0] = null;     // no answer: no old channel / width / client numbers on the card
+                    renderWlan();
                 });
         });
     }
+
+    // Tiles are rebuilt by the poll, so listen on the document rather than on each button.
+    // A sub-interface tile only reacts while its band is open (its box is hidden otherwise).
+    document.addEventListener('click', function(e){
+        var m = e.target.closest && e.target.closest('.lan-port[data-wlb]');
+        var s = !m && e.target.closest && e.target.closest('.lan-port[data-wls]');
+        if(m){
+            _lastTile = 'wlan';
+            var b = parseInt(m.getAttribute('data-wlb'), 10);
+            _wlSel = (_wlSel === b) ? -1 : b;
+            _wlSub = -1;
+            renderWlan();
+        } else if(s && _wlSel >= 0){
+            _lastTile = 'wlan';
+            var n = parseInt(s.getAttribute('data-wls'), 10);
+            _wlSub = (_wlSub === n) ? -1 : n;
+            renderWlan();
+        }
+    });
+    document.addEventListener('keydown', function(e){
+        if(e.key !== 'Escape' || _escOwner(e) !== 'wlan') return;
+        if(_wlSub >= 0){
+            var n = _wlSub; _wlSub = -1; renderWlan();
+            var sb = document.querySelector('.lan-port[data-wls="'+n+'"]'); if(sb) sb.focus();
+        } else if(_wlSel >= 0){
+            var b = _wlSel; _wlSel = -1; renderWlan();
+            var mb = document.querySelector('.lan-port[data-wlb="'+b+'"]'); if(mb) mb.focus();
+        }
+    });
 
     function fetchPon() {
         fetch('/cgi-bin/lme.cgi?action=pon_transceiver')
@@ -512,14 +930,13 @@ if(d.disk_avail_mb !== undefined){
                     var st=(p.status||'').toLowerCase();
                     var bc=st==='up'?'wan-up':st==='down'?'wan-down':'wan-other';
                     var lbl=st.charAt(0).toUpperCase()+st.slice(1)||'?';
-                    html+='<div class="wan-iface-row">';
-                    html+='<span class="wan-iface-name">'+esc(p.ifname)+'</span>';
-                    html+='<span class="wan-status-badge '+bc+'"><span class="dot"></span>'+lbl+'</span>';
-                    html+='<span class="wan-iface-detail">IP:&nbsp;<strong>'+esc(p.ipaddr)+'</strong></span>';
-                    html+='<span class="wan-iface-detail">Mask:&nbsp;<strong>'+esc(p.subnetmask)+'</strong></span>';
-                    html+='<span class="wan-iface-detail">RX:&nbsp;<strong>'+esc(p.rx_mb)+'&thinsp;MB</strong></span>';
-                    html+='<span class="wan-iface-detail">TX:&nbsp;<strong>'+esc(p.tx_mb)+'&thinsp;MB</strong></span>';
-                    html+='</div>';
+                    html+='<div class="wan-card"><div class="wc-info">';
+                    html+='<div><span class="wc-lbl">Name:</span> <span class="wc-v"><code>'+esc(p.ifname)+'</code></span></div>';
+                    html+='<div><span class="wc-lbl">IP:</span> <span class="wc-v">'+esc(p.ipaddr)+'</span></div>';
+                    html+='<div><span class="wc-lbl">Mask:</span> <span class="wc-v">'+esc(p.subnetmask)+'</span></div>';
+                    html+='<div><span class="wc-lbl">RX:</span> <span class="wc-v">'+esc(p.rx_mb)+'&thinsp;MB</span></div>';
+                    html+='<div><span class="wc-lbl">TX:</span> <span class="wc-v">'+esc(p.tx_mb)+'&thinsp;MB</span></div>';
+                    html+='</div><div class="wc-side"><span class="wc-pill '+bc+'">'+lbl+'</span></div></div>';
                 });
                 body.innerHTML=html;
             })
@@ -544,6 +961,7 @@ if(d.disk_avail_mb !== undefined){
                 set('hsp-daily',   String(inc.daily||0));
                 set('hsp-monthly', String(inc.monthly||0));
                 set('hsp-yearly',  String(inc.yearly||0));
+                lmeCurSet(d.currency);
             })
             .catch(function(){
                 set('hsp-sessions','—'); set('hsp-daily','—');
@@ -552,14 +970,51 @@ if(d.disk_avail_mb !== undefined){
     }
 
     // ── Polling map — which fetchers run and how often ────────────────────────
+    // Every poll is a shell CGI running on a small MIPS CPU, so a poll that isn't
+    // needed is CPU saved on the router.  Two rules keep the dashboard cheap:
+    //   * `cards` lists the dashboard cards a fetcher feeds; it only runs while at
+    //     least one of them is actually on the page (cards hidden in the layout, or
+    //     the Hotspot card when the module is uninstalled, are never built).
+    //   * nothing polls while the tab is hidden; coming back refreshes once, then
+    //     the schedule resumes.
+    // PON optics change slowly, so they poll every 30 s; WAN profile status every 15 s.
     var POLLS = [
-        { fn: fetchDynamic,      ms: 5000  },
-        { fn: fetchLanLink,      ms: 5000  },
-        { fn: fetchWlan,         ms: 10000 },
-        { fn: fetchPon,          ms: 10000 },
-        { fn: fetchWanProfiles,  ms: 10000 },
-        { fn: fetchHotspotStats, ms: 15000 }
+        { fn: fetchDynamic,      ms: 5000,  cards: ['system', 'network'] },
+        { fn: fetchLanLink,      ms: 5000,  cards: ['lan'] },
+        { fn: fetchLanPwr,       ms: 30000, cards: ['lan'] },   // saved on/off state of each port (lan_status), for the "(disabled)" label
+        { fn: fetchWlan,         ms: 10000, cards: ['wlan'] },
+        { fn: fetchPon,          ms: 30000, cards: ['pon'] },
+        { fn: fetchWanProfiles,  ms: 15000, cards: ['wan'] },
+        { fn: fetchHotspotStats, ms: 15000, cards: ['hotspot'] }
     ];
+    var _pollIDs = [];
+
+    function _cardShown(id) {
+        var grid = document.getElementById('dash-grid');
+        return !!(grid && grid.querySelector('[data-card="' + id + '"]'));
+    }
+    function _pollWanted(p) { return p.cards.some(_cardShown); }
+    function _pollTick(p)   { if (!document.hidden && _pollWanted(p)) p.fn(); }
+
+    function stopPolls() {
+        _pollIDs.forEach(function(id){ clearInterval(id); });
+        _pollIDs = [];
+    }
+    function startPolls() {
+        stopPolls();   // idempotent: never two schedules at once
+        POLLS.forEach(function(p){
+            _pollIDs.push(setInterval(function(){ _pollTick(p); }, p.ms));
+        });
+    }
+
+    document.addEventListener('visibilitychange', function(){
+        if (document.hidden) { stopPolls(); return; }
+        // Back on screen: the LAN rate needs two close samples, so drop the stale one,
+        // refresh everything once, then resume the schedule.
+        _lanPrev = [];
+        POLLS.forEach(function(p){ if (_pollWanted(p)) p.fn(); });
+        startPolls();
+    });
 
     // ── Boot ──────────────────────────────────────────────────────────────────
     window.addEventListener('DOMContentLoaded', function(){
@@ -588,17 +1043,11 @@ if(d.disk_avail_mb !== undefined){
                 _layout = _defaultLayout();
             }
             buildGrid();
-            fetchStatic();
-            fetchDynamic();
-            fetchLanLink();
-            fetchWlan();
-            fetchPon();
-            fetchWanProfiles();
-            if (_hotspotInstalled) fetchHotspotStats();
-            POLLS.forEach(function(p){
-                if (p.fn === fetchHotspotStats && !_hotspotInstalled) return;
-                setInterval(p.fn, p.ms);
-            });
+            // First paint: one fetch for every card that is on the page (even if the tab
+            // was opened in the background), then the schedule — only while visible.
+            if (_cardShown('system') || _cardShown('network')) fetchStatic();
+            POLLS.forEach(function(p){ if (_pollWanted(p)) p.fn(); });
+            if (!document.hidden) startPolls();
         });
     });
     </script>

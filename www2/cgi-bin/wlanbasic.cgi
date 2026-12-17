@@ -59,6 +59,8 @@ band_keys() {
             CH_KEY="CHANNEL"
             CW_KEY="WLAN_CHANNELWIDTH"
             CB_KEY="WLAN_CONTROLBAND"
+            COEX_KEY="WLAN_11NCOEXIST"
+            AUTO_COEX=0     # 5 GHz: width 3 ("Auto") is stored exactly as before
             TP_KEY="WLAN_RFPOWER_SCALE"
             AC_KEY="AUTO_CHANNEL"
             WLAN_IF="wlan0"
@@ -73,6 +75,8 @@ band_keys() {
             CH_KEY="WLAN1_CHANNEL"
             CW_KEY="WLAN1_CHANNELWIDTH"
             CB_KEY="WLAN1_CONTROLBAND"
+            COEX_KEY="WLAN1_11NCOEXIST"
+            AUTO_COEX=1     # 2.4 GHz: "Auto" = 40 MHz + 20/40 coexistence
             TP_KEY="WLAN1_RFPOWER_SCALE"
             AC_KEY="WLAN1_AUTO_CHANNEL"
             WLAN_IF="wlan1"
@@ -91,6 +95,69 @@ mib_field() {
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
         | busybox tr -d '\r\n'
+}
+
+# set_pmf PREFIX.IDX ENCRYPT - store the protected-management-frames values the
+# way the vendor's own WiFi form code does (fmwlan.c): WPA3-only (16) PMF 2
+# and SHA256 1, WPA2/WPA3 (20) 1 and 1, anything else 0 and 0. sha256 sits in
+# the same WLAN_11W block of the vendor struct as dotIEEE80211W, but it is
+# only written where this firmware answers for the key (same test as
+# cw_coex_ok uses for 11NCOEXIST). The vendor driver setup applies fixed
+# values for the two WPA3 modes whatever is stored; this keeps the stored
+# values the same as the vendor pages, wlanadvanced.cgi and Quick Setup show.
+set_pmf() {
+    case "$2" in
+        16) _pmf=2; _sha=1 ;;
+        20) _pmf=1; _sha=1 ;;
+        *)  _pmf=0; _sha=0 ;;
+    esac
+    mib set "$1.dotIEEE80211W" "$_pmf"
+    [ -n "$(mib_field "$1.sha256")" ] && mib set "$1.sha256" "$_sha"
+    return 0
+}
+
+# ── Channel width: page/API value <-> MIB ─────────────────────────────────────
+# The page and the API use 0=20 MHz, 1=40 MHz, 2=80 MHz, 3=Auto. The vendor
+# stack has no width 3: its own form handler (fmwlan.c) stores the 2.4 GHz
+# "20/40MHz" choice as CHANNELWIDTH=1 plus 11NCOEXIST=1, and setupWLan() hands
+# any width other than 0/1 to the driver as use40M=2 (80 MHz), which the
+# 2.4 GHz rtl8192cd then drops back to 40 MHz WITHOUT ever enabling
+# coexistence - i.e. a raw 3 was just a fixed 40 MHz. So on 2.4 GHz Auto is
+# stored the vendor way (1 + coexist 1) and every other width clears coexist.
+# 5 GHz is untouched. If this firmware has no 11NCOEXIST key at all, 2.4 GHz
+# falls back to storing the raw value, as before.
+
+# cw_coex_ok -> 0 when this band maps Auto onto width 1 + 11NCOEXIST
+cw_coex_ok() {
+    [ "$AUTO_COEX" = "1" ] && [ -n "$(mib_field "$COEX_KEY")" ]
+}
+
+# cw_ui_from_mib MIB_WIDTH MIB_COEXIST -> page width (3 = 2.4 GHz Auto)
+cw_ui_from_mib() {
+    if [ "$AUTO_COEX" = "1" ] && [ -n "$2" ]; then
+        # raw 3 = what older builds of this page stored for Auto
+        if [ "$1" = "3" ] || { [ "$1" = "1" ] && [ "$2" = "1" ]; }; then
+            printf '3'
+            return 0
+        fi
+    fi
+    printf '%s' "$1"
+}
+
+# cw_mib_set PAGE_WIDTH -> mib set width (+ coexist); the caller commits
+cw_mib_set() {
+    [ -n "$1" ] || return 0
+    if cw_coex_ok; then
+        if [ "$1" = "3" ]; then
+            mib set "$CW_KEY" 1
+            mib set "$COEX_KEY" 1
+        else
+            mib set "$CW_KEY" "$1"
+            mib set "$COEX_KEY" 0
+        fi
+    else
+        mib set "$CW_KEY" "$1"
+    fi
 }
 
 json_esc() {
@@ -224,6 +291,36 @@ live_radio_json() {
     _lr_bw=${_lr_bw%%[!0-9]*}          # "40M" -> 40, "80+80M" -> 80
     case "$_lr_bw" in ''|*[!0-9]*) _lr_bw=0 ;; esac
     printf '"curChannel":%s,"curBw":%s' "$_lr_ch" "$_lr_bw"
+}
+
+# ── Connected stations per interface ────────────────────────────────────────
+# Each netdev has its own /proc/<if>/sta_info (the same file the Active Clients
+# page and the MAC-filter kick read); every associated station is one block with
+# a "hwaddr:" line. Counted the way acl_kick_band counts them: a hwaddr line
+# that holds 12 hex digits.
+# sta_count NETDEV → the number of stations, or -1 when its sta_info is missing
+# (the interface does not exist or the driver is not loaded).
+sta_count() {
+    _sc_f="/proc/$1/sta_info"
+    if [ ! -r "$_sc_f" ]; then printf '%s' "-1"; return; fi
+    _sc_n=$(busybox awk '/^[ \t]*hwaddr:/ {
+        v = $0; sub(/^[^:]*:[ \t]*/, "", v); gsub(/[^0-9a-fA-F]/, "", v)
+        if (length(v) == 12) n++
+    } END { print n + 0 }' "$_sc_f" 2>/dev/null)
+    case "$_sc_n" in ''|*[!0-9]*) _sc_n=-1 ;; esac    # awk failed: unknown, never an empty JSON element
+    printf '%s' "$_sc_n"
+}
+
+# live_stas_json WLAN_IF → fragment: "stas":[AP,VAP1,VAP2,VAP3,VAP4]
+# The list is in the order of the ifaces list (idx 0-4); the repeater (idx 5) is
+# the router's own client link, so it has no stations of its own.
+live_stas_json() {
+    _ls_if="$1"
+    _ls_out="$(sta_count "$_ls_if")"
+    for _ls_v in 0 1 2 3; do
+        _ls_out="${_ls_out},$(sta_count "${_ls_if}-vap${_ls_v}")"
+    done
+    printf '"stas":[%s]' "$_ls_out"
 }
 
 # POST field helpers ─────────────────────────────────────────────────────────
@@ -395,8 +492,20 @@ live_apply_ap() {
             if [ "$_la_a" = "1" ]; then _la_ch=0; else _la_ch="$_la_c"; fi
             [ -n "$_la_ch" ] && wl_set "$WLAN_IF" channel "$_la_ch"
             if [ -n "$_la_w" ] && [ -n "$_la_ch" ]; then
-                wl_set "$WLAN_IF" use40M "$_la_w"
-                wl_set "$WLAN_IF" 2ndchoffset "$(wl_2ndch "$_la_w" "$_la_b" "$_la_ch")"
+                # The page's width 3 ("Auto") is not a driver value (use40M 3
+                # is 160 MHz). Mirror what setupWLan() does for the stored form:
+                # 2.4 GHz Auto = use40M 1 + coexist 1, any other 2.4 GHz width
+                # = coexist 0, 5 GHz Auto = use40M 2 (80 MHz, the vendor's
+                # "anything else" case).
+                _la_u40="$_la_w"; _la_coex=""
+                if [ "$_la_w" = "3" ]; then
+                    if cw_coex_ok; then _la_u40=1; _la_coex=1; else _la_u40=2; fi
+                elif cw_coex_ok; then
+                    _la_coex=0
+                fi
+                wl_set "$WLAN_IF" use40M "$_la_u40"
+                [ -n "$_la_coex" ] && wl_set "$WLAN_IF" coexist "$_la_coex"
+                wl_set "$WLAN_IF" 2ndchoffset "$(wl_2ndch "$_la_u40" "$_la_b" "$_la_ch")"
             fi
             wl_bounce "$WLAN_IF"
         elif [ "$LV_CH" = "1" ]; then
@@ -765,6 +874,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             CW=0
             dbg "WARN: $CW_KEY empty, defaulting to $CW"
         fi
+        CW=$(cw_ui_from_mib "$CW" "$(mib_field "$COEX_KEY")")
 
         CB=$(mib_field "$CB_KEY")
         if [ -z "$CB" ]; then
@@ -876,7 +986,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
 
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        LIVE_J=$(live_radio_json "$WLAN_IF")
+        LIVE_J="$(live_radio_json "$WLAN_IF"),$(live_stas_json "$WLAN_IF")"
         printf '{"band":"%s","channel":%s,"autoChannel":%s,"channels":[%s],"channelwidth":%s,"controlband":%s,"txpower":%s,%s,"ifaces":%s,"pending":%s,"remaining":%d,"bssidLockSupported":%s}' \
             "$BAND" "$CH" "$AC" "$CHLIST" "$CW" "$CB" "$TP" "$LIVE_J" "$IFACES_J" "$PENDING" "$REMAINING" "$LOCKSUP"
         exit 0
@@ -944,6 +1054,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             S_U2C=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.wpa2UnicastCipher");  [ -z "$S_U2C" ] && S_U2C=2
             S_PSK=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.wpaPSK")
             S_PMF=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.dotIEEE80211W");      [ -z "$S_PMF" ] && S_PMF=0
+            S_SHA=$(mib_field  "WLAN1_MBSSIB_TBL.${M_I24}.sha256")
 
             # Coin-slot NodeMCU: enabling overwrites the 5 GHz interface's
             # name + security. If the NodeMCU rides on it, hand over the new
@@ -982,6 +1093,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaPSK"            "$S_PSK"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wscPsk"            "$S_PSK"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.dotIEEE80211W"     "$S_PMF"
+                [ -n "$S_SHA" ] && [ -n "$(mib_field "WLAN_MBSSIB_TBL.${M_I5}.sha256")" ] && \
+                    mib set "WLAN_MBSSIB_TBL.${M_I5}.sha256" "$S_SHA"
             fi
             mib commit
             dbg "save_merge: mirrored 2.4 idx $M_I24 -> 5 idx $M_I5 (ssid=$S_SSID enc=$S_ENC)"
@@ -1063,7 +1176,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         RV_WBD=$(mib_field   "${TBL_PFX}.0.wlanBand")
         RV_CH=$(mib_field    "$CH_KEY")
         RV_AC=$(mib_field    "$AC_KEY")
-        RV_CW=$(mib_field    "$CW_KEY")
+        RV_CW_RAW=$(mib_field "$CW_KEY")
+        RV_CW=$(cw_ui_from_mib "$RV_CW_RAW" "$(mib_field "$COEX_KEY")")
         RV_CB=$(mib_field    "$CB_KEY")
         RV_TP=$(mib_field    "$TP_KEY")
 
@@ -1072,8 +1186,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # case we can skip the full wlan_apply restart (which drops all
         # client associations) and poke the driver directly via iwpriv
         # instead.
+        # Older builds of this page stored the raw value 3 for 2.4 GHz Auto.
+        # Re-saving rewrites it as width 1 + coexist 1, which the driver only
+        # reads when the radio restarts, so count it as a change (one time).
+        CW_LEGACY=0
+        if [ "$RV_CW_RAW" = "3" ] && cw_coex_ok; then CW_LEGACY=1; fi
+
         CORE_FIELDS_UNCHANGED=0
         if [ "$FORM_DIS" = "$RV_DIS" ] \
+            && [ "$CW_LEGACY" = "0" ] \
             && [ "$FORM_MODE" = "$RV_MODE" ] \
             && [ "$FORM_CW" = "$RV_CW" ] \
             && [ "$FORM_CB" = "$RV_CB" ] \
@@ -1167,7 +1288,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         elif [ "$FORM_CH" != "0" ]; then
             mib set "$CH_KEY" "$FORM_CH"
         fi
-        mib set "$CW_KEY" "$FORM_CW"
+        cw_mib_set "$FORM_CW"
         mib set "$CB_KEY" "$FORM_CB"
         mib set "$TP_KEY" "$FORM_TP"
         mib commit
@@ -1220,6 +1341,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             if [ "$FORM_CW" != "$RV_CW" ] && { [ "$FORM_CW" = "3" ] || [ "$RV_CW" = "3" ]; }; then
                 LV_RESTART=1   # Auto width is resolved by the vendor's full setup, not a raw set_mib
             fi
+            [ "$CW_LEGACY" = "1" ] && LV_RESTART=1   # see CW_LEGACY above
             if [ "$LV_OWN" = "1" ] && [ "$LV_RESTART" = "1" ]; then
                 LV_MODE=restart
             elif { [ "$LV_OWN" = "1" ] && [ "$LV_SSID$LV_CH$LV_CW$LV_WBD" != "0000" ]; } \
@@ -1291,7 +1413,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${TBL_PFX}.0.wlanBand"     "$(cat ${RV_PFX}_wband)"
                 mib set "$CH_KEY"                    "$(cat ${RV_PFX}_ch)"
                 mib set "$AC_KEY"                    "$(cat ${RV_PFX}_ac)"
-                mib set "$CW_KEY"                    "$(cat ${RV_PFX}_cw)"
+                cw_mib_set "$(cat ${RV_PFX}_cw)"
                 mib set "$CB_KEY"                    "$(cat ${RV_PFX}_cb)"
                 mib set "$TP_KEY"                    "$(cat ${RV_PFX}_tp)"
                 # Roll back the mirrored SSID on the merged partner too
@@ -1681,6 +1803,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         SV_U2C=$(mib_field "${TBL_PFX}.${IDX}.wpa2UnicastCipher")
         SV_PSK=$(mib_field "${TBL_PFX}.${IDX}.wpaPSK")
         SV_PMF=$(mib_field "${TBL_PFX}.${IDX}.dotIEEE80211W")
+        SV_SHA=$(mib_field "${TBL_PFX}.${IDX}.sha256")
         SV_WEP=$(mib_field "${TBL_PFX}.${IDX}.wep");           [ -z "$SV_WEP" ] && SV_WEP=1
         SV_WKT=$(mib_field "${TBL_PFX}.${IDX}.wepKeyType");    [ -z "$SV_WKT" ] && SV_WKT=0
         SV_WDK=$(mib_field "${TBL_PFX}.${IDX}.wepDefaultKey"); [ -z "$SV_WDK" ] && SV_WDK=0
@@ -1737,11 +1860,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             mib set "${TBL_PFX}.${IDX}.wpa2UnicastCipher" "$FORM_U2C"
             mib set "${TBL_PFX}.${IDX}.wpaPSK"           "$FORM_PSK"
             mib set "${TBL_PFX}.${IDX}.wscPsk"           "$FORM_PSK"
-            # WPA3 and WPA3-Transition require PMF (dotIEEE80211W=1)
-            case "$FORM_ENC" in
-                16|20) mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 1 ;;
-                *)     mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0 ;;
-            esac
+            # PMF + SHA256 as the vendor stores them: WPA3 2+1, WPA2/WPA3 1+1, else 0+0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         fi
         mib commit
 
@@ -1749,7 +1869,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         #    paired interface on the other band. Capture the partner's
         #    previous values first so the revert timer can restore them.
         FORCE_RESTART=0
-        SVP_ENC=""; SVP_UC=""; SVP_U2C=""; SVP_PSK=""; SVP_PMF=""; SVP_PFX=""; SVP_IDX=""
+        SVP_ENC=""; SVP_UC=""; SVP_U2C=""; SVP_PSK=""; SVP_PMF=""; SVP_SHA=""; SVP_PFX=""; SVP_IDX=""
         SVP_WEP=""; SVP_WKT=""; SVP_WDK=""; SVP_WKEY_FIELD=""; SVP_WKEY_VAL=""
         resolve_partner "$BAND" "$IDX"
         if [ -n "$PART_PFX" ]; then
@@ -1758,6 +1878,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             SVP_U2C=$(mib_field "${PART_PFX}.${PART_IDX}.wpa2UnicastCipher")
             SVP_PSK=$(mib_field "${PART_PFX}.${PART_IDX}.wpaPSK")
             SVP_PMF=$(mib_field "${PART_PFX}.${PART_IDX}.dotIEEE80211W")
+            SVP_SHA=$(mib_field "${PART_PFX}.${PART_IDX}.sha256")
             SVP_WEP=$(mib_field "${PART_PFX}.${PART_IDX}.wep");           [ -z "$SVP_WEP" ] && SVP_WEP=1
             SVP_WKT=$(mib_field "${PART_PFX}.${PART_IDX}.wepKeyType");    [ -z "$SVP_WKT" ] && SVP_WKT=0
             SVP_WDK=$(mib_field "${PART_PFX}.${PART_IDX}.wepDefaultKey"); [ -z "$SVP_WDK" ] && SVP_WDK=0
@@ -1786,10 +1907,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${PART_PFX}.${PART_IDX}.wpa2UnicastCipher" "$FORM_U2C"
                 mib set "${PART_PFX}.${PART_IDX}.wpaPSK"            "$FORM_PSK"
                 mib set "${PART_PFX}.${PART_IDX}.wscPsk"            "$FORM_PSK"
-                case "$FORM_ENC" in
-                    16|20) mib set "${PART_PFX}.${PART_IDX}.dotIEEE80211W" 1 ;;
-                    *)     mib set "${PART_PFX}.${PART_IDX}.dotIEEE80211W" 0 ;;
-                esac
+                set_pmf "${PART_PFX}.${PART_IDX}" "$FORM_ENC"
             fi
             mib commit
             [ "$PART_DIS" = "0" ] && FORCE_RESTART=1
@@ -1814,6 +1932,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         printf '%s' "$SV_U2C" > "${SP}_u2c"
         printf '%s' "$SV_PSK" > "${SP}_psk"
         printf '%s' "$SV_PMF" > "${SP}_pmf"
+        printf '%s' "$SV_SHA" > "${SP}_sha"
         printf '%s' "$SV_WEP" > "${SP}_wep"
         printf '%s' "$SV_WKT" > "${SP}_wkt"
         printf '%s' "$SV_WDK" > "${SP}_wdk"
@@ -1827,6 +1946,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf '%s' "$SVP_U2C" > "${SP}_p_u2c"
             printf '%s' "$SVP_PSK" > "${SP}_p_psk"
             printf '%s' "$SVP_PMF" > "${SP}_p_pmf"
+            printf '%s' "$SVP_SHA" > "${SP}_p_sha"
             printf '%s' "$SVP_PFX" > "${SP}_p_pfx"
             printf '%s' "$SVP_IDX" > "${SP}_p_idx"
             printf '%s' "$SVP_WEP" > "${SP}_p_wep"
@@ -1864,6 +1984,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${TBL_PFX}.${IDX}.wpaPSK"           "$(cat ${SP}_psk)"
                 mib set "${TBL_PFX}.${IDX}.wscPsk"           "$(cat ${SP}_psk)"
                 mib set "${TBL_PFX}.${IDX}.dotIEEE80211W"    "$(cat ${SP}_pmf)"
+                _RB_SHA=$(cat "${SP}_sha" 2>/dev/null)
+                [ -n "$_RB_SHA" ] && mib set "${TBL_PFX}.${IDX}.sha256" "$_RB_SHA"
                 mib set "${TBL_PFX}.${IDX}.wep"              "$(cat ${SP}_wep)"
                 mib set "${TBL_PFX}.${IDX}.wepKeyType"       "$(cat ${SP}_wkt)"
                 mib set "${TBL_PFX}.${IDX}.wepDefaultKey"    "$(cat ${SP}_wdk)"
@@ -1884,6 +2006,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                     mib set "${_pp}.${_pi}.wpaPSK"           "$(cat ${SP}_p_psk)"
                     mib set "${_pp}.${_pi}.wscPsk"           "$(cat ${SP}_p_psk)"
                     mib set "${_pp}.${_pi}.dotIEEE80211W"    "$(cat ${SP}_p_pmf)"
+                    _RB_P_SHA=$(cat "${SP}_p_sha" 2>/dev/null)
+                    [ -n "$_RB_P_SHA" ] && mib set "${_pp}.${_pi}.sha256" "$_RB_P_SHA"
                     mib set "${_pp}.${_pi}.wep"              "$(cat ${SP}_p_wep)"
                     mib set "${_pp}.${_pi}.wepKeyType"       "$(cat ${SP}_p_wkt)"
                     mib set "${_pp}.${_pi}.wepDefaultKey"    "$(cat ${SP}_p_wdk)"
@@ -2056,7 +2180,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
             mib set "${TBL_PFX}.${IDX}.wpaPSK" ""
             mib set "${TBL_PFX}.${IDX}.wscPsk" ""
-            mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         elif [ "$FORM_ENC" != "0" ]; then
             mib set "${TBL_PFX}.${IDX}.wpaAuth"           2
             mib set "${TBL_PFX}.${IDX}.enable1X"          0
@@ -2064,14 +2188,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             mib set "${TBL_PFX}.${IDX}.wpa2UnicastCipher" "$FORM_U2C"
             mib set "${TBL_PFX}.${IDX}.wpaPSK"            "$FORM_PSK"
             mib set "${TBL_PFX}.${IDX}.wscPsk"            "$FORM_PSK"
-            case "$FORM_ENC" in
-                16|20) mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 1 ;;
-                *)     mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0 ;;
-            esac
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         else
             mib set "${TBL_PFX}.${IDX}.wpaPSK" ""
             mib set "${TBL_PFX}.${IDX}.wscPsk" ""
-            mib set "${TBL_PFX}.${IDX}.dotIEEE80211W" 0
+            set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         fi
         mib commit
 

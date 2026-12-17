@@ -287,10 +287,10 @@
         });
     }
 
-    function requestClose() {
+    async function requestClose() {
         if (applying) return;
         var started = S && S.mode && S.step !== 'done' && S.apply.phase === 'idle';
-        if (started && !window.confirm('Close Quick Setup? Nothing has been changed yet, and your answers will be lost.')) return;
+        if (started && !(await lmeConfirm('Close Quick Setup? Nothing has been changed yet, and your answers will be lost.', {title:'Close Quick Setup', okText:'Close', cancelText:'Keep editing'}))) return;
         stopTimers();
         modal.hide();
     }

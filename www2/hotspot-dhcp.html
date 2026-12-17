@@ -43,6 +43,9 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:640px;">
     <div class="card">
@@ -156,7 +159,7 @@ function loadDhcp(){
         .catch(function(){ toastr.error('Network error loading DHCP settings'); });
 }
 
-function saveDhcp(){
+async function saveDhcp(){
     var gw  = document.getElementById('d-gateway').value.trim();
     var st  = document.getElementById('d-start').value.trim();
     var en  = document.getElementById('d-end').value.trim();
@@ -177,8 +180,8 @@ function saveDhcp(){
     }
 
     var gwChanged = (gw !== _origGateway);
-    if (gwChanged && !confirm('Changing the gateway to '+gw+' will move the hotspot subnet and briefly '
-        + 'disconnect clients (and possibly this admin session). Continue?')) return;
+    if (gwChanged && !(await lmeConfirm('Changing the gateway to '+gw+' will move the hotspot subnet and briefly '
+        + 'disconnect clients (and possibly this admin session). Continue?', {title:'Change gateway', okText:'Continue', danger:true}))) return;
 
     showOverlay('Saving DHCP settings…');
     var body = 'gateway='+encodeURIComponent(gw)

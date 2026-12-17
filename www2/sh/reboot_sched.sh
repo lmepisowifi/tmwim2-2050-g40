@@ -72,8 +72,34 @@ dow_match() {
     return 1
 }
 
+# Data-based rates (spec 3.7 reboot row, 7.4.2 R5): a data customer's balance is counted in RAM and flushed to flash only every few minutes,
+# and a scheduled reboot is the one predictable moment to save it exactly. data_flush_all folds the live balances into
+# hotspot_data/data_balances.txt (nobody is paused). Subshell, because datalib.sh and coin_config.env define many globals. Bounded (RS_DATA_WAIT
+# seconds, default 8; the library's own wait for DATA_LOCK is about 5 s): the reboot goes on whatever happens here. Does nothing when no data
+# session is running or the library is missing. The first scheduled reboot after an update still runs the old script without this (R5, S7-3).
+data_flush_before_reboot() {
+    [ -f /lmepisowifi/hotspot/datalib.sh ] || return 0
+    [ -s "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] || return 0
+    (
+        [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+        . /lmepisowifi/hotspot/datalib.sh || exit 1
+        type data_flush_all >/dev/null 2>&1 || exit 1
+        _data_self_pid                          # a background subshell must name its own PID in DATA_LOCK
+        DATA_LOCK_POLLS=50                      # tenth-seconds
+        data_flush_all
+    ) >/dev/null 2>&1 &
+    _dfp=$!; _dfi=0
+    while kill -0 "$_dfp" 2>/dev/null && [ "$_dfi" -lt "${RS_DATA_WAIT:-8}" ]; do busybox sleep 1; _dfi=$((_dfi + 1)); done
+    if kill -0 "$_dfp" 2>/dev/null; then
+        kill "$_dfp" 2>/dev/null
+        logger -t reboot_sched "data flush still running after ${_dfi}s, rebooting anyway"
+    fi
+    return 0
+}
+
 do_reboot() {
     logger -t reboot_sched "$1 — rebooting"
+    data_flush_before_reboot
     # Flush hotspot_data (users.txt, income.env, ...) to flash first — reboot
     # doesn't guarantee pending writes have left the page cache, and this
     # daemon can fire moments after a login/logout/coin write.

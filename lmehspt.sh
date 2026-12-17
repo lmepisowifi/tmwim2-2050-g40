@@ -47,15 +47,45 @@ INCOME_BACKUP_A="${INCOME_FILE}_backup_a"
 INCOME_BACKUP_B="${INCOME_FILE}_backup_b"
 INCOME_BACKUP_GEN="${INCOME_FILE}_backup_gen"
 WHITELIST_FILE="/lmepisowifi/hotspot_data/whitelist.txt"
+# Data-based rates (spec DATA_RATES_SPEC.md 1.1, 1.7, 8.1 row 1). With DATA_RATES empty and no data balance on file the box behaves exactly as
+# before (A-12): nothing below is started, read or written. The values are overridden by defaults.env / globals.env / coin_config.env.
+DATA_RATES=""
+AUTO_SWITCH="0"
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_BACKUP_A="${DATA_BACKUP_A:-${DATA_FILE}_backup_a}"
+DATA_BACKUP_B="${DATA_BACKUP_B:-${DATA_FILE}_backup_b}"
+DATA_BACKUP_GEN="${DATA_BACKUP_GEN:-${DATA_FILE}_backup_gen}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+DATA_LOCK="${DATA_LOCK:-/tmp/hotspot_data.lock}"
+# Tlock (spec D-35, 3.4 step 1): how long, in 0.1 s polls, the exhaustion cut-off waits for _lock before it cuts the client without it. Assumed
+# 1 s, never measured: raise it to wait longer (a larger overshoot while another path holds _lock), lower it to cut sooner.
+DATA_TLOCK="${DATA_TLOCK:-10}"
 # Additional NodeMCU coin acceptors beyond the primary (#1, configured via
 # NODEMCU_IP/MAC/PORT/COIN_PSK above). One line per unit:
 #   ID|TITLE|IP|MAC|PORT|PSK|ENABLED
 # Absent or empty on any existing install — the box simply behaves as a
 # single-NodeMCU system, unchanged, until an admin adds a unit via the UI.
 NODEMCU_EXTRA_FILE="/lmepisowifi/hotspot_data/nodemcus_extra.txt"
+# Pick the coin slot by the customer's interface - see defaults.env. This line
+# only has to exist so set_lmehspt_var has something to rewrite.
+NODEMCU_AUTO_IFACE="0"
 
 WAN_INT_DEFAULT="br0"
 WAN_INT="br0"
+
+# Netdev the UPLOAD shaper (root HTB 1:) is attached to. Not always WAN_INT: see
+# set_qos_wan_int(). QOS_WAN_SHARED=1 means that netdev is a vendor WAN profile
+# that also carries traffic which is not the hotspot's. setup_qos() publishes
+# both to QOS_WAN_FILE so scripts that source this file with --lib (hotspot.cgi
+# -> pause_session -> del_user_qos) address the same netdev as the watchdog.
+QOS_WAN_INT="$WAN_INT_DEFAULT"
+QOS_WAN_SHARED=0
+QOS_WAN_FILE="/tmp/hotspot_qos_wan_int"
+if [ -f "$QOS_WAN_FILE" ]; then
+    read -r _qw _qs < "$QOS_WAN_FILE"
+    [ -n "$_qw" ] && QOS_WAN_INT="$_qw"
+    [ "$_qs" = "1" ] && QOS_WAN_SHARED=1
+fi
 BR0_GATEWAY="192.168.18.1"   # FALLBACK only. The live gateway is auto-detected from br0's
                              # current IP (see resolve_br0_gateway); this value is used only
                              # if br0 has no IPv4 address yet.
@@ -312,6 +342,13 @@ seed_globals
 # Customizable Telegram/Discord message templates
 [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
 
+# Data-based rates library (datalib.sh: paths, DATA_LOCK, one metering pass, flush, grant_data). Sourced BEFORE ratevalidity.sh, never after it
+# (spec 5.3 S5-5: ratevalidity.sh sources datalib.sh itself). A box that has this script but not that file (a half-finished update) keeps
+# DATA_LIB_OK=0 and every data step below is skipped, so it still behaves as before.
+DATA_LIB_OK=0
+[ -f /lmepisowifi/hotspot/datalib.sh ] && . /lmepisowifi/hotspot/datalib.sh
+type data_tick >/dev/null 2>&1 && DATA_LIB_OK=1
+
 # WiFi Rates expiry/validity bucket tracking (see ratevalidity.sh) - shared
 # with coin_result.sh/login.sh/logout.sh/status.sh/hotspot.cgi/notify.sh,
 # all of which touch the same per-MAC expiring-time side files.
@@ -356,6 +393,21 @@ _lock() {
         i=$((i + 1))
     done
     $BB echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+}
+# _lock_try N: _lock with a bound. Gives up (return 1) after N polls of 0.1 s and NEVER steals, so a holder that is merely slow keeps its lock.
+# It records the caller's REAL PID (builtin read of /proc/self/stat): _lock records $$, which inside a ( ... ) & subshell is the PID of the script
+# that started it and is dead once that script has exited, so a second waiter's "holder is dead" test would take the lock from a live holder
+# after 1 s. The metering loop (a background subshell) is the only caller (spec 3.3, 3.4 step 1, D-35; O3-1 leaves _lock itself alone).
+_lock_try() {
+    local _lti=0 _ltp _ltx
+    while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
+        [ "$_lti" -ge "${1:-0}" ] && return 1
+        $BB sleep 0.1 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
+        _lti=$((_lti + 1))
+    done
+    read -r _ltp _ltx < /proc/self/stat
+    { echo "$_ltp" > /tmp/hotspot_session.lock/pid; } 2>/dev/null
+    return 0
 }
 
 # Rewrites USERS_FILE with every line except the one starting "$1 ", but
@@ -600,6 +652,40 @@ restore_users_file_from_backup()  {
     _restore_from_backup "users.txt"   "$USERS_FILE"  "$USERS_BACKUP_A"  "$USERS_BACKUP_B"  "$USERS_BACKUP_GEN"  _restore_users_candidate
 }
 restore_income_file_from_backup() { _restore_from_backup "income.env"  "$INCOME_FILE" "$INCOME_BACKUP_A" "$INCOME_BACKUP_B" "$INCOME_BACKUP_GEN" _restore_income_candidate; }
+
+# data_balances.txt (data-based rates, spec 3.8, 8.1 row 4; the writer side, backup_data_file, is in datalib.sh). Rows: MAC REMAIN TOTAL LASTMODE.
+# Keeps only a real MAC, a numeric REMAIN > 0 and a numeric TOTAL (raised to REMAIN if lower); a LASTMODE other than time|data is written as data.
+_restore_data_candidate() {
+    local candidate="$1" tmp
+    [ -s "$candidate" ] || return 1
+    tmp="${DATA_FILE}.restore_tmp"
+    $BB awk '
+        length($1) == 17 && $1 ~ /^[0-9a-f:]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ && ($2 + 0) > 0 {
+            t = $3; if (($3 + 0) < ($2 + 0)) t = $2
+            lm = ($4 == "time" || $4 == "data") ? $4 : "data"
+            print $1 " " $2 " " t " " lm
+        }' "$candidate" > "$tmp" 2>/dev/null
+    if [ -s "$tmp" ] && $BB mv "$tmp" "$DATA_FILE" 2>/dev/null; then
+        $BB chmod 600 "$DATA_FILE" 2>/dev/null
+        return 0
+    fi
+    $BB rm -f "$tmp" 2>/dev/null
+    return 1
+}
+# Same marker rule as restore_users_file_from_backup: a data file the last guarded write left empty on purpose (the last balance ran out) is not
+# restored over. A box that never had a data balance has no backup file and nothing happens here, not even a log line (A-12). The restore runs
+# under DATA_LOCK (bounded) so it cannot race a grant that is creating the file; the lock is DATA_LOCK only, never _lock.
+restore_data_file_from_backup() {
+    [ "$DATA_LIB_OK" = "1" ] || return 0
+    [ -s "$DATA_FILE" ] && return 0
+    [ -f "$DATA_BACKUP_A" ] || [ -f "$DATA_BACKUP_B" ] || return 0
+    [ -e "$DATA_EMPTY_MARK" ] && return 0
+    local _tk=0
+    _data_lock_held || { data_lock 20 || return 0; _tk=1; }       # D-38: taken unless this process already holds it
+    _restore_from_backup "data_balances.txt" "$DATA_FILE" "$DATA_BACKUP_A" "$DATA_BACKUP_B" "$DATA_BACKUP_GEN" _restore_data_candidate
+    _data_unlock_if "$_tk"
+    return 0
+}
 
 # ============================================================
 
@@ -866,6 +952,60 @@ wait_for_wlan_ready() {
     fi
 }
 
+# ── Primary NodeMCU (#1) firewall isolation ────────────────────────────────
+# Same re-entrant mark-file idea as apply_extra_nodemcu_fw below, for the
+# primary. Without it the primary's FORWARD DROP was inserted once by
+# setup_firewall and only ever removed by address, so a primary whose IP moved
+# (DHCP pool re-pack, gateway change) or was deleted left its old rule behind
+# and a re-pack never covered the new address until the next full restart.
+NODEMCU_PRIMARY_FW_MARK="/tmp/hotspot_nodemcu_primary.mark"
+apply_primary_nodemcu_fw() {
+    if [ -f "$NODEMCU_PRIMARY_FW_MARK" ]; then
+        while IFS= read -r _old_ip; do
+            [ -n "$_old_ip" ] && iptables -t filter -D FORWARD -d "$_old_ip" -j DROP 2>/dev/null
+        done < "$NODEMCU_PRIMARY_FW_MARK"
+    fi
+    : > "$NODEMCU_PRIMARY_FW_MARK"
+    [ -n "$NODEMCU_IP" ] || return 0
+    # Also sweep any untracked copy (inserted by a version without the mark
+    # file) so exactly one rule is left for the current address.
+    while iptables -t filter -D FORWARD -d "$NODEMCU_IP" -j DROP 2>/dev/null; do :; done
+    iptables -t filter -I FORWARD -d "$NODEMCU_IP" -j DROP 2>/dev/null \
+        && printf '%s\n' "$NODEMCU_IP" >> "$NODEMCU_PRIMARY_FW_MARK"
+}
+
+# Drop the kernel's cached ARP entry for every NodeMCU address. coin_result.sh's
+# Guard 2 trusts /proc/net/arp, so an entry cached for an address that now
+# belongs to a different unit would reject that unit's coin POSTs with "MAC
+# mismatch" until it aged out.
+flush_nodemcu_arp() {
+    _fl_ips="$NODEMCU_IP"
+    if [ -f "$NODEMCU_EXTRA_FILE" ]; then
+        _fl_ips="$_fl_ips $($BB awk -F'|' '$1 ~ /^[0-9]+$/ && $3 != "" {printf "%s ", $3}' "$NODEMCU_EXTRA_FILE")"
+    fi
+    for _fl_ip in $_fl_ips; do
+        ip neigh del "$_fl_ip" dev "$HOTSPOT_BR" 2>/dev/null
+        $BB arp -d "$_fl_ip" 2>/dev/null
+    done
+}
+
+# Run after anything that may have changed a NodeMCU address (DHCP range save,
+# gateway move): re-point the DROP isolation at the CURRENT addresses, flush
+# stale ARP, then kick ONLY the units whose address actually moved (hotspot.cgi's
+# _dhcp_renormalize_ips lists their MACs in NODEMCU_MOVED_FILE). Units that kept
+# their IP are left alone, so a DNS-only save no longer bounces every coin slot.
+NODEMCU_MOVED_FILE="/tmp/hotspot_nodemcu_moved"
+nodemcu_apply_moves() {
+    apply_primary_nodemcu_fw
+    apply_extra_nodemcu_fw
+    flush_nodemcu_arp
+    [ -f "$NODEMCU_MOVED_FILE" ] || return 0
+    while IFS= read -r _mv_mac; do
+        [ -n "$_mv_mac" ] && kick_sta_mac "$_mv_mac"
+    done < "$NODEMCU_MOVED_FILE"
+    rm -f "$NODEMCU_MOVED_FILE"
+}
+
 # ── Extra NodeMCU coin-acceptor firewall isolation ─────────────────────────
 # Applies the same "unreachable except via the router's own proxy scripts"
 # FORWARD DROP the primary NodeMCU gets (see setup_firewall/cleanup_old_hotspot
@@ -955,12 +1095,21 @@ apply_hotspot_isolate() {
 }
 
 cleanup_old_hotspot() {
+    # Data-based rates (spec 3.7, 8.1 rows 14 and 16; part 7 R1, R2c, R4): before any rule or class is removed, hold, snapshot every running data
+    # session, flush, and stop the metering loop (so a second one never runs beside the next start's). DATA_ACTIVE_FILE is KEPT: the sessions
+    # resume with the hotspot (restore_fw_sessions / restore_qos_sessions re-create their rules and classes at start). Bounded waits, no _lock
+    # (a caller such as hotspot.cgi may hold it). Nothing happens on a box with no running data session and no meter.
+    if [ "$DATA_LIB_OK" = "1" ] && { [ -s "$DATA_ACTIVE_FILE" ] || [ -f "$DATA_METER_PID" ]; }; then
+        data_stop_prepare
+    fi
     refresh_wan_claim
-    tc qdisc del dev $WAN_INT root 2>/dev/null
+    _qos_del_upload_roots
+    $BB rm -f "$QOS_WAN_FILE" 2>/dev/null
     for iface in $(hotspot_ifaces); do
         tc qdisc del dev "$iface" root 2>/dev/null
     done
     teardown_anti_tether 2>/dev/null
+    _qos_catchall_mark_del
     [ -f /tmp/hotspot_watchdog.pid ] && { kill -9 "$(cat /tmp/hotspot_watchdog.pid)" 2>/dev/null; rm -f /tmp/hotspot_watchdog.pid; }
     MY_PID=$$
     for pid in $($BB ps ww | $BB grep "run_test.sh" | $BB grep -v grep | $BB awk '{print $1}'); do
@@ -986,6 +1135,12 @@ cleanup_old_hotspot() {
     iptables -t nat -F HOTSPOT 2>/dev/null
     iptables -t nat -X HOTSPOT 2>/dev/null
     iptables -t filter -D FORWARD -d $NODEMCU_IP -j DROP 2>/dev/null
+    if [ -f "$NODEMCU_PRIMARY_FW_MARK" ]; then
+        while IFS= read -r _old_ip; do
+            [ -n "$_old_ip" ] && iptables -t filter -D FORWARD -d "$_old_ip" -j DROP 2>/dev/null
+        done < "$NODEMCU_PRIMARY_FW_MARK"
+        : > "$NODEMCU_PRIMARY_FW_MARK"
+    fi
     if [ -f "$NODEMCU_EXTRA_FW_MARK" ]; then
         while IFS= read -r _old_ip; do
             [ -n "$_old_ip" ] && iptables -t filter -D FORWARD -d "$_old_ip" -j DROP 2>/dev/null
@@ -1052,6 +1207,81 @@ resolve_wan_int() {
         done < /tmp/repurpose_active
     fi
     echo "$WAN_INT_DEFAULT"
+}
+
+# True when the root qdisc of $1 is ours (htb 1:), the implicit kernel default
+# (handle 0:), or the stock vendor prio qdisc, i.e. attaching or replacing our
+# shaper there clobbers nothing another component configured. False for a
+# missing netdev and for anything else (a foreign htb/tbf/..., a prio with
+# filters or a non-default priomap).
+#
+# The vendor stock prio: the Realtek WAN setup (libmib) puts "prio 1:" with 3
+# bands on the WAN profile netdev (nas0_N). On the RTL9607C unit this was
+# measured with NO filters, the default priomap, and it was not re-created
+# within 120 s of deleting it. Without filters the band comes only from the
+# packet priority (TOS), so replacing it loses strict priority for
+# TOS-interactive packets and nothing else.
+_qos_root_free() {
+    local _q _n
+    _q=$(tc qdisc show dev "$1" 2>/dev/null | $BB head -n 1)
+    case "$_q" in
+        *"qdisc htb 1: root"*|*" 0: root"*) return 0 ;;
+    esac
+    _n=$(echo $_q)    # unquoted: collapses the double spaces tc prints
+    case "$_n" in
+        "qdisc prio 1: root "*"bands 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1"*)
+            [ -z "$(tc filter show dev "$1" 2>/dev/null | $BB head -n 1)" ] && return 0
+            ;;
+    esac
+    return 1
+}
+
+# Picks the netdev the upload shaper goes on. resolve_wan_int() answers the
+# ROUTING question (repurposed WAN vs br0) and is unchanged; the shaper has to
+# sit on the netdev the packets really LEAVE through. On a vendor WAN profile
+# (nas0_N / pppN carrying the default route) that is the profile, not br0: on
+# br0 the per-user upload class never matched and uploads ran unshaped.
+#   repurposed WAN      -> that interface, as before (dedicated to the hotspot)
+#   vendor WAN profile  -> that interface, SHARED (it also carries the router's
+#                          own and non-hotspot traffic; setup_qos shapes only
+#                          hotspot-marked packets there)
+#   anything else       -> br0, as before
+# A momentary loss of the default route (PON / PPP reconnect) keeps the current
+# shared interface while it still exists, so a blip does not rebuild the whole
+# QoS tree twice. Sets QOS_WAN_INT / QOS_WAN_SHARED in the caller's shell, so
+# do not call it from inside $( ).
+set_qos_wan_int() {
+    local _w _v _pi _ps
+    _pi="$QOS_WAN_INT"; _ps="$QOS_WAN_SHARED"
+    QOS_WAN_SHARED=0
+    _w=$(resolve_wan_int)
+    if [ "$_w" != "$WAN_INT_DEFAULT" ]; then
+        QOS_WAN_INT="$_w"
+        return 0
+    fi
+    _v=$(wanprofile_default_iface)
+    if [ -z "$_v" ] && [ "$_ps" = "1" ] && ip link show "$_pi" >/dev/null 2>&1; then
+        _v="$_pi"
+    fi
+    if [ -n "$_v" ] && ip link show "$_v" >/dev/null 2>&1 && _qos_root_free "$_v"; then
+        QOS_WAN_INT="$_v"
+        QOS_WAN_SHARED=1
+        return 0
+    fi
+    QOS_WAN_INT="$WAN_INT_DEFAULT"
+    return 0
+}
+
+# Removes every upload-side root HTB (handle 1:) wherever an earlier version or
+# interface choice left one, plus the two interfaces this version may use. The
+# download tree on HOTSPOT_BR is handle 2: and is not touched here.
+_qos_del_upload_roots() {
+    local _i
+    for _i in $(tc qdisc show 2>/dev/null | $BB awk '/^qdisc htb 1: dev [^ ]+ root/ {print $5}') "$QOS_WAN_INT" "$WAN_INT"; do
+        [ "$_i" = "$HOTSPOT_BR" ] && continue
+        tc qdisc del dev "$_i" root 2>/dev/null
+    done
+    return 0
 }
 
 # Returns the upstream default-route gateway for br0, detected dynamically
@@ -1179,7 +1409,7 @@ setup_firewall() {
     iptables -t filter -A HOTSPOT_FWD -j DROP
     iptables -t filter -D FORWARD -i $HOTSPOT_BR -j HOTSPOT_FWD 2>/dev/null
     iptables -t filter -I FORWARD -i $HOTSPOT_BR -j HOTSPOT_FWD
-    iptables -t filter -I FORWARD -d $NODEMCU_IP -j DROP 2>/dev/null
+    apply_primary_nodemcu_fw
     apply_extra_nodemcu_fw
     # ── LAN isolation ──────────────────────────────────────────────────────────
     case "${LAN_ISOLATE:-1}" in
@@ -1294,15 +1524,26 @@ ensure_port80_clear() {
 }
 
 restore_fw_sessions() {
-    [ -f "$SESSION_FILE" ] || return
-    local NOW
+    [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
+    local NOW _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest
+    [ -f "$_sf" ] || _sf=/dev/null
     NOW=$($BB awk '{print int($1)}' /proc/uptime)
     while read -r mac expiry total; do
         [ -n "$mac" ] && [ -n "$expiry" ] || continue
         [ "$expiry" -gt "$NOW" ] || continue
         iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
         iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
-    done < "$SESSION_FILE"
+    done < "$_sf"
+    # Running data sessions (spec 8.1 row 5): the same two rules. A row at REMAIN 0 is an exhausted client whose rules the cut-off removed (D-35):
+    # re-adding them here would re-open it, so it is skipped. The rebuild brackets re-base the counters afterwards (data_rebase_all).
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        while read -r mac _dcid _dul _ddl _drem _drest; do
+            [ -n "$mac" ] && [ -n "$_drem" ] || continue
+            [ "$_drem" = "0" ] && continue
+            iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
+            iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
+        done < "$DATA_ACTIVE_FILE"
+    fi
 }
 
 setup_whitelist() {
@@ -1637,7 +1878,7 @@ _qos_add_leaf() {
 # normal borrowing still lets a lone active client reach the full global
 # rate whenever the other shares are idle.
 _qos_equal_share_kbit() {
-    local n=0 global_kbit share NOW mac expiry _rest
+    local n=0 global_kbit share NOW mac expiry _rest _dcid _dul _ddl _drem
     if [ -f "$SESSION_FILE" ]; then
         NOW=$($BB awk '{print int($1)}' /proc/uptime)
         while read -r mac expiry _rest; do
@@ -1645,6 +1886,14 @@ _qos_equal_share_kbit() {
             [ "$expiry" -gt "$NOW" ] || continue
             n=$(( n + 1 ))
         done < "$SESSION_FILE"
+    fi
+    # Running data sessions count too (spec 8.1 row 6). A MAC is never in both files, so nothing is counted twice; an exhausted row (REMAIN 0) is cut.
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        while read -r mac _dcid _dul _ddl _drem _rest; do
+            [ -n "$mac" ] && [ -n "$_drem" ] || continue
+            [ "$_drem" = "0" ] && continue
+            n=$(( n + 1 ))
+        done < "$DATA_ACTIVE_FILE"
     fi
     [ "$n" -lt 1 ] && n=1
     global_kbit=$(_rate_to_kbit "$(_norm_rate "$GLOBAL_RATE")")
@@ -1662,8 +1911,9 @@ _qos_equal_share_kbit() {
 # No-op unless Equal Bandwidth Sharing is enabled.
 qos_rebalance_equal_share() {
     case "${EQUAL_SHARING_ENABLED:-0}" in 1|yes|true) ;; *) return ;; esac
-    [ -f "$SESSION_FILE" ] || return
-    local NOW mac expiry _rest ip cid share batch="" use_batch=0
+    [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
+    local NOW mac expiry _rest ip cid share batch="" use_batch=0 _sf="$SESSION_FILE" _dul _ddl _drem
+    [ -f "$_sf" ] || _sf=/dev/null
     share="$(_qos_equal_share_kbit)kbit"
     NOW=$($BB awk '{print int($1)}' /proc/uptime)
     _tc_batch_ok && use_batch=1
@@ -1675,14 +1925,29 @@ qos_rebalance_equal_share() {
         cid=$(ip_to_cid "$ip")
         [ -z "$cid" ] && continue
         if [ "$use_batch" = "1" ]; then
-            batch="${batch}class change dev $WAN_INT classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
+            batch="${batch}class change dev $QOS_WAN_INT classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
 class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
 "
         else
-            tc class change dev $WAN_INT    classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
+            tc class change dev $QOS_WAN_INT    classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
             tc class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
         fi
-    done < "$SESSION_FILE"
+    done < "$_sf"
+    # Running data sessions (spec 8.1 row 6). The class id is field 2 of the row (the meter keeps it current), so no ip lookup is needed.
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        while read -r mac cid _dul _ddl _drem _rest; do
+            [ -n "$mac" ] && [ -n "$cid" ] && [ -n "$_drem" ] || continue
+            [ "$_drem" = "0" ] && continue
+            if [ "$use_batch" = "1" ]; then
+                batch="${batch}class change dev $QOS_WAN_INT classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
+class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
+"
+            else
+                tc class change dev $QOS_WAN_INT    classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
+                tc class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
+            fi
+        done < "$DATA_ACTIVE_FILE"
+    fi
     # One tc invocation for every online session instead of two forks per
     # session - avoids CPU spikes during connect/disconnect churn on a busy
     # box. Falls back to the per-call loop above if this tc build (or a
@@ -1746,7 +2011,7 @@ add_user_qos() {
     # ============================================================
     # UPLOAD (WAN) Leaf QoS - Gaming Prioritization
     # ============================================================
-    tc class add dev $WAN_INT parent 1:1 classid 1:$cid htb rate $_rate ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
+    tc class add dev $QOS_WAN_INT parent 1:1 classid 1:$cid htb rate $_rate ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
     
     # Band 1 (Gaming/VIP) and Band 2 (Bulk) as real rate-limited HTB
     # children - see comment above on why this replaced the old unbounded
@@ -1759,30 +2024,30 @@ add_user_qos() {
     # (rate=ceil=GLOBAL_RATE) lets Band 2 really borrow up to GLOBAL_RATE; the
     # outer class 1:$cid is what enforces this user's share/ceil.
     # Minors are hex: $cid:1 inner root, $cid:10 Band 1, $cid:20 Band 2.
-    tc qdisc add dev $WAN_INT parent 1:$cid handle ${cid}: htb default 20 r2q 1 2>/dev/null
-    tc class add dev $WAN_INT parent ${cid}: classid $cid:1 htb rate $GLOBAL_RATE ceil $GLOBAL_RATE burst $PER_USER_BURST 2>/dev/null
-    tc class add dev $WAN_INT parent ${cid}:1 classid $cid:10 htb rate ${_vip_rate}kbit ceil ${_vip_ceil}kbit burst 4k quantum 1500 prio 0 2>/dev/null
-    tc class add dev $WAN_INT parent ${cid}:1 classid $cid:20 htb rate ${_bulk_rate}kbit ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 prio 1 2>/dev/null
+    tc qdisc add dev $QOS_WAN_INT parent 1:$cid handle ${cid}: htb default 20 r2q 1 2>/dev/null
+    tc class add dev $QOS_WAN_INT parent ${cid}: classid $cid:1 htb rate $GLOBAL_RATE ceil $GLOBAL_RATE burst $PER_USER_BURST 2>/dev/null
+    tc class add dev $QOS_WAN_INT parent ${cid}:1 classid $cid:10 htb rate ${_vip_rate}kbit ceil ${_vip_ceil}kbit burst 4k quantum 1500 prio 0 2>/dev/null
+    tc class add dev $QOS_WAN_INT parent ${cid}:1 classid $cid:20 htb rate ${_bulk_rate}kbit ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 prio 1 2>/dev/null
 
-    _qos_add_leaf $WAN_INT ${cid}:10 $((cid+1000)): "$_vip_limit" "$_vip_fq"
-    _qos_add_leaf $WAN_INT ${cid}:20 $((cid+2000)): "$_bulk_limit" "$_bulk_fq"
+    _qos_add_leaf $QOS_WAN_INT ${cid}:10 $((cid+1000)): "$_vip_limit" "$_vip_fq"
+    _qos_add_leaf $QOS_WAN_INT ${cid}:20 $((cid+2000)): "$_bulk_limit" "$_bulk_fq"
     
-    tc filter add dev $WAN_INT parent 1:0 prio $cid handle $cid fw flowid 1:$cid 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent 1:0 prio $cid handle $cid fw flowid 1:$cid 2>/dev/null
     
     # Band 1 Filters: Route Games (UDP < 512B), Ping (ICMP), DNS, and small TCP ACKs (< 128B) into the VIP Lane
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 1 u32 match ip protocol 17 0xff match u16 0x0000 0xfe00 at 2 flowid ${cid}:10 2>/dev/null
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 2 u32 match ip protocol 1 0xff flowid ${cid}:10 2>/dev/null
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 3 u32 match ip protocol 6 0xff match u16 0x0000 0xff80 at 2 flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 1 u32 match ip protocol 17 0xff match u16 0x0000 0xfe00 at 2 flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 2 u32 match ip protocol 1 0xff flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 3 u32 match ip protocol 6 0xff match u16 0x0000 0xff80 at 2 flowid ${cid}:10 2>/dev/null
     # OPTIMIZATION: Catch outbound DNS (UDP 53) for fast domain resolution
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 4 u32 match ip protocol 17 0xff match ip dport 53 0xffff flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 4 u32 match ip protocol 17 0xff match ip dport 53 0xffff flowid ${cid}:10 2>/dev/null
     # DSCP EF (VoIP/video, e.g. Zoom/Meet/Messenger RTP - typically
     # ~1000-1200B, misses the <512B rule above) and AF41. DSCP is the top 6
     # bits of the TOS byte, so match the shifted byte value with the bottom
     # 2 ECN bits masked off: EF=0x2e<<2=0xb8, AF41=0x22<<2=0x88. Only catches
     # traffic actually marked - many Android/browser WebRTC stacks don't set
     # DSCP at all, so this is a partial win on top of the size-based rules.
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 5 u32 match ip tos 0xb8 0xfc flowid ${cid}:10 2>/dev/null
-    tc filter add dev $WAN_INT parent ${cid}:0 protocol ip prio 6 u32 match ip tos 0x88 0xfc flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 5 u32 match ip tos 0xb8 0xfc flowid ${cid}:10 2>/dev/null
+    tc filter add dev $QOS_WAN_INT parent ${cid}:0 protocol ip prio 6 u32 match ip tos 0x88 0xfc flowid ${cid}:10 2>/dev/null
 
     # ============================================================
     # DOWNLOAD (LAN Bridge) Leaf QoS - Gaming Prioritization
@@ -1823,9 +2088,9 @@ del_user_qos() {
     cid=$(ip_to_cid "$ip")
     [ -z "$cid" ] && return
     iptables -t mangle -D FORWARD -i $HOTSPOT_BR -m mac --mac-source "$mac" -j MARK --set-mark $cid 2>/dev/null
-    tc filter del dev $WAN_INT parent 1:0 prio $cid 2>/dev/null
-    tc qdisc  del dev $WAN_INT parent 1:$cid 2>/dev/null
-    tc class  del dev $WAN_INT classid 1:$cid 2>/dev/null
+    tc filter del dev $QOS_WAN_INT parent 1:0 prio $cid 2>/dev/null
+    tc qdisc  del dev $QOS_WAN_INT parent 1:$cid 2>/dev/null
+    tc class  del dev $QOS_WAN_INT classid 1:$cid 2>/dev/null
     tc filter del dev $HOTSPOT_BR protocol ip parent 2:0 prio $cid 2>/dev/null
     tc qdisc  del dev $HOTSPOT_BR parent 2:$cid 2>/dev/null
     tc class  del dev $HOTSPOT_BR classid 2:$cid 2>/dev/null
@@ -1834,8 +2099,9 @@ del_user_qos() {
 }
 
 restore_qos_sessions() {
-    [ -f "$SESSION_FILE" ] || return
-    local NOW mac expiry total ip cid
+    [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
+    local NOW mac expiry total ip cid _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest
+    [ -f "$_sf" ] || _sf=/dev/null
     NOW=$($BB awk '{print int($1)}' /proc/uptime)
     while read -r mac expiry total; do
         [ -n "$mac" ] && [ -n "$expiry" ] || continue
@@ -1846,9 +2112,23 @@ restore_qos_sessions() {
         [ -z "$cid" ] && continue
         # "parent 1:" scopes the kernel-side dump to the root HTB (see the note
         # in check_inactivity); the classid match is unchanged.
-        tc class show dev $WAN_INT parent 1: classid 1:$cid 2>/dev/null | $BB grep -q ":" && continue
+        tc class show dev $QOS_WAN_INT parent 1: classid 1:$cid 2>/dev/null | $BB grep -q ":" && continue
         add_user_qos "$mac"
-    done < "$SESSION_FILE"
+    done < "$_sf"
+    # Running data sessions (spec 8.1 row 5, A-8: a data session never runs without its class, or its download would be free). A row at REMAIN 0 is
+    # skipped: its class was removed by the cut-off (D-35) and must not come back (this runs every 30 s from the watchdog, under _lock).
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        while read -r mac _dcid _dul _ddl _drem _drest; do
+            [ -n "$mac" ] && [ -n "$_drem" ] || continue
+            [ "$_drem" = "0" ] && continue
+            ip=$(get_ip_for_mac "$mac")
+            [ -z "$ip" ] && continue
+            cid=$(ip_to_cid "$ip")
+            [ -z "$cid" ] && continue
+            tc class show dev $QOS_WAN_INT parent 1: classid 1:$cid 2>/dev/null | $BB grep -q ":" && continue
+            add_user_qos "$mac"
+        done < "$DATA_ACTIVE_FILE"
+    fi
     # A newly (re)created class above changes how many sessions are online,
     # so re-spread the equal share across everyone once, in a single pass,
     # rather than after each individual add_user_qos call.
@@ -1978,9 +2258,28 @@ _at_ko_ready() {
     return 1
 }
 
+# Remove EVERY copy of the anti-tether TTL marks (all variants: 63/127 are what
+# older releases used, 62/61/126/125 what setup_anti_tether adds now). Needed
+# because setup_anti_tether is reached from three places (firewall setup, the end
+# of setup_qos, the watchdog hot-toggle) and appends with -A: on a router that had
+# been started and rebuilt, one set per call piled up (12 rules counted), and the
+# teardown's single -D per value left 8 of them behind with no 1:666 filter or
+# class to catch them. Bounded loop like _qos_catchall_mark_del; -D fails once
+# no copy is left (or when `-m ttl` is unusable), which ends the loop.
+_at_marks_del() {
+    local _t _i
+    for _t in 63 62 61 127 126 125; do
+        _i=0
+        while [ "$_i" -lt 32 ] && iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq "$_t" -j MARK --set-mark 0x666 2>/dev/null; do
+            _i=$((_i + 1))
+        done
+    done
+    return 0
+}
+
 setup_anti_tether() {
     local wan_if
-    wan_if=$(resolve_wan_int)
+    wan_if="$QOS_WAN_INT"
 
     # Layer 1: clamp TTL to 1 on everything leaving toward the hotspot
     # (MikroTik-style, see header). Delete-then-add keeps it to exactly one
@@ -2005,6 +2304,10 @@ setup_anti_tether() {
     # original fallbacks below take over.
     _at_ko_ready "ttl-match" "$ANTITETHER_TTL_KO" xt_hl _at_probe_ttl_match
 
+    # 1c. Start from no marks: the set below is appended, so a second call (or a
+    # rebuild after a start) would otherwise stack another copy.
+    _at_marks_del
+
     # 2. Preferred path: mark tethered packets at FORWARD stage using xt_ttl
     # Note: Linux routes the packet (decrementing TTL by 1) BEFORE traversing the FORWARD chain.
     # Therefore, a normal device (TTL 64 or 128) will have a TTL of 63 or 127 in FORWARD.
@@ -2019,10 +2322,7 @@ setup_anti_tether() {
     fi
 
     # Clean up partial state if xt_ttl failed
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 62  -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 61  -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 126 -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 125 -j MARK --set-mark 0x666 2>/dev/null
+    _at_marks_del
 
     # Fallback A: Try Ingress filtering directly on the Hotspot Bridge.
     # This is 100% safe as it physically acts on br1 and cannot touch br0.
@@ -2054,7 +2354,7 @@ setup_anti_tether() {
 
 teardown_anti_tether() {
     local wan_if
-    wan_if=$(resolve_wan_int)
+    wan_if="$QOS_WAN_INT"
 
     # Tier 0 TTL clamp (see setup_anti_tether)
     iptables -t mangle -D POSTROUTING -o "$HOTSPOT_BR" -j TTL --ttl-set 1 2>/dev/null
@@ -2062,15 +2362,9 @@ teardown_anti_tether() {
     # Remove direct ingress filters (this also removes all tc filters under ffff:)
     tc qdisc del dev "$HOTSPOT_BR" ingress 2>/dev/null
 
-    # Remove iptables mangle marks (single-hop and double-hop, all TTL variants)
-    # We remove both the old buggy values (63, 127) and the new fixed values (62, 126) 
-    # to cleanly handle state left behind from the prior buggy version.
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 63  -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 62  -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 61  -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 127 -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 126 -j MARK --set-mark 0x666 2>/dev/null
-    iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m ttl --ttl-eq 125 -j MARK --set-mark 0x666 2>/dev/null
+    # Remove iptables mangle marks (single-hop and double-hop, all TTL variants,
+    # every copy; the old buggy values 63/127 are still covered, see _at_marks_del)
+    _at_marks_del
     iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -j TOS --set-tos 0x10 2>/dev/null
 
     # Remove prio 1 tc filters (fw classifier + u32 Fallback B rules)
@@ -2101,6 +2395,42 @@ _qos_add_unauth_leaf() {
     tc filter add dev "$1" parent "$3" protocol ip prio 1 flow hash keys "$4" perturb 10 divisor 1024 2>/dev/null
 }
 
+# Burst (plain bytes) for the shared upload root class 1:1: one timer tick of
+# credit at the class rate, plus one MTU. HTB wakes a throttled class from a
+# kernel timer. On a HZ=100 kernel without high-resolution timers (the RTL9607C
+# build: 10 ms) the wake-up lands on a 10 ms tick, and credit above the bucket is
+# lost, so a bucket smaller than rate/100 holds the class below its own rate.
+# Measured on that router at 50mbit: burst 15k gave about 37 Mbit/s, 32k 46.6,
+# 64k 48.4 (the payload ceiling), 100k 48.0; ping under load unchanged (6 to 7 ms).
+# 64100 at 50mbit is also what tc itself picks when no burst is given. HZ=100 is
+# assumed on purpose: a faster kernel only gets more credit than it needs.
+# Never below the earlier fixed 15k; an unparsable rate keeps 15k.
+_qos_root_burst() {
+    local _k _b
+    _k=$(_rate_to_kbit "$1" 2>/dev/null)
+    case "$_k" in ''|*[!0-9]*) echo 15k; return ;; esac
+    _b=$(( _k * 5 / 4 + 1600 ))
+    [ "$_b" -lt 15360 ] && _b=15360
+    echo "$_b"
+}
+
+# D-20: catch-all upload mark. On the shared vendor WAN, a hotspot client without
+# a per-user mark (a whitelisted MAC: only add_user_qos sets that mark) would
+# leave through the pass-through class 1:98 and be uncapped, while its download
+# is already capped by 2:99. Mark such packets 0x97 so they share class 1:97, built
+# like 2:99. It only matches mark 0, so it never overrides a per-user mark, and the
+# anti-tether rules still overwrite it with 0x666. FORWARD from the hotspot bridge
+# only: the router's own traffic and non-hotspot clients keep using 1:98.
+# Removes every copy (bounded loop); not part of teardown_anti_tether, which also
+# runs when only the anti-tether setting changes.
+_qos_catchall_mark_del() {
+    local _i=0
+    while [ "$_i" -lt 8 ] && iptables -t mangle -D FORWARD -i "$HOTSPOT_BR" -m mark --mark 0 -j MARK --set-mark 0x97 2>/dev/null; do
+        _i=$((_i + 1))
+    done
+    return 0
+}
+
 setup_qos() {
     # Normalise rate strings (handles bare m/k/g and mbps/kbps suffixes)
     GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE")
@@ -2111,21 +2441,57 @@ setup_qos() {
     # neither of which touches the hotspot interfaces.
     qos_qdisc_resolve
 
-    tc qdisc del dev $WAN_INT  root 2>/dev/null
+    # Settle which netdev carries the upload shaper and publish it for --lib
+    # callers, then clear every upload-side root left by an earlier version or
+    # interface choice.
+    set_qos_wan_int
+    printf '%s %s\n' "$QOS_WAN_INT" "$QOS_WAN_SHARED" > "${QOS_WAN_FILE}.tmp" 2>/dev/null \
+        && $BB mv "${QOS_WAN_FILE}.tmp" "$QOS_WAN_FILE" 2>/dev/null
+    _qos_del_upload_roots
     tc qdisc del dev $HOTSPOT_BR root 2>/dev/null
     
     # ------------------------------------------------------------
     # UPLOAD (WAN) CONFIGURATION
     # ------------------------------------------------------------
     # Root HTB with r2q 1 prevents incorrect automatic quantum calculations at low speeds
-    tc qdisc add dev $WAN_INT root handle 1: htb default 99 r2q 1
-    # OPTIMIZATION: Lowered root burst from 32k to 15k to prevent dumping too many packets into the modem's hardware queues (reduces ping spikes)
-    tc class add dev $WAN_INT parent 1:  classid 1:1  htb rate $GLOBAL_RATE  burst 15k
+    if [ "$QOS_WAN_SHARED" = "1" ]; then
+        # Shared vendor WAN: the router's own traffic and any non-hotspot clients
+        # leave through this netdev too. They must NOT fall into the unauth class
+        # (UNAUTH_RATE, 12-packet leaf), so unmarked traffic goes to a pass-through
+        # class (default 98) far above any link rate with a deep FIFO. Only
+        # packets carrying a per-user mark (fw filters, add_user_qos) are shaped,
+        # plus the hotspot catch-all mark further below (D-20).
+        tc qdisc add dev $QOS_WAN_INT root handle 1: htb default 98 r2q 1
+        tc class add dev $QOS_WAN_INT parent 1: classid 1:98 htb rate 10gbit ceil 10gbit burst 512k cburst 512k quantum 1500
+        tc qdisc add dev $QOS_WAN_INT parent 1:98 handle 980: pfifo limit 1000
+    else
+        tc qdisc add dev $QOS_WAN_INT root handle 1: htb default 99 r2q 1
+    fi
+    # The root burst was lowered from 32k to 15k to avoid dumping too many packets
+    # into the modem's hardware queues (ping spikes). On a HZ=100 kernel 15k is
+    # below one timer tick of credit and cost a third of the upload rate; it now
+    # follows the rate, see _qos_root_burst().
+    tc class add dev $QOS_WAN_INT parent 1:  classid 1:1  htb rate $GLOBAL_RATE  burst $(_qos_root_burst "$GLOBAL_RATE")
     
     # Default unauth class with precise quantum
-    tc class add dev $WAN_INT parent 1:1 classid 1:99 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
-    # cake (when active) or SFQ with a low packet limit (12) - see _qos_add_unauth_leaf()
-    _qos_add_unauth_leaf $WAN_INT 1:99 990: src
+    if [ "$QOS_WAN_SHARED" != "1" ]; then
+        tc class add dev $QOS_WAN_INT parent 1:1 classid 1:99 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
+        # cake (when active) or SFQ with a low packet limit (12) - see _qos_add_unauth_leaf()
+        _qos_add_unauth_leaf $QOS_WAN_INT 1:99 990: src
+    fi
+
+    # D-20: on the shared vendor WAN, br1 traffic without a per-user mark (whitelisted
+    # MACs, walled-garden traffic of unauthenticated clients) is capped like its
+    # download: mark 0x97 -> class 1:97 (same numbers and leaf as 2:99 below).
+    # Cleared first so a rebuild never stacks a second rule. If the mark rule cannot
+    # be added (no mark match), nothing else is created and 1:98 stays the default.
+    _qos_catchall_mark_del
+    if [ "$QOS_WAN_SHARED" = "1" ] \
+       && iptables -t mangle -A FORWARD -i "$HOTSPOT_BR" -m mark --mark 0 -j MARK --set-mark 0x97 2>/dev/null; then
+        tc class add dev $QOS_WAN_INT parent 1:1 classid 1:97 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
+        _qos_add_unauth_leaf $QOS_WAN_INT 1:97 970: src
+        tc filter add dev $QOS_WAN_INT parent 1:0 prio 3 handle 0x97 fw flowid 1:97 2>/dev/null
+    fi
 
     # ------------------------------------------------------------
     # DOWNLOAD (LAN Bridge) CONFIGURATION
@@ -2214,6 +2580,7 @@ pause_session() {
     [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
     _P_ACTIVE=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null)
     [ -n "$_P_ACTIVE" ] || _P_ACTIVE=0
+    _data_row_count; _P_ACTIVE=$(( _P_ACTIVE + _DRC ))     # running data sessions are online users too (spec 8.1 row 15)
     _P_MSG=$(tpl_render "$TPL_SESSION_PAUSED" \
         reason "$reason" \
         remainingtime "$(_fmt_secs "$remaining")" \
@@ -2221,6 +2588,374 @@ pause_session() {
         mac "$mac" \
         activeusrcount "${_P_ACTIVE:-0}")
     ( /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$mac" >/dev/null 2>&1 </dev/null & )
+}
+
+# ============================================================
+# DATA-BASED RATES, daemon side (spec DATA_RATES_SPEC.md 3.4, 3.7, 8.1 rows 8, 9, 11, 14, 15, 16; issue #19 T1)
+# ------------------------------------------------------------
+# The metering pass, the locks, the flush and grant_data are in hotspot/datalib.sh. This block is what only the daemon can do: the metering loop,
+# the exhaustion transition, both auto-switch directions, the pause of a session whose counters cannot be read, the planned-rebuild bracket and
+# the watchdog duties. With DATA_RATES empty and no data balance on file nothing here starts, forks or writes (A-12). Lock order is always
+# _lock, then DATA_LOCK, never the reverse.
+# ============================================================
+DATA_RELOAD="${DATA_RELOAD:-/tmp/hotspot_data_reload}"   # touched by data_bracket_end: the meter re-reads coin_config.env (new rate, new portal /24)
+
+# True when a rate list ("PESO:MB[:MIN]" or "PESO:SECS" tokens) has a token whose peso part is > 0 (spec 1.7: time_enabled / data_enabled). Builtins only.
+_rates_have_peso() {
+    local _rt _rp
+    for _rt in $1; do
+        _rp=${_rt%%:*}
+        case "$_rp" in ''|*[!0-9.]*) continue ;; esac
+        case "$_rp" in *[1-9]*) return 0 ;; esac
+    done
+    return 1
+}
+
+# Number of running data sessions into _DRC (a fork only when the file has rows).
+_data_row_count() {
+    _DRC=0
+    [ -s "$DATA_ACTIVE_FILE" ] || return 0
+    _DRC=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
+    [ -n "$_DRC" ] || _DRC=0
+}
+
+# Data is in use: a running row, a balance on file, or a data rate configured. The metering loop is only kept alive then.
+_data_in_use() {
+    [ -s "$DATA_ACTIVE_FILE" ] || [ -s "$DATA_FILE" ] || _rates_have_peso "$DATA_RATES"
+}
+
+# The metering loop is a background subshell that inherited QOS_WAN_INT when it was spawned; setup_qos publishes the current one in QOS_WAN_FILE.
+# Re-read it before any QoS call made from that subshell, so a shaper-netdev change is not missed.
+_data_qos_refresh() {
+    local _qw _qs
+    [ -f "$QOS_WAN_FILE" ] || return 0
+    { read -r _qw _qs < "$QOS_WAN_FILE"; } 2>/dev/null
+    [ -n "$_qw" ] && QOS_WAN_INT="$_qw"
+    QOS_WAN_SHARED=0
+    [ "$_qs" = "1" ] && QOS_WAN_SHARED=1
+}
+
+# Pick up what the watchdog's per-tick re-source gives it (rates, portal /24, shaper netdev).
+_data_meter_refresh() {
+    [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+    GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE")
+    PER_USER_RATE=$(_norm_rate "$PER_USER_RATE")
+    UNAUTH_RATE=$(_norm_rate "$UNAUTH_RATE")
+    _data_qos_refresh
+    data_env_init
+}
+
+# Alert helper: re-source the templates (see pause_session), render, fire and forget. $1 = template name suffix, $2 = event key,
+# then key/value pairs. TPL_DATA_<suffix> falls back to the time template of the same name until notify_templates.sh has the data ones (spec 8.7).
+_data_notify() {
+    local _nt="$1" _nev="$2" _nmsg _nd _nf
+    shift 2
+    [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
+    eval "_nd=\${TPL_DATA_$_nt:-}; _nf=\${TPL_$_nt:-}"
+    _nmsg=$(tpl_render "${_nd:-$_nf}" "$@")
+    ( /lmepisowifi/hotspot/notify.sh "$_nmsg" "" "$_nev" >/dev/null 2>&1 </dev/null & )
+}
+
+# Pause one running data session from the daemon (the stale-TS duty below). The twin of pause_session (spec 8.1 row 8): snapshot, flush, remove the two
+# rules and the row (data_pause_mac), then the class (del_user_qos: a stale class would collide with another device handed the same IP, see
+# pause_session). Does not touch SESSION_FILE or users.txt, does not set AUTO_PAUSED_FILE. $2 = reason shown in the alert.
+pause_data_session() {
+    local _pm="$1" _pr="${2:-Automatically}" _prem _ptot _pa
+    [ "$DATA_LIB_OK" = "1" ] && [ -n "$_pm" ] || return 0
+    _lock
+    if ! data_pause_mac "$_pm"; then _unlock; return 1; fi
+    _prem="$DATA_PAUSED_REMAIN"
+    del_user_qos "$_pm"
+    _unlock
+    qos_rebalance_equal_share
+    _ptot=$($BB grep "^${_pm} " "$DATA_FILE" 2>/dev/null | $BB awk '{ printf "%.0f", $3 }')
+    _pa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); [ -n "$_pa" ] || _pa=0
+    _data_row_count; _pa=$(( _pa + _DRC ))
+    _data_notify SESSION_PAUSED session_paused \
+        reason "$_pr" remainingdata "$(_fmt_bytes "$_prem")" totaldata "$(_fmt_bytes "${_ptot:-0}")" \
+        remainingtime "$(_fmt_bytes "$_prem")" totaltime "$(_fmt_bytes "${_ptot:-0}")" mac "$_pm" activeusrcount "$_pa"
+    return 0
+}
+
+# The cut of D-35: what del_user_qos and the two iptables -D do, but from the row's own class id, so it neither looks the IP up nor rewrites
+# IP_MAP_FILE (a lock-free write must not touch shared files). Rules first: they are what stops the traffic. Keep the tc lines in step with del_user_qos.
+_data_cut_nolock() {   # $1 = MAC, $2 = CID
+    _data_rules_del "$1"
+    [ -n "$2" ] || return 0
+    iptables -t mangle -D FORWARD -i $HOTSPOT_BR -m mac --mac-source "$1" -j MARK --set-mark $2 2>/dev/null
+    tc filter del dev $QOS_WAN_INT parent 1:0 prio $2 2>/dev/null
+    tc qdisc  del dev $QOS_WAN_INT parent 1:$2 2>/dev/null
+    tc class  del dev $QOS_WAN_INT classid 1:$2 2>/dev/null
+    tc filter del dev $HOTSPOT_BR protocol ip parent 2:0 prio $2 2>/dev/null
+    tc qdisc  del dev $HOTSPOT_BR parent 2:$2 2>/dev/null
+    tc class  del dev $HOTSPOT_BR classid 2:$2 2>/dev/null
+}
+
+# Under DATA_LOCK: delete the DATA_FILE row, then the active row. 1 = lock busy or a write failed: the row stays at REMAIN 0 and the meter prints
+# EXHAUST for it on every pass (3.2 rule 5), so this is retried until it works. A DATA_FILE row is never left behind with its old balance.
+_data_exh_finish() {
+    local _tk=0 _rc=1
+    _data_lock_held || { data_lock "${DATA_EXH_POLLS:-30}" || return 1; _tk=1; }       # D-38: taken unless this process already holds it
+    if _data_file_replace_excl "$1" && _data_active_drop "$1"; then _rc=0; fi
+    _data_unlock_if "$_tk"
+    return $_rc
+}
+
+# Auto-switch data -> time (spec 3.4 step 3, part 4 4.7). $1 = MAC. The caller holds _lock. 0 = a time session now runs on the MAC's rules and class.
+# 1 = no switch (nothing was removed; if a frozen time bucket was judged and part of it forfeited, the paused row is reduced by that part, exactly as
+# login.sh does on a resume). The rules and the class are KEPT; if the timeout cut of step 1 removed them they are re-created first.
+_data_switch_to_time() {
+    local _tm="$1" _tcid="$2" _tu _ta _ts _tr _tt _trest _tf _tn _ttot _tnow _tux _tip _tc
+    _tu=$($BB grep "^${_tm} paused " "$USERS_FILE" 2>/dev/null | $BB head -n 1)
+    [ -n "$_tu" ] || return 1
+    read -r _ta _ts _tr _tt _trest <<EOT
+$_tu
+EOT
+    case "$_tr$_tt" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_tr" -gt 0 ] 2>/dev/null || return 1
+    type rv_apply_resume >/dev/null 2>&1 || return 1
+    read -r _tnow _tux < /proc/uptime; _tnow=${_tnow%%.*}
+    RV_FORFEITED=0
+    rv_apply_resume "$_tm" "$_tnow"
+    _tf="${RV_FORFEITED:-0}"; case "$_tf" in ''|*[!0-9]*) _tf=0 ;; esac
+    _tn=$(( _tr - _tf )); _ttot=$(( _tt - _tf ))
+    [ "$_tn" -lt 0 ] && _tn=0
+    [ "$_ttot" -lt "$_tn" ] && _ttot=$_tn
+    if [ "$_tf" -gt 0 ]; then
+        if [ "$_tn" -le 0 ]; then
+            _users_file_replace_excl "$_tm"
+        elif _users_file_stage_excl "$_tm"; then
+            echo "$_tm paused $_tn $_ttot $(_fmt_secs "$_tn")" >> "${USERS_FILE}.tmp"
+            _users_file_commit
+        fi
+    fi
+    [ "$_tn" -gt 0 ] || return 1
+    _data_rules_add "$_tm" || return 1                        # no-op while the rules are there; re-creates them after a cut
+    _tip=$(get_ip_for_mac "$_tm"); _tc=""
+    [ -n "$_tip" ] && _tc=$(ip_to_cid "$_tip")
+    if [ -n "$_tc" ] && ! tc class show dev $QOS_WAN_INT parent 1: classid 1:$_tc 2>/dev/null | $BB grep -q ":"; then
+        add_user_qos "$_tm"
+    fi
+    $BB grep -v "^${_tm} " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
+    $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
+    echo "$_tm $(( _tnow + _tn )) $_ttot" >> "$SESSION_FILE"
+    $BB chmod 600 "$SESSION_FILE" 2>/dev/null
+    if _users_file_stage_excl "$_tm"; then
+        echo "$_tm active $_tn $_ttot $(_fmt_secs "$_tn")" >> "${USERS_FILE}.tmp"
+        _users_file_commit
+    fi
+    [ -f "$AUTO_PAUSED_FILE" ] && { $BB grep -vx "$_tm" "$AUTO_PAUSED_FILE" > "${AUTO_PAUSED_FILE}.tmp" 2>/dev/null; $BB mv "${AUTO_PAUSED_FILE}.tmp" "$AUTO_PAUSED_FILE"; }
+    $BB grep -v "^${_tm} " "$ACTIVITY_FILE" > /tmp/activity_sw.tmp 2>/dev/null
+    $BB mv /tmp/activity_sw.tmp "$ACTIVITY_FILE" 2>/dev/null
+    return 0
+}
+
+# The exhaustion transition (spec 3.4, "Exhaustion transition", D-35). $1 = MAC whose active row reached REMAIN 0. Runs in the metering loop's process.
+# Step 1: _lock for at most Tlock (DATA_TLOCK polls of 0.1 s); if it is not there, CUT the client now without it and leave the rest to a later pass.
+# Every step after a cut is re-entrant: the meter prints EXHAUST for a REMAIN 0 row on every pass until the row is gone.
+data_exhaust_mac() {
+    local _xm="$1" _xrow _xa _xc _xul _xdl _xr _xrest _xtot _xsw=0 _xpa
+    [ "$DATA_LIB_OK" = "1" ] && [ -n "$_xm" ] || return 0
+    _xrow=$($BB grep "^${_xm} " "$DATA_ACTIVE_FILE" 2>/dev/null | $BB head -n 1)
+    read -r _xa _xc _xul _xdl _xr _xrest <<EOT
+$_xrow
+EOT
+    [ -n "$_xa" ] && [ "$_xr" = "0" ] || return 0               # gone, or a top-up landed after the event: nothing to do
+    _data_qos_refresh
+    if ! _lock_try "${DATA_TLOCK:-10}"; then                      # step 1, D-35
+        _data_cut_nolock "$_xm" "$_xc"
+        logger -t datameter "$_xm: cut without _lock after ${DATA_TLOCK:-10} polls (D-35), transition left to the next pass" 2>/dev/null
+        return 0
+    fi
+    # step 2: re-validate under _lock (a writer needs _lock to top the row up, so what we read now holds until _unlock)
+    _xrow=$($BB grep "^${_xm} " "$DATA_ACTIVE_FILE" 2>/dev/null | $BB head -n 1)
+    read -r _xa _xc _xul _xdl _xr _xrest <<EOT
+$_xrow
+EOT
+    if [ -z "$_xa" ] || [ "$_xr" != "0" ]; then _unlock; return 0; fi
+    _xtot=$($BB grep "^${_xm} " "$DATA_FILE" 2>/dev/null | $BB awk '{ printf "%.0f", $3 }')
+    # step 3: auto-switch. Effective only when both types are enabled (O4-2). A time row already running for this MAC means an earlier pass switched
+    # it and only the bookkeeping failed: finish that, never cut a running time session.
+    if $BB grep -q "^${_xm} " "$SESSION_FILE" 2>/dev/null; then
+        _xsw=1
+    elif [ "${AUTO_SWITCH:-0}" = "1" ] && _rates_have_peso "$COIN_RATES" && _rates_have_peso "$DATA_RATES"; then
+        _data_switch_to_time "$_xm" "$_xc" && _xsw=1
+    fi
+    if [ "$_xsw" = "1" ]; then
+        if _data_exh_finish "$_xm"; then
+            type rvd_clear >/dev/null 2>&1 && rvd_clear "$_xm"
+            logger -t autoswitch "$_xm data -> time" 2>/dev/null
+        fi
+        _unlock
+        return 0                                                  # a switch sends no alert (4.7.7)
+    fi
+    # step 4: out of data and nothing to switch to: rules first (they stop the traffic), then the rows and the class
+    _data_rules_del "$_xm"
+    if ! _data_exh_finish "$_xm"; then _data_cut_nolock "$_xm" "$_xc"; _unlock; return 0; fi
+    type rvd_clear >/dev/null 2>&1 && rvd_clear "$_xm"
+    del_user_qos "$_xm"
+    _unlock                                                       # step 5 (DATA_LOCK was released by _data_exh_finish)
+    qos_rebalance_equal_share
+    _xpa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); [ -n "$_xpa" ] || _xpa=0
+    _data_row_count; _xpa=$(( _xpa + _DRC ))
+    _data_notify SESSION_EXPIRED session_expired \
+        mac "$_xm" activeusrcount "$_xpa" totaldata "$(_fmt_bytes "${_xtot:-0}")" totaltime "$(_fmt_bytes "${_xtot:-0}")"
+    return 0
+}
+
+# The MISSING repair (spec 3.4 events table, A-8): the rule or the class of a running row is gone, so its counters cannot be read and nothing is
+# charged. Re-create what is missing under a bounded _lock, after re-checking that the row still exists and has balance (a CGI may have paused it
+# while we waited). Guarded rule insert (_data_rules_add), not a blind -I: no duplicate rule, so no doubled count. A client with no address
+# (gone) is left alone; its row's TS goes stale and the watchdog pauses it after 10 s.
+data_repair_mac() {   # $1 = MAC, $2 = 1 if its upload rule is there, $3 = 1 if its download class is there
+    local _rm="$1" _ru="$2" _rd="$3" _rrow _ra _rc _rul _rdl _rr _rrest
+    _data_qos_refresh
+    _lock_try "${DATA_TLOCK:-10}" || return 0
+    _rrow=$($BB grep "^${_rm} " "$DATA_ACTIVE_FILE" 2>/dev/null | $BB head -n 1)
+    read -r _ra _rc _rul _rdl _rr _rrest <<EOT
+$_rrow
+EOT
+    if [ -n "$_ra" ] && [ "$_rr" != "0" ] && [ -n "$(get_ip_for_mac "$_rm")" ]; then
+        [ "$_ru" = "0" ] && _data_rules_add "$_rm"
+        [ "$_rd" = "0" ] && add_user_qos "$_rm"
+    fi
+    _unlock
+    return 0
+}
+
+# One metering pass's events (outside DATA_LOCK). $1 = the event lines.
+data_handle_events() {
+    local _he _hm _h1 _h2 _h3
+    while read -r _he _hm _h1 _h2 _h3; do
+        case "$_he" in
+            EXHAUST) data_exhaust_mac "$_hm" ;;
+            MISSING) data_repair_mac "$_hm" "$_h1" "$_h2" ;;
+            CIDCHG)  logger -t datameter "$_hm: class $_h1 -> $_h2 (new IP)" 2>/dev/null ;;
+        esac
+    done <<EOT
+$1
+EOT
+}
+
+# Auto-switch time -> data (spec 3.4 step 3, part 4 4.7.4): the hook at the top of the expired branch of the expiry sweep, which holds _lock and has
+# not yet touched the row, its rules or its class. 0 = the MAC now runs data (the sweep skips its normal expiry); 1 = no switch, normal expiry.
+# Must not touch SESSION_FILE (the sweep rewrites it and simply leaves this row out). The pre-check is data_start_mac's: nothing is removed unless
+# the data side can start.
+data_autoswitch_from_time() {
+    local _am="$1"
+    [ "$DATA_LIB_OK" = "1" ] && [ "${AUTO_SWITCH:-0}" = "1" ] || return 1
+    _rates_have_peso "$COIN_RATES" && _rates_have_peso "$DATA_RATES" || return 1
+    $BB grep -q "^${_am} " "$DATA_FILE" 2>/dev/null || return 1
+    type rvd_apply_resume >/dev/null 2>&1 || return 1
+    if ! data_start_mac "$_am"; then
+        logger -t autoswitch "$_am time -> data not possible (${DATA_GRANT_REASON:-?}): normal expiry" 2>/dev/null
+        return 1
+    fi
+    _users_file_replace_excl "$_am"
+    rv_clear "$_am"
+    $BB grep -v "^${_am} " "$ACTIVITY_FILE" > /tmp/activity_sw.tmp 2>/dev/null
+    $BB mv /tmp/activity_sw.tmp "$ACTIVITY_FILE" 2>/dev/null
+    logger -t autoswitch "$_am time -> data" 2>/dev/null
+    return 0
+}
+
+# The metering loop (spec 3.4): a second background subshell next to the watchdog, so the watchdog's pings cannot slow its cadence. A tick with no
+# row costs one [ -s ] and one sleep (A-12). It exits by itself when /tmp/hotspot_watchdog.pid is gone or names another process (part 7, R2b), so an
+# orphan left by a kill -9 of the watchdog is harmless.
+data_meter_loop() {
+    local _dn=0 _dup _dx _dwp _dwp0=""
+    _data_self_pid                                  # the real PID of this subshell: DATA_LOCK records it (spec 3.3)
+    data_env_init
+    DATA_LOCK_POLLS="${DATA_METER_POLLS:-50}"       # never wait longer than the 10 s heartbeat limit for the lock
+    { read -r _dwp0 < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+    while :; do
+        read -r _dup _dx < /proc/uptime; echo "${_dup%%.*}" > "$DATA_BEAT"      # heartbeat, no fork
+        { read -r _dwp < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+        if [ -z "$_dwp" ] || [ "$_dwp" != "$_dwp0" ] || ! kill -0 "$_dwp" 2>/dev/null; then return 0; fi
+        _dn=$((_dn + 1))
+        if [ $((_dn % 30)) -eq 0 ] || [ -f "$DATA_RELOAD" ]; then
+            [ -f "$DATA_RELOAD" ] && $BB rm -f "$DATA_RELOAD" 2>/dev/null
+            _data_meter_refresh                      # a changed GLOBAL_RATE, AUTO_SWITCH, DATA_RATES or portal /24
+        fi
+        if data_tick; then
+            [ -n "$DATA_EVENTS" ] && data_handle_events "$DATA_EVENTS"
+        else
+            DATA_NEXT=1
+        fi
+        $BB sleep "${DATA_NEXT:-1}" 2>/dev/null || $BB sleep 1                  # fractional sleep: spec 3.14
+    done
+}
+
+# Start the loop; kills a previous one first so two never run at once (they would charge every byte twice; part 7, R2c).
+data_meter_start() {
+    local _dup _dx
+    [ "$DATA_LIB_OK" = "1" ] || return 0
+    data_meter_stop
+    read -r _dup _dx < /proc/uptime; echo "${_dup%%.*}" > "$DATA_BEAT"           # a fresh beat, so the watchdog does not judge the new loop by an old one
+    ( data_meter_loop ) &
+    echo $! > "$DATA_METER_PID"
+}
+
+# Watchdog duties (spec 3.4), once per tick: builtins only unless something is wrong. 1 liveness, 2 a hung loop, 3 rows whose counters cannot be read.
+data_watchdog_duties() {
+    local _dm="" _db="" _du _dx _dmac _dcid _dul _ddl _drem _dex _ddead _dts _dstale=""
+    [ "$DATA_LIB_OK" = "1" ] || return 0
+    if ! _data_in_use; then
+        [ -f "$DATA_METER_PID" ] && data_meter_stop        # data switched off and nothing left: do not keep a loop for nothing
+        return 0
+    fi
+    { read -r _dm < "$DATA_METER_PID"; } 2>/dev/null
+    if [ -z "$_dm" ] || ! kill -0 "$_dm" 2>/dev/null; then
+        data_meter_start
+        return 0
+    fi
+    { read -r _db < "$DATA_BEAT"; } 2>/dev/null; read -r _du _dx < /proc/uptime; _du=${_du%%.*}
+    case "$_db" in ''|*[!0-9]*) _db="" ;; esac
+    if [ -n "$_db" ] && [ $(( _du - _db )) -gt 10 ]; then
+        logger -t datameter "metering loop silent for $(( _du - _db )) s: restarting it" 2>/dev/null
+        data_meter_start
+        return 0
+    fi
+    if [ -s "$DATA_ACTIVE_FILE" ] && ! _data_held; then
+        while read -r _dmac _dcid _dul _ddl _drem _dex _ddead _dts; do
+            case "$_dts" in ''|*[!0-9]*) continue ;; esac
+            [ -n "$_dmac" ] && [ "$_drem" != "0" ] || continue
+            [ $(( _du - _dts )) -gt 10 ] && _dstale="$_dstale $_dmac"
+        done < "$DATA_ACTIVE_FILE"
+        for _dmac in $_dstale; do
+            is_whitelisted "$_dmac" && continue            # never metered, so its TS is never refreshed: leave it alone
+            logger -t datameter "$_dmac: counters unreadable for over 10 s, pausing the data session" 2>/dev/null
+            pause_data_session "$_dmac"
+        done
+    fi
+}
+
+# Planned counter-destroying rebuilds (spec 3.7): hold, exact snapshot, flush ... the destructive step ... selective rebase, release. A bracket only
+# exists while a data session is running; the waits are bounded (DATA_BRACKET_POLLS, default 50 = 5 s) and a busy lock skips that step instead of
+# stalling the watchdog. A hold left behind by a daemon that died is ignored after 30 s.
+data_bracket_begin() {
+    local _dsave
+    [ "$DATA_LIB_OK" = "1" ] || return 0
+    [ -s "$DATA_ACTIVE_FILE" ] || return 0
+    _dsave="$DATA_LOCK_POLLS"
+    data_hold
+    DATA_LOCK_POLLS="${DATA_BRACKET_POLLS:-50}"
+    _lock
+    data_snapshot_all
+    data_flush_all
+    _unlock
+    DATA_LOCK_POLLS="$_dsave"
+}
+data_bracket_end() {   # $1 = ul | dl | all: which counters the rebuild destroyed
+    local _dsave
+    [ "$DATA_LIB_OK" = "1" ] || return 0
+    [ -f "$DATA_HOLD" ] || return 0
+    _dsave="$DATA_LOCK_POLLS"
+    DATA_LOCK_POLLS="${DATA_BRACKET_POLLS:-50}"
+    data_rebase_all "$1"
+    DATA_LOCK_POLLS="$_dsave"
+    data_release
+    : > "$DATA_RELOAD"                                     # the meter re-reads the rates and the portal /24 on its next tick
 }
 
 check_inactivity() {
@@ -2350,6 +3085,7 @@ write_coin_config() {
         printf 'NODEMCU_1_TITLE="%s"\n'     "$NODEMCU_1_TITLE"
         printf 'NODEMCU_1_ENABLED="%s"\n'   "$NODEMCU_1_ENABLED"
         printf 'NODEMCU_EXTRA_FILE="%s"\n'  "$NODEMCU_EXTRA_FILE"
+        printf 'NODEMCU_AUTO_IFACE="%s"\n'  "${NODEMCU_AUTO_IFACE:-0}"
         printf 'COIN_TIMEOUT="%s"\n'        "$COIN_TIMEOUT"
         printf 'COIN_RATES="%s"\n'          "$COIN_RATES"
         printf 'COIN_STRIKE_THRESHOLD="%s"\n' "$COIN_STRIKE_THRESHOLD"
@@ -2437,7 +3173,14 @@ write_coin_config() {
         # write_coin_config() call (hotspot restart, NodeMCU IP change, etc.)
         # before the box next actually reboots.
         printf 'PAUSE_ON_BOOT="%s"\n'       "${PAUSE_ON_BOOT:-1}"
-    } > /tmp/coin_config.env
+        # Data-based rates (spec 1.7, 8.1 row 12). Same "without this line" reasoning as every line above: the CGIs only ever see these through
+        # this cache file, so leaving them out would reset the admin's data rates and auto-switch on every write_coin_config() call.
+        printf 'DATA_RATES="%s"\n'         "$DATA_RATES"
+        printf 'AUTO_SWITCH="%s"\n'        "${AUTO_SWITCH:-0}"
+        printf 'DATA_FILE="%s"\n'          "$DATA_FILE"
+        printf 'DATA_ACTIVE_FILE="%s"\n'   "$DATA_ACTIVE_FILE"
+        printf 'DATA_LOCK="%s"\n'          "$DATA_LOCK"
+    } > /tmp/coin_config.env.tmp && $BB mv /tmp/coin_config.env.tmp /tmp/coin_config.env    # atomic (O7-3, 8.1 row 12): a reader never sees it half-written
     if [ "$COIN_ENABLED" = "1" ]; then
         touch /tmp/coin_enabled
     else
@@ -2530,6 +3273,9 @@ apply_portal_ip_change() {
     local old_ip="${3:-$PORTAL_IP}" old_port="${4:-$PORTAL_PORT}"
     local old_subnet new_subnet _pb
 
+    # Data-based rates (spec 3.7): steps 4 to 6 flush HOTSPOT_FWD, which destroys every per-MAC upload counter. Hold, snapshot and flush first.
+    data_bracket_begin
+
     old_subnet=$(cat /tmp/hotspot_subnet.mark 2>/dev/null)
     [ -z "$old_subnet" ] && old_subnet=$(printf '%s' "$old_ip" | $BB sed 's/\.[^.]*$/.0\/24/')
     new_subnet=$(printf '%s' "$new_ip" | $BB sed 's/\.[^.]*$/.0\/24/')
@@ -2579,6 +3325,10 @@ apply_portal_ip_change() {
     done
     [ "$new_subnet" != "$old_subnet" ] && rm -f /tmp/udhcpd.leases
     start_dhcp
+    # NodeMCUs were re-addressed into the new pool by hotspot.cgi; make sure the
+    # DROP rules, ARP cache and associations follow (setup_firewall above ran
+    # before this point, so this is a no-op re-apply for the rules themselves).
+    nodemcu_apply_moves
 
     # 8. Restart captive-portal httpd on new IP:port
     # Match on the hotspot's httpd.conf rather than just "$old_ip:$old_port" —
@@ -2600,6 +3350,10 @@ apply_portal_ip_change() {
 
     # 10. Refresh coin_config.env so coin.sh picks up new IP
     write_coin_config
+
+    # Data-based rates: restore_fw_sessions above re-inserted the rules of the running data sessions; only the upload counters restarted.
+    # The meter re-reads the new portal /24 from the config just written (the bracket's end asks it to).
+    data_bracket_end ul
 }
 
 
@@ -2646,6 +3400,109 @@ start_ntp() {
     return 1
 }
 
+# ============================================================
+# Hardware NAT control (D-17).
+# The Realtek flow cache forwards an established long flow past netfilter and
+# tc, so the per-MAC counters and the shaper never see it. While the hotspot is
+# enabled the daemon keeps it off: hwnat_off runs once per start, right after
+# cleanup_old_hotspot. It goes back on only when the hotspot is really disabled
+# (hwnat_restore: admin stop in hotspot.cgi, hotspot uninstall in module_ctl.sh).
+# Never from cleanup_old_hotspot (it runs at every start), and not on a restart,
+# a reboot or an OTA.
+# /proc/fc/ctrl/hwnat is write-only and every write prints a kernel banner, so
+# the state is read from trap_to_ps ("Trap to PS mode enabled" = flag 0 =
+# hardware NAT off) and a write happens only when it is needed.
+#   /tmp/hotspot_hwnat_off    marker: this daemon wrote the 0 (tmpfs, so a reboot
+#                             resets it together with the flag)
+#   /tmp/hotspot_hwnat_state  one word: off | kept-off | failed | n/a | config-off
+#                             (removed by hwnat_restore; a missing file means
+#                             "the hotspot is not running, no state to show")
+# Defined above the --lib guard, so hotspot.cgi can call hwnat_restore after
+# sourcing this file with --lib.
+# ============================================================
+HWNAT_CTRL="${HWNAT_CTRL:-/proc/fc/ctrl/hwnat}"
+HWNAT_TRAP="${HWNAT_TRAP:-/proc/fc/ctrl/trap_to_ps}"
+HWNAT_MARK="${HWNAT_MARK:-/tmp/hotspot_hwnat_off}"
+HWNAT_STATE="${HWNAT_STATE:-/tmp/hotspot_hwnat_state}"
+
+_hwnat_is_off() {
+    $BB grep -q 'Trap to PS mode enabled' "$HWNAT_TRAP" 2>/dev/null
+}
+
+hwnat_off() {
+    if [ "${DISABLE_HWNAT:-1}" != "1" ]; then
+        echo "config-off" > "$HWNAT_STATE" 2>/dev/null
+        return 0
+    fi
+    if [ ! -e "$HWNAT_TRAP" ] || [ ! -e "$HWNAT_CTRL" ]; then
+        echo "n/a" > "$HWNAT_STATE" 2>/dev/null
+        return 0
+    fi
+    if _hwnat_is_off; then
+        # Already 0: write nothing (a restart stays silent). Ours if an earlier
+        # start left the marker, somebody else's if not.
+        if [ -e "$HWNAT_MARK" ]; then
+            echo "off" > "$HWNAT_STATE" 2>/dev/null
+        else
+            echo "kept-off" > "$HWNAT_STATE" 2>/dev/null
+        fi
+        return 0
+    fi
+    echo 0 > "$HWNAT_CTRL" 2>/dev/null
+    # Read the state back. The driver is expected to apply the write at once, so
+    # the first read succeeds; the short retry only covers a driver that applies
+    # it a moment later, which would otherwise be reported as "failed".
+    local _hn=0
+    while [ "$_hn" -lt 3 ] && ! _hwnat_is_off; do
+        $BB sleep 0.1 2>/dev/null || $BB sleep 1
+        _hn=$((_hn + 1))
+    done
+    if _hwnat_is_off; then
+        : > "$HWNAT_MARK" 2>/dev/null
+        echo "off" > "$HWNAT_STATE" 2>/dev/null
+    else
+        echo "failed" > "$HWNAT_STATE" 2>/dev/null
+        logger -t lmehspt "hwnat: wrote 0 to $HWNAT_CTRL but $HWNAT_TRAP does not read 'Trap to PS mode enabled' - hardware NAT may still bypass the counters and the shaper" 2>/dev/null
+    fi
+    return 0
+}
+
+hwnat_restore() {
+    # Only for a real disable. Undo our own write and nothing else.
+    if [ -e "$HWNAT_MARK" ]; then
+        [ -e "$HWNAT_CTRL" ] && echo 1 > "$HWNAT_CTRL" 2>/dev/null
+        $BB rm -f "$HWNAT_MARK" 2>/dev/null
+    fi
+    # The state describes a running hotspot; after a real disable any word would be stale.
+    $BB rm -f "$HWNAT_STATE" 2>/dev/null
+    return 0
+}
+
+# R4 (spec DATA_RATES_SPEC.md 7.8 item 3, 8.1 row 16, A-38): restart the Telegram bot when its code changed. The bot is a long-lived process that read
+# notify.sh, ratevalidity.sh and datalib.sh once, at its start, so after an update it keeps running the OLD code (an old /kick would cut a data customer's
+# rules without a snapshot, an old /addtime would start a second live time session). notify.sh writes /tmp/telegram_bot.sum (sha256sum of those three files)
+# when the bot starts, from either launcher. Here that marker is compared with the files now on disk; a RUNNING bot whose marker is missing or different is
+# killed and started again exactly as hotspot.cgi's toggle starts it (notify.sh --bot, pid file rewritten). A checksum, not the version string: a hotspot
+# module update changes these files without changing VERSION. A bot that is not running, or a box without sha256sum, is left alone.
+restart_stale_bot() {
+    local _pid _now _was _i
+    [ -f /tmp/telegram_bot.pid ] || return 0
+    _pid=$($BB cat /tmp/telegram_bot.pid 2>/dev/null)
+    [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null || return 0
+    [ -f /lmepisowifi/hotspot/notify.sh ] || return 0
+    _now=$(sha256sum /lmepisowifi/hotspot/notify.sh /lmepisowifi/hotspot/ratevalidity.sh /lmepisowifi/hotspot/datalib.sh 2>/dev/null)
+    [ -n "$_now" ] || return 0
+    _was=$($BB cat /tmp/telegram_bot.sum 2>/dev/null)
+    [ "$_now" = "$_was" ] && return 0
+    logger -t lmehspt "telegram bot (pid $_pid) runs older code than the files on disk: restarting it" 2>/dev/null
+    kill -9 "$_pid" 2>/dev/null
+    _i=0
+    while kill -0 "$_pid" 2>/dev/null && [ "$_i" -lt 20 ]; do $BB sleep 0.1 2>/dev/null || $BB sleep 1; _i=$((_i + 1)); done
+    /lmepisowifi/hotspot/notify.sh --bot >/tmp/telegram_bot_start.log 2>&1 &
+    echo $! > /tmp/telegram_bot.pid
+    return 0
+}
+
 # Guard: if the admin UI stopped the hotspot, exit without starting.
 # Default is "1" (missing var → start normally) so the very first run,
 # before the admin page has ever saved anything, still works.
@@ -2655,7 +3512,9 @@ fi
 
 if [ -z "$LMEHSPT_LIB_ONLY" ]; then
 wait_for_wlan_ready
+restart_stale_bot  # R4: a bot that started before this update must not keep running the old code
 cleanup_old_hotspot
+hwnat_off          # D-17: keep hardware NAT off while the hotspot runs (silent if it already is)
 
 
 if [ ! -f "$BOOT_MARKER" ]; then
@@ -2663,6 +3522,7 @@ if [ ! -f "$BOOT_MARKER" ]; then
     _lock
     restore_users_file_from_backup
     restore_income_file_from_backup
+    restore_data_file_from_backup
     # SESSION_FILE (tmpfs) is gone after a real reboot, so every users.txt
     # row still marked "active" from before it has no live firewall rule
     # backing it anymore. This one-time call folds those into "paused" (see
@@ -2675,6 +3535,7 @@ if [ ! -f "$BOOT_MARKER" ]; then
     sync
     backup_users_file
     backup_income_file
+    [ "$DATA_LIB_OK" = "1" ] && backup_data_file
     sync
     _unlock
     touch "$BOOT_MARKER"
@@ -2777,6 +3638,15 @@ start_dhcp
 WAN_INT=$(resolve_wan_int)
 setup_qos
 write_coin_config
+# Data-based rates: sessions that were running when the hotspot stopped come back with their rules (restore_fw_sessions above) and now their
+# classes; every counter restarted at 0, so re-base all of them, then end the hold that cleanup_old_hotspot started (spec 3.7, part 7 R1).
+if [ "$DATA_LIB_OK" = "1" ]; then
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        restore_qos_sessions
+        data_rebase_all all
+    fi
+    [ -f "$DATA_HOLD" ] && data_release
+fi
 check_and_fix_dns
 start_ntp
 
@@ -2792,6 +3662,7 @@ fi
     LAST_INCOME=0
     LAST_PORT80_SCAN=0
     LAST_INETCHECK=0
+    [ "$DATA_LIB_OK" = "1" ] && _data_self_pid     # this subshell's real PID, for DATA_LOCK (spec 3.3): $$ here is the dead parent script
     while true; do
         # Re-source the runtime config every tick so config_set / qos_apply
         # changes take effect without a hotspot restart.
@@ -2806,8 +3677,10 @@ fi
         # the repurpose-as-WAN feature is active).
         if [ -f /tmp/hotspot_qos_reload ]; then
             rm -f /tmp/hotspot_qos_reload
+            data_bracket_begin      # spec 3.7: every 2:CID class is rebuilt, so download counters restart
             setup_qos
             restore_qos_sessions
+            data_bracket_end dl
         fi
 
         # Portal IP/port change requested by hotspot.cgi (ifaces_set action).
@@ -2840,15 +3713,12 @@ fi
             done
             rm -f /tmp/udhcpd.leases
             start_dhcp
-            # Nudge every NodeMCU to re-DHCP now so a moved pool (new static
-            # IPs) takes effect immediately instead of at its next lease renewal.
-            [ -n "$NODEMCU_MAC" ] && kick_sta_mac "$NODEMCU_MAC"
-            if [ -f "$NODEMCU_EXTRA_FILE" ]; then
-                while IFS='|' read -r _dnid _dnt _dnip _dnmac _dnp _dnk _dne; do
-                    case "$_dnid" in ''|*[!0-9]*) continue ;; esac
-                    [ -n "$_dnmac" ] && kick_sta_mac "$_dnmac"
-                done < "$NODEMCU_EXTRA_FILE"
-            fi
+            # A save can re-pack NodeMCU addresses (hotspot.cgi's
+            # _dhcp_renormalize_ips): re-point the FORWARD DROP isolation at
+            # the current IPs, flush stale ARP, and nudge ONLY the units that
+            # actually moved to re-DHCP so the new static IP takes effect now
+            # instead of at their next lease renewal.
+            nodemcu_apply_moves
         fi
 
         # Anti-tether hot-toggle: if ANTI_TETHER changed since last tick, apply.
@@ -2897,10 +3767,29 @@ fi
         # Re-evaluate upstream interface (repurpose may have been toggled)
         _new_wan=$(resolve_wan_int)
         if [ "$_new_wan" != "$WAN_INT" ]; then
+            data_bracket_begin      # spec 3.7: before the first destructive line
             tc qdisc del dev "$WAN_INT" root 2>/dev/null
             WAN_INT="$_new_wan"
             setup_qos
             restore_qos_sessions
+            data_bracket_end dl
+        fi
+
+        # Upload shaper interface: a vendor WAN profile can come up, go away or
+        # move (PON reconnect, WAN-profile edit) while the hotspot runs. Checked
+        # every ~5 ticks rather than every tick (it forks ip/tc/awk); a vanished
+        # interface is also caught at once by the qdisc self-heal check below.
+        _qos_chk=$(( ${_qos_chk:-0} + 1 ))
+        if [ "$_qos_chk" -ge 5 ]; then
+            _qos_chk=0
+            _qos_prev="$QOS_WAN_INT:$QOS_WAN_SHARED"
+            set_qos_wan_int
+            if [ "$QOS_WAN_INT:$QOS_WAN_SHARED" != "$_qos_prev" ]; then
+                data_bracket_begin  # spec 3.7: the whole QoS tree is rebuilt, and this needs no admin action
+                setup_qos
+                restore_qos_sessions
+                data_bracket_end dl
+            fi
         fi
 
         # Normalise rate variables (handles bare m/k/g and mbps/kbps suffixes)
@@ -2937,7 +3826,7 @@ fi
         fi
 
         if ! $BB ps ww | $BB grep -v grep | $BB grep -q "hotspot_dhcp.conf"; then start_dhcp; fi
-        if ! tc qdisc show dev $WAN_INT 2>/dev/null | $BB grep -q "sfq\|htb"; then
+        if ! tc qdisc show dev $QOS_WAN_INT 2>/dev/null | $BB grep -q "sfq\|htb"; then
             setup_qos
             restore_qos_sessions   # immediately re-add per-user classes so active
                                    # sessions aren't stuck in the unauth bucket
@@ -2952,7 +3841,12 @@ fi
         # `[ -s "$live" ] && return 0`, so this is a no-op on the healthy path.
         _lock
         restore_users_file_from_backup
+        restore_data_file_from_backup      # same idea for data_balances.txt; builtins only while it is healthy
         _unlock
+
+        # Data-based rates (spec 3.4 watchdog duties): keep the metering loop alive and honest. Before the expiry sweep, whose auto-switch
+        # hook needs a running meter. Builtins only; nothing happens when data is not in use (A-12).
+        data_watchdog_duties
 
         if [ -f "$SESSION_FILE" ]; then
             NOW=$($BB awk '{print int($1)}' /proc/uptime)
@@ -2964,6 +3858,11 @@ fi
             while read -r mac expiry total; do
                 if [ -n "$mac" ] && [ -n "$expiry" ]; then
                     if [ "$NOW" -gt "$expiry" ]; then
+                        # Auto-switch time -> data (spec 3.4 step 3): before anything of this client is removed. On a switch the row is simply
+                        # left out of the rewritten SESSION_FILE; the rules and the class stay and no alert is sent.
+                        if [ "$DATA_LIB_OK" = "1" ] && [ "${AUTO_SWITCH:-0}" = "1" ] && data_autoswitch_from_time "$mac"; then
+                            continue
+                        fi
                         iptables -t nat -D HOTSPOT -m mac --mac-source "$mac" -j RETURN 2>/dev/null
                         iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
                         $BB grep -v "^$mac " "$ACTIVITY_FILE" > /tmp/activity_exp.tmp 2>/dev/null
@@ -2980,6 +3879,7 @@ fi
                         [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
                         _exp_active=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null)
                         [ -n "$_exp_active" ] || _exp_active=0
+                        _data_row_count; _exp_active=$(( _exp_active + _DRC ))
                         _exp_msg=$(tpl_render "$TPL_SESSION_EXPIRED" \
                             mac "$mac" \
                             activeusrcount "$_exp_active")
@@ -3012,9 +3912,17 @@ fi
             # session forfeits the same way a paused reboot already does,
             # instead of silently losing the validity constraint outright.
             rv_snapshot_live "$NOW"
+            # Data balances: fold every running session's REMAIN into data_balances.txt (spec 3.8). With no running row this writes nothing.
+            DATA_FLUSH_WROTE=0
+            if [ "$DATA_LIB_OK" = "1" ]; then
+                DATA_LOCK_POLLS=50
+                data_flush_all
+                DATA_LOCK_POLLS=""
+            fi
             sync
             backup_users_file
             backup_income_file
+            [ "$DATA_FLUSH_WROTE" = "1" ] && backup_data_file     # only when the flush changed the file
             sync
             _unlock
             LAST_SNAPSHOT=$NOW
@@ -3099,4 +4007,9 @@ fi
     done
 ) &
 echo $! > /tmp/hotspot_watchdog.pid
+# Data-based rates: the metering loop, a second background subshell (spec 3.4). Started only when data is in use; the watchdog starts it later if a
+# data rate is configured or a data session begins while it is not running.
+if [ "$DATA_LIB_OK" = "1" ] && _data_in_use; then
+    data_meter_start
+fi
 fi # end LMEHSPT_LIB_ONLY guard — nothing below this line runs in --lib moded

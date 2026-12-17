@@ -94,6 +94,9 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:640px;">
     <div class="card">
@@ -398,8 +401,8 @@ function delRoute(idx){
     renderRoutesList();
 }
 
-function doLogout(){
-    if (!confirm('Log out of this Tailscale account?\n\nThe device will disconnect from the tailnet and need a fresh login before it can reconnect.')) return;
+async function doLogout(){
+    if (!(await lmeConfirm('Log out of this Tailscale account?\n\nThe device will disconnect from the tailnet and need a fresh login before it can reconnect.', {title:'Log out', okText:'Log out', danger:true}))) return;
     showOverlay('Logging out…');
     fetch('/cgi-bin/tailscale.cgi?action=logout', { method:'POST' })
     .then(function(r){ return r.json(); })

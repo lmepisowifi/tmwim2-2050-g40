@@ -195,6 +195,28 @@ chain_total() {
     printf '%s\n' "$ALL" | $BB grep -c '^ATM_VC_TBL\.[0-9][0-9]*:'
 }
 
+# ── Ethernet WAN port ───────────────────────────────────────────
+# PON_MODE=0 (RJ45 Ethernet WAN) puts the vendor WAN on one LAN port, picked by
+# WAN_PHY_PORT: 0=ge1 (LAN1) .. 3=ge4 (LAN4), set on System > Ethernet WAN Port.
+# That port is the WAN, not a client of a profile, so the page does not offer it
+# in "Port binding". wan_claimed_port prints its bit number in itfGroup (0..3 =
+# LAN1..LAN4), or -1 when the WAN is on the PON port. Same rule, and the same
+# assumption of the vendor's identity PORT_REMAPPING (phy port N = LAN N+1), as
+# wan_claimed_lan_iface() in lmehspt.sh and www2/cgi-bin/hotspot.cgi: keep the
+# three in step.
+_wan_mib_val() {
+    # `mib get X` prints "X=v" on some builds and a padded "X      = v" on others
+    mib get "$1" 2>/dev/null | $BB grep '=' | $BB head -1 | $BB cut -d= -f2- | $BB tr -d ' \t\r\n'
+}
+wan_claimed_port() {
+    [ "$(_wan_mib_val PON_MODE)" = "0" ] || { printf '%s\n' "-1"; return 0; }
+    _wcp=$(_wan_mib_val WAN_PHY_PORT)
+    case "$_wcp" in
+        0|1|2|3) printf '%s\n' "$_wcp" ;;
+        *)       printf '%s\n' "-1" ;;
+    esac
+}
+
 # chain_dump <idx> — the record's "member = value" lines
 chain_dump() {
     printf '%s\n' "$ALL" | $BB awk -v want="$CHAIN.$1:" '
@@ -302,7 +324,7 @@ if echo "$QS" | $BB grep -q "action=list"; then
     printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
     if apply_running; then _ap=true; else _ap=false; fi
     if [ -x "$WANAPPLY" ]; then _hp=true; else _hp=false; fi
-    printf '{"ok":true,"total":%s,"applying":%s,"live_apply":%s,"profiles":[' "$TOTAL" "$_ap" "$_hp"
+    printf '{"ok":true,"total":%s,"applying":%s,"live_apply":%s,"wan_port":%s,"profiles":[' "$TOTAL" "$_ap" "$_hp" "$(wan_claimed_port)"
     _i=0; _sep=""
     while [ "$_i" -lt "$TOTAL" ]; do
         printf '%s' "$_sep"; profile_json "$_i"; _sep=","
@@ -317,7 +339,7 @@ fi
 # ================================================================
 if echo "$QS" | $BB grep -q "action=reboot"; then
     printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true,"rebooting":true}'
-    ( sleep 1; sync; reboot ) >/dev/null 2>&1 &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 &
     exit 0
 fi
 

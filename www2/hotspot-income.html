@@ -76,6 +76,9 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:960px;">
 
@@ -90,19 +93,19 @@
                 <div class="income-card">
                     <div class="card-top"><div class="income-label">Today</div>
                         <button class="inc-reset" onclick="resetIncome('daily','Today')">Reset</button></div>
-                    <div class="income-value"><span class="peso">&#8369;</span><span id="inc-daily">0</span></div></div>
+                    <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-daily">0</span></div></div>
                 <div class="income-card">
                     <div class="card-top"><div class="income-label">This Month</div>
                         <button class="inc-reset" onclick="resetIncome('monthly','This Month')">Reset</button></div>
-                    <div class="income-value"><span class="peso">&#8369;</span><span id="inc-monthly">0</span></div></div>
+                    <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-monthly">0</span></div></div>
                 <div class="income-card">
                     <div class="card-top"><div class="income-label">This Year</div>
                         <button class="inc-reset" onclick="resetIncome('yearly','This Year')">Reset</button></div>
-                    <div class="income-value"><span class="peso">&#8369;</span><span id="inc-yearly">0</span></div></div>
+                    <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-yearly">0</span></div></div>
                 <div class="income-card total">
                     <div class="card-top"><div class="income-label">All-time Total</div>
                         <button class="inc-reset danger" onclick="resetIncome('total','All-time Total')">Reset</button></div>
-                    <div class="income-value"><span class="peso">&#8369;</span><span id="inc-total">0</span></div></div>
+                    <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-total">0</span></div></div>
             </div>
             <div class="meta-row">
                 <span id="inc-date"></span>
@@ -234,8 +237,8 @@
                 case (usage hints, invalid MAC/minutes, unknown command, etc). Use
                 <code>*placeholder*</code> tokens for dynamic values and <code>%0A</code>
                 for line breaks (press Enter instead if you prefer, it's converted
-                automatically). Click a chip below to insert it. <code>*ramusage*</code>
-                and <code>*cpuusage*</code> are available in every response. Changes take
+                automatically). Click a chip below to insert it. <code>*ramusage*</code>,
+                <code>*cpuusage*</code> and <code>*currency*</code> (your currency symbol) are available in every response. Changes take
                 effect the next time the router bot is started/restarted.
             </div>
 
@@ -270,8 +273,9 @@
                 Customize the wording of each alert. Use <code>*placeholder*</code> tokens for dynamic values
                 and <code>%0A</code> for line breaks (same syntax as the MikroTik edition — press Enter
                 instead if you prefer, it's converted automatically). Click a chip below to insert it.
-                <code>*ramusage*</code> (live RAM used, e.g. "128 MB") and <code>*cpuusage*</code> (live CPU
-                load, e.g. "8%" — the % is already included, don't add your own) are available in every template.
+                <code>*ramusage*</code> (live RAM used, e.g. "128 MB"), <code>*cpuusage*</code> (live CPU
+                load, e.g. "8%" — the % is already included, don't add your own) and <code>*currency*</code>
+                (your currency symbol, ₱ unless you change it under Portal &gt; Branding) are available in every template.
             </div>
 
             <div class="field-row">
@@ -302,6 +306,25 @@
 <script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
+/* Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The last value is
+   kept for the tab so the page paints right at once; the router's value arrives a moment later. */
+var LME_CUR = '₱';
+try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+function lmeCurPaint() {
+    var n = document.querySelectorAll('.lme-cur');
+    for (var i = 0; i < n.length; i++) n[i].textContent = LME_CUR;
+}
+function lmeCurSet(c) {
+    LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+    try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+    if (typeof UNIVERSAL_SAMPLE !== 'undefined' && UNIVERSAL_SAMPLE) UNIVERSAL_SAMPLE.currency = LME_CUR;
+    lmeCurPaint();
+}
+lmeCurPaint();
+fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .catch(function () {});
 toastr.options = { positionClass:'toast-top-right', timeOut:3500, closeButton:true, preventDuplicates:true, newestOnTop:true };
 
 var overlayEl  = document.getElementById('overlay');
@@ -337,11 +360,11 @@ function loadIncome(){
 }
 
 // ── Manual reset of a single counter ──
-function resetIncome(which, label){
+async function resetIncome(which, label){
     var msg = (which === 'total')
-        ? 'Reset the ALL-TIME TOTAL to \u20b10? This wipes lifetime earnings and cannot be undone.'
-        : 'Reset the "' + label + '" counter to \u20b10?';
-    if (!confirm(msg)) return;
+        ? 'Reset the ALL-TIME TOTAL to ' + LME_CUR + '0? This wipes lifetime earnings and cannot be undone.'
+        : 'Reset the "' + label + '" counter to ' + LME_CUR + '0?';
+    if (!(await lmeConfirm(msg, {title:'Reset counter', okText:'Reset', danger:true}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=income_reset', {
         method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
@@ -641,6 +664,23 @@ var TPL_EVENTS = [
       sample:{ remainingtime:'45m', totaltime:'2h 0m', mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'3' } },
     { key:'voucher_redeemed', label:'Voucher Redeemed',
       sample:{ voucher:'ABC123', addedtime:'1h 0m', totaltime:'1h 0m', remainingtime:'1h 0m', mac:'AA:BB:CC:DD:EE:FF' } },
+    // Data-rate wording (spec 8.7 row 10). Each sample lists the placeholders the sending code really passes (coin_result.sh, login.sh,
+    // logout.sh, lmehspt.sh, notify.sh), so the chips and the preview match what a customer-facing message can contain. Sizes are written
+    // the way _fmt_bytes prints them. These five are sent under the existing alert keys (new_sale, session_expired, ...), so they are
+    // NOT in EVT_LIST: there is nothing new to mute.
+    { key:'data_new_sale', label:'Data: New Sale (coin → data granted)',
+      sample:{ addeddata:'500 MB', totaldata:'1 GB', remainingdata:'750 MB', insertcoinamt:'5', mac:'AA:BB:CC:DD:EE:FF',
+                nodemcu:'NodeMCU 1', activeusrcount:'3', dailyamt:'150', monthlyamt:'4200', yearlyamt:'38500',
+                date:'2026-06-30 14:23:11' } },
+    { key:'data_session_expired', label:'Data: Session Expired (ran out of data)',
+      sample:{ mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'2', totaldata:'1 GB' } },
+    { key:'data_session_paused', label:'Data: Session Paused (auto-inactivity or manual)',
+      sample:{ reason:'Automatically', remainingdata:'750 MB', totaldata:'1 GB',
+               mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'2' } },
+    { key:'data_session_resumed', label:'Data: Session Resumed (paused → resumed)',
+      sample:{ remainingdata:'750 MB', totaldata:'1 GB', mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'3' } },
+    { key:'data_voucher_redeemed', label:'Data: Voucher Redeemed',
+      sample:{ voucher:'ABC123', addeddata:'500 MB', totaldata:'1 GB', remainingdata:'500 MB', mac:'AA:BB:CC:DD:EE:FF' } },
     { key:'daily_report', label:'Daily Income Report',
       sample:{ label:'2026-06-29', amount:'1250' } },
     { key:'monthly_report', label:'Monthly Income Report',
@@ -649,7 +689,7 @@ var TPL_EVENTS = [
       sample:{ label:'2026', amount:'212000' } },
     { key:'test_alert', label:'Test Alert (Send Test button)', sample:{} }
 ];
-var UNIVERSAL_SAMPLE = { ramusage:'128 MB', cpuusage:'8%' };
+var UNIVERSAL_SAMPLE = { ramusage:'128 MB', cpuusage:'8%', currency:LME_CUR };
 var tplValues = {};   // key -> raw template text (literal %0A for line breaks)
 var tplCurKey = TPL_EVENTS[0].key;
 
@@ -752,8 +792,8 @@ function saveTemplates(){
     .finally(function(){ btn.disabled = false; });
 }
 
-function resetTemplates(){
-    if (!confirm('Reset ALL message templates to their default wording? This discards your customizations.')) return;
+async function resetTemplates(){
+    if (!(await lmeConfirm('Reset ALL message templates to their default wording? This discards your customizations.', {title:'Reset templates', okText:'Reset', danger:true}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=notify_templates_reset', { method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:'' })
         .then(function(r){ return r.json(); })
@@ -887,8 +927,8 @@ function saveBotTemplates(){
     .finally(function(){ btn.disabled = false; });
 }
 
-function resetBotTemplates(){
-    if (!confirm('Reset ALL bot command responses to their default wording? This discards your customizations.')) return;
+async function resetBotTemplates(){
+    if (!(await lmeConfirm('Reset ALL bot command responses to their default wording? This discards your customizations.', {title:'Reset bot responses', okText:'Reset', danger:true}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=bot_templates_reset', { method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:'' })
         .then(function(r){ return r.json(); })

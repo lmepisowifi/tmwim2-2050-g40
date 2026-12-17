@@ -206,7 +206,7 @@ if echo "$QS" | $BB grep -q "action=upload"; then
     # Response must go out before the background job fires - ok_json()
     # exits immediately, which would skip the reboot trigger if it ran first.
     printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"target\":\"$TARGET\",\"rebooting\":true}"
-    ( sleep 1; sync; reboot ) &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
     exit 0
 fi
 

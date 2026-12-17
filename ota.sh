@@ -609,6 +609,9 @@ do_apply() {
     fi
 
     # ---- atomic swap (rename within the same ubifs volume) ----
+    # Data-based rates: save running data customers' balances before the old code is replaced (R3). Takes effect from the
+    # second data-aware update on, because the ota.sh that runs this apply is the one already installed (spec 7.1 note 4).
+    _ota_data_run flush
     set_status "applying"; log "swapping components"
     # clear any stale backups from a previous run
     for c in $COMPONENTS; do rm -rf "$ROOT/$c$BAK_SUFFIX"; done
@@ -698,6 +701,7 @@ do_apply() {
     fi
 
     log "health check FAILED — rolling back"
+    _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
     _do_rollback_set "$_swapped"
     [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && mv "$ROOT/VERSION$BAK_SUFFIX" "$VERSION_FILE"
     restart_services
@@ -1190,6 +1194,47 @@ merge_startup_markers() {
     chmod 755 "$_MSM_NEW" 2>/dev/null
 }
 
+# ---- data sessions around a component swap (data-based rates, spec 7.4.2 R3, D-34) ----
+# do_apply, do_rollback and the health-failure rollback replace or restore the hotspot component, and restart_services then kills the
+# daemon with no snapshot of its own. A running data customer's balance is counted in RAM, so it is saved first, by the datalib.sh that is
+# installed RIGHT NOW (call these BEFORE anything is renamed). Best effort and bounded (OTA_DATA_WAIT seconds, default 12): a stuck lock or a missing library never
+# fails or stalls an update. Nothing here runs when no data session is running (the tmpfs active file is empty or absent).
+#   flush: data_flush_all  - live balances into hotspot_data/data_balances.txt; nobody is paused (an update, or a rollback to a data-aware version)
+#   pause: data_pause_all  - every running data session paused (D-34), used only when the code being restored has no datalib.sh, because the
+#                            older daemon would delete the rules without understanding the rows
+# Not called on the "ERROR swapping" path of do_apply: no service is restarted there, so the running daemon keeps its own meter.
+_ota_data_run() {   # $1 = flush | pause
+    [ -f "$ROOT/hotspot/datalib.sh" ] || return 0
+    [ -s "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] || return 0
+    _odr_fn=data_flush_all; [ "$1" = "pause" ] && _odr_fn=data_pause_all
+    (
+        [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+        . "$ROOT/hotspot/datalib.sh" || exit 1
+        type "$_odr_fn" >/dev/null 2>&1 || exit 1
+        _data_self_pid                              # a background subshell must name its own PID in DATA_LOCK ($$ is this script)
+        DATA_LOCK_POLLS=50; DATA_STOP_POLLS=50      # tenth-seconds: at most about 5 s on a busy DATA_LOCK, then it gives up (D-38)
+        "$_odr_fn"
+    ) >/dev/null 2>&1 &
+    _odr_pid=$!; _odr_i=0
+    while kill -0 "$_odr_pid" 2>/dev/null && [ "$_odr_i" -lt "${OTA_DATA_WAIT:-12}" ]; do sleep 1; _odr_i=$((_odr_i + 1)); done
+    if kill -0 "$_odr_pid" 2>/dev/null; then
+        kill "$_odr_pid" 2>/dev/null; wait "$_odr_pid" 2>/dev/null
+        log "data: $1 timed out after ${_odr_i}s — carrying on"; return 0
+    fi
+    wait "$_odr_pid" 2>/dev/null; _odr_rc=$?
+    if [ "$_odr_rc" -eq 0 ]; then log "data: $1 done"; else log "data: $1 did not complete (rc=$_odr_rc) — carrying on"; fi
+    return 0
+}
+
+# Before the components are restored from their .ota_old backups: flush, or pause when the hotspot being restored has no datalib.sh.
+_ota_data_before_restore() {
+    if [ -d "$ROOT/hotspot$BAK_SUFFIX" ] && [ ! -f "$ROOT/hotspot$BAK_SUFFIX/datalib.sh" ]; then
+        _ota_data_run pause
+    else
+        _ota_data_run flush
+    fi
+}
+
 # restore a specific set of components from their .ota_old backups
 _do_rollback_set() {
     for c in $1; do
@@ -1204,6 +1249,7 @@ _do_rollback_set() {
 # manual rollback entrypoint: restore whatever .ota_old backups still exist
 do_rollback() {
     : > "$LOG"; set_status "restarting"; log "manual rollback requested"
+    _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
     _any=""
     for c in $COMPONENTS; do
         if [ -e "$ROOT/$c$BAK_SUFFIX" ]; then

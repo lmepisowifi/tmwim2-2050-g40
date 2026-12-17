@@ -158,7 +158,7 @@ jobs:
           # never a stale module.
           resolve_module() {
             local id="$1" p="$2"; shift 2
-            local ver url sha why="" assets x spec=()
+            local ver url sha size why="" assets x spec=()
             ver=$(reg_field modules.txt "$id" version)
             url=$(reg_field modules.txt "$id" url)
             sha=$(reg_field modules.txt "$id" sha256)
@@ -182,7 +182,16 @@ jobs:
               declare -g "${p}_CHANGED=1"
             else
               echo "module $id: unchanged since v$ver -> keeping v$ver, no new asset"
-              declare -g "${p}_CHANGED=0" "${p}_VER=$ver" "${p}_URL=$url" "${p}_SHA=$sha"
+              # size= (bytes) drives the download progress bar on the Modules page. Keep the
+              # one already published; registries written before this field existed get it
+              # from the release asset once. 0 = unknown (the page shows an indeterminate bar).
+              size=$(reg_field modules.txt "$id" size)
+              if [ -z "$size" ]; then
+                size=$(gh release view "v$ver" --json assets \
+                         --jq ".assets[] | select(.name==\"${url##*/}\") | .size" 2>/dev/null || true)
+                size=$(printf '%s' "$size" | head -n 1)
+              fi
+              declare -g "${p}_CHANGED=0" "${p}_VER=$ver" "${p}_URL=$url" "${p}_SHA=$sha" "${p}_SIZE=${size:-0}"
             fi
           }
 
@@ -208,6 +217,7 @@ jobs:
             HS_VER="$VER"
             MODTAR="dist/lmepisowifi-hotspot-$VER.tar.gz"
             tar -czf "$MODTAR" ${HS_PATHS[@]}   # unquoted on purpose: expands www2/hotspot*.html
+            HS_SIZE=$(wc -c < "$MODTAR" | tr -d ' ')
             HS_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-hotspot-$VER.tar.gz"
             ASSETS+=("$MODTAR")
           fi
@@ -215,6 +225,7 @@ jobs:
             TS_VER="$VER"
             MODTAR_TS="dist/lmepisowifi-tailscale-$VER.tar.gz"
             tar -czf "$MODTAR_TS" ${TS_PATHS[@]}
+            TS_SIZE=$(wc -c < "$MODTAR_TS" | tr -d ' ')
             TS_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-tailscale-$VER.tar.gz"
             ASSETS+=("$MODTAR_TS")
           fi
@@ -273,6 +284,7 @@ jobs:
             echo "version=$HS_VER"
             echo "url=$HS_URL"
             echo "sha256=$HS_SHA"
+            echo "size=${HS_SIZE:-0}"
             echo "description=Captive portal, coin acceptor (NodeMCU), vouchers, WiFi rates, DHCP settings and QoS."
             echo ""
             echo "id=tailscale"
@@ -280,6 +292,7 @@ jobs:
             echo "version=$TS_VER"
             echo "url=$TS_URL"
             echo "sha256=$TS_SHA"
+            echo "size=${TS_SIZE:-0}"
             echo "description=Tailscale VPN (kernel TUN when available, otherwise userspace mode) — advertise subnet routes and Tailscale SSH; configure on the www2 Tailscale page."
           } > modules.txt
           git config user.name  github-actions

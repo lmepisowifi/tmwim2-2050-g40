@@ -168,6 +168,7 @@
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-13" value="13"><label class="form-check-label" for="pm-13">wlan1-vap3</label></div>
                         </div>
                         <div class="field-hint mb-2">A port should only be bound to one profile. Saving clears these bits from other profiles, then live-applies.</div>
+                        <div class="field-hint mb-2" id="wan-port-note" style="display:none"></div>
 
                         <div class="sect">Routing</div>
                         <div class="row g-3">
@@ -270,6 +271,7 @@
 'use strict';
 
 var profiles = [];
+var wanPort = -1;               // LAN port (0..3) the vendor WAN has claimed in RJ45 Ethernet mode, or -1
 var cur = null;                 // profile being edited
 var pollTimer = null;
 
@@ -377,6 +379,8 @@ function loadList(quiet) {
             if (!quiet) hideOv();
             if (!d.ok) { toastr.error('Could not read WAN profiles'); return; }
             profiles = d.profiles;
+            wanPort = (typeof d.wan_port === 'number') ? d.wan_port : -1;
+            applyWanPort();
             renderTable();
         })
         .catch(function () { if (!quiet) hideOv(); });
@@ -444,14 +448,14 @@ function openCreate() {
     try { E('edit-card').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
 }
 
-function doDelete(idx) {
+async function doDelete(idx) {
     var p = (profiles || []).filter(function (x) { return x.index === idx; })[0];
     var label = p ? displayName(p) : ('profile ' + idx);
     var msg = 'Delete ' + label + ' and tear down its interface? This cannot be undone.';
     if ((profiles || []).length <= 1) {
         msg += '\n\nThis is the last WAN profile \u2014 the device will have no WAN connection until you create a new one with + New profile.';
     }
-    if (!confirm(msg)) return;
+    if (!(await lmeConfirm(msg, {title:'Delete WAN profile', okText:'Delete', danger:true}))) return;
     showOv('Deleting\u2026');
     fetchJson('/cgi-bin/wan-profile.cgi?action=delete', {
         method: 'POST',
@@ -564,6 +568,23 @@ function portMapMask() {
     return m;
 }
 
+// The LAN port the vendor WAN has claimed (System > Ethernet WAN Port, RJ45 mode)
+// is the WAN itself, not a client of a profile, so it is not offered. Its box is
+// only hidden: a binding stored on it earlier stays as it is when a profile is saved.
+function applyWanPort() {
+    document.querySelectorAll('.pm').forEach(function (el) {
+        var wrap = el.closest('.form-check');
+        if (wrap) wrap.style.display = (parseInt(el.value, 10) === wanPort) ? 'none' : '';
+    });
+    var note = E('wan-port-note');
+    if (wanPort >= 0) {
+        note.textContent = 'LAN' + (wanPort + 1) + ' is the Ethernet WAN port (set on the System page), so it is not offered here.';
+        note.style.display = '';
+    } else {
+        note.style.display = 'none';
+    }
+}
+
 function setPortMapMask(mask) {
     mask = mask || 0;
     document.querySelectorAll('.pm').forEach(function (el) {
@@ -572,7 +593,7 @@ function setPortMapMask(mask) {
     });
 }
 
-function doSave() {
+async function doSave() {
     if (createMode) { doCreate(); return; }
 
     if (!cur) return;
@@ -618,7 +639,7 @@ function doSave() {
         if (E('f-dnsmode').value === '0') { f.set('dns1', E('f-dns1').value.trim()); f.set('dns2', E('f-dns2').value.trim()); }
     }
 
-    if (cur.cmode !== cm && !confirm('Switch ' + displayName(cur) + ' from ' + CMODE[cur.cmode] + ' to ' + CMODE[cm] + '?')) return;
+    if (cur.cmode !== cm && !(await lmeConfirm('Switch ' + displayName(cur) + ' from ' + CMODE[cur.cmode] + ' to ' + CMODE[cm] + '?', {title:'Change connection type', okText:'Switch'}))) return;
 
     showOv('Saving\u2026');
     fetchJson('/cgi-bin/wan-profile.cgi?action=save', {
@@ -725,8 +746,8 @@ function waitApply() {
     })();
 }
 
-function doReboot() {
-    if (!confirm('Reboot the device now? The WAN and hotspot will be down for about a minute.')) return;
+async function doReboot() {
+    if (!(await lmeConfirm('Reboot the device now? The WAN and hotspot will be down for about a minute.', {title:'Reboot device', okText:'Reboot', danger:true}))) return;
     showOv('Rebooting\u2026 this page will reload when the device is back.');
     fetch('/cgi-bin/wan-profile.cgi?action=reboot', { method: 'POST' }).catch(function () {});
     var tries = 0;

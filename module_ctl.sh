@@ -76,17 +76,7 @@ lmehspt.sh
 sch
 iptables
 www2/cgi-bin/hotspot.cgi
-www2/hotspot.html
-www2/hotspot-ifaces.html
-www2/hotspot-dhcp.html
-www2/hotspot-income.html
-www2/hotspot-portal.html
-www2/hotspot-rates.html
-www2/hotspot-nodemcus.html
-www2/hotspot-sessions.html
-www2/hotspot-vouchers.html
-www2/hotspot-whitelist.html
-www2/hotspot_old.html
+www2/hotspot*.html
 EOF
 }
 tailscale_files() {
@@ -203,6 +193,11 @@ fetch_large_retry() { # fetch_large_retry <url> <out>
 # that modules.cgi set via the MOD_STATUS_FILE environment variable. No-op
 # when MOD_STATUS_FILE is not set (e.g. when called from the CLI directly).
 set_mod_status() { [ -n "$MOD_STATUS_FILE" ] && printf '%s' "$1" > "$MOD_STATUS_FILE" 2>/dev/null; }
+# set_mod_size — total download size in bytes (0 = unknown), written beside the status file as
+# "<status file>.size". modules.cgi install_status reports it together with how many bytes of
+# $DL/<id>/mod.tar.gz exist so far; the Modules page turns the two into its progress bar.
+# Same no-op-without-MOD_STATUS_FILE rule as set_mod_status.
+set_mod_size() { [ -n "$MOD_STATUS_FILE" ] && printf '%s' "$1" > "$MOD_STATUS_FILE.size" 2>/dev/null; }
 reg_field() { # reg_field <file> <id> <key>
     $BB awk -v want="$2" -v key="$3" '
         /^[[:space:]]*#/ { next }
@@ -234,45 +229,118 @@ set_version(){ printf '%s\n' "$2" > "$MODDIR/$1.version"; sync; }
 # left behind by one that was killed (SIGKILL, reboot, OOM) before it got a
 # chance to clean up after itself — see install_lock_live().
 lock_dir_for() { echo "$MODDIR/$1.installing"; }
+# Start time (field 22 of /proc/<pid>/stat, jiffies since boot) of a pid.
+# Stored beside the pid in the lock: the lock dir lives on ubifs and survives a
+# power cut, so after a reboot the recorded pid can belong to an unrelated live
+# process; pid + start time identifies the real owner.
+proc_start() { # proc_start <pid>
+    [ -r "/proc/$1/stat" ] || return 1
+    $BB sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | $BB awk '{print $20}'
+}
 install_lock_live() { # install_lock_live <id> — exit 0 iff a live process holds the lock
     _lld=$(lock_dir_for "$1")
     [ -d "$_lld" ] || return 1
     _llp=$($BB tr -d ' \t\r\n' < "$_lld/pid" 2>/dev/null)
-    [ -n "$_llp" ] && kill -0 "$_llp" 2>/dev/null
+    if [ -z "$_llp" ]; then
+        # acquire_install_lock() makes the dir first and writes pid a moment
+        # later; a caller landing in that gap used to see "no owner", call the
+        # lock stale and take it. Give the owner a second to finish writing.
+        sleep 1
+        _llp=$($BB tr -d ' \t\r\n' < "$_lld/pid" 2>/dev/null)
+        [ -n "$_llp" ] || return 1
+    fi
+    kill -0 "$_llp" 2>/dev/null || return 1
+    _lls=$($BB tr -d ' \t\r\n' < "$_lld/start" 2>/dev/null)
+    # No recorded start time (lock from an older module_ctl.sh, or no /proc):
+    # fall back to trusting kill -0.
+    [ -z "$_lls" ] && return 0
+    [ "$(proc_start "$_llp")" = "$_lls" ]
 }
 acquire_install_lock() { # acquire_install_lock <id> — return 0 if acquired, 1 if held by a live process
-    _lid="$1"; _ld=$(lock_dir_for "$_lid")
-    if mkdir "$_ld" 2>/dev/null; then
-        echo "$$" > "$_ld/pid" 2>/dev/null
-        return 0
-    fi
-    install_lock_live "$_lid" && return 1
-    # Lock dir exists but its owner is gone — stale, left by an install that
-    # never got to clean up after itself. Reclaim it.
-    rm -rf "$_ld" 2>/dev/null
-    mkdir "$_ld" 2>/dev/null && { echo "$$" > "$_ld/pid" 2>/dev/null; return 0; }
+    _lid="$1"; _ld=$(lock_dir_for "$_lid"); _lt=0
+    while [ "$_lt" -lt 2 ]; do
+        if mkdir "$_ld" 2>/dev/null; then
+            proc_start "$$" > "$_ld/start" 2>/dev/null   # start first, pid last:
+            echo "$$" > "$_ld/pid" 2>/dev/null           # a visible pid implies a visible start
+            return 0
+        fi
+        install_lock_live "$_lid" && return 1
+        # Lock dir exists but its owner is gone (killed, or power cut) — stale.
+        # Move it aside atomically instead of rm -rf then mkdir: with two racing
+        # callers the second rm -rf could delete the first one's brand-new lock.
+        mv "$_ld" "$_ld.stale.$$" 2>/dev/null
+        rm -rf "$_ld.stale.$$" 2>/dev/null
+        _lt=$((_lt + 1))
+    done
     return 1
 }
 release_install_lock() { rm -rf "$(lock_dir_for "$1")" 2>/dev/null; }
 
+# Append-safe: if the file's last line has no trailing newline, a bare >> glues
+# the new KEY="v" onto it and corrupts both assignments.
+ensure_nl() { [ -s "$1" ] && [ -n "$($BB tail -c 1 "$1")" ] && echo >> "$1"; return 0; }
 set_global() {
     [ -f "$GLOBALS" ] || : > "$GLOBALS"
     if $BB grep -q "^$1=" "$GLOBALS" 2>/dev/null; then
         $BB sed -i "s|^$1=.*|$1=\"$2\"|" "$GLOBALS"
     else
+        ensure_nl "$GLOBALS"
         printf '%s="%s"\n' "$1" "$2" >> "$GLOBALS"
     fi
     sync
 }
 
 # ── hotspot lifecycle (unchanged behavior) ─────────────────────────────────
+# Data-based rates (spec 7.4.2 R2a): a running data customer's balance is counted in RAM and the kill below leaves no
+# snapshot, so save it first with the installed datalib.sh (data_flush_all: the live balances into hotspot_data/data_balances.txt;
+# nobody is paused). Subshell, because datalib.sh and coin_config.env define many globals. Bounded: the library's own wait for
+# DATA_LOCK is about 3 s, this loop gives the whole job MOD_DATA_WAIT seconds (default 5), then the stop goes on regardless, so a lock held by
+# someone else never hangs an install, update or uninstall (D-38). Does nothing when no data session is running or the library is
+# not there (an older hotspot). Runs in mod_prestop, so at an uninstall the library is still on disk.
+hotspot_data_flush() {
+    [ -f "$ROOT/hotspot/datalib.sh" ] || return 0
+    [ -s "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] || return 0
+    (
+        [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+        . "$ROOT/hotspot/datalib.sh" || exit 1
+        type data_flush_all >/dev/null 2>&1 || exit 1
+        _data_self_pid                          # a background subshell must name its own PID in DATA_LOCK
+        DATA_LOCK_POLLS=30                      # tenth-seconds
+        data_flush_all
+    ) >/dev/null 2>&1 &
+    _hdf_pid=$!; _hdf_i=0
+    while kill -0 "$_hdf_pid" 2>/dev/null && [ "$_hdf_i" -lt "${MOD_DATA_WAIT:-5}" ]; do sleep 1; _hdf_i=$((_hdf_i + 1)); done
+    if kill -0 "$_hdf_pid" 2>/dev/null; then
+        kill "$_hdf_pid" 2>/dev/null; wait "$_hdf_pid" 2>/dev/null
+        logger -t module_ctl "hotspot_stop: data flush still running after ${_hdf_i}s, stopping anyway" 2>/dev/null
+        return 0
+    fi
+    wait "$_hdf_pid" 2>/dev/null
+    return 0
+}
 hotspot_stop() {
+    hotspot_data_flush
     [ -f /tmp/hotspot_watchdog.pid ] && { kill -9 "$(cat /tmp/hotspot_watchdog.pid)" 2>/dev/null; rm -f /tmp/hotspot_watchdog.pid; }
     [ -f /tmp/hotspot_dhcp.pid ] && { kill -9 "$(cat /tmp/hotspot_dhcp.pid)" 2>/dev/null; rm -f /tmp/hotspot_dhcp.pid; }
     for _pid in $($BB ps | $BB grep httpd | $BB grep -v grep | $BB grep -F "hotspot/httpd.conf" | $BB awk '{print $1}'); do
         kill -9 "$_pid" 2>/dev/null
     done
     rm -f /tmp/coin_enabled 2>/dev/null
+}
+# hotspot_stop above only kills processes. On a real removal, also take down what
+# the daemon left in the kernel (htb roots, anti-tether marks and TTL clamp, the
+# HOTSPOT chains, br1) by running its own cleanup_old_hotspot: the same call the
+# admin Stop makes in hotspot.cgi. Subshell, because lmehspt.sh redefines BB and
+# many other globals. Never touches hardware NAT (that is mod_postremove, D-17).
+# Skipped when lmehspt.sh is already gone or has no such function.
+hotspot_teardown() {
+    [ -f "$ROOT/lmehspt.sh" ] || return 0
+    (
+        LMEHSPT_LIB_ONLY=1
+        . "$ROOT/lmehspt.sh" --lib
+        command -v cleanup_old_hotspot >/dev/null 2>&1 && cleanup_old_hotspot
+    ) >/dev/null 2>&1 || true
+    return 0
 }
 hotspot_start() {
     [ -x "$ROOT/lmehspt.sh" ] || chmod +x "$ROOT/lmehspt.sh" 2>/dev/null
@@ -356,9 +424,27 @@ mod_prestop() {   # stop services + rescue data BEFORE files are removed
         tailscale) [ -x "$TS_CTL" ] && "$TS_CTL" preuninstall >/dev/null 2>&1 ;;
     esac
 }
+mod_preremove() { # real removal only, files still present: do_uninstall and reconcile's cleanup branch. Never install or update (they only call mod_prestop).
+    case "$1" in
+        hotspot)   hotspot_teardown ;;
+    esac
+}
 mod_postremove() {
     case "$1" in
-        hotspot)   set_global HOTSPOT_ENABLED 0 ;;
+        hotspot)   set_global HOTSPOT_ENABLED 0
+                   # Hardware NAT (D-17 R3): lmehspt.sh is already gone here, so
+                   # restore it inline, and only if the daemon turned it off (the
+                   # marker is in tmpfs). Runs on uninstall and when reconcile
+                   # removes re-laid files of an uninstalled module; never on
+                   # install or update (those only call mod_prestop and
+                   # mod_postinstall), so a restart does not turn it back on.
+                   if [ -f /tmp/hotspot_hwnat_off ]; then
+                       { echo 1 > /proc/fc/ctrl/hwnat; } 2>/dev/null
+                       rm -f /tmp/hotspot_hwnat_off
+                   fi
+                   # The state word describes a running hotspot; stale after a removal
+                   # (hwnat_restore removes it the same way on an admin stop).
+                   rm -f /tmp/hotspot_hwnat_state ;;
         tailscale) : ;;   # /config state + config are intentionally preserved
     esac
 }
@@ -367,9 +453,44 @@ remove_files() {
     module_files "$1" | while IFS= read -r rel; do
         [ -n "$rel" ] || continue
         case "$rel" in ""|hotspot_data|globals.env|config|.|..|/*|*..*) continue ;; esac
-        rm -rf "$ROOT/$rel" 2>/dev/null
+        # $rel is deliberately unquoted: entries such as www2/hotspot*.html are
+        # globs (the same pattern release.yml packs into the module tarball), so
+        # a page added to the module later is removed on uninstall without this
+        # list needing an edit. An unmatched glob stays literal and is skipped.
+        for _p in "$ROOT"/$rel; do
+            [ -e "$_p" ] || [ -L "$_p" ] || continue
+            rm -rf "$_p" 2>/dev/null
+        done
     done
     sync
+}
+
+# Prints "y" when some file the module owns is still on disk. files_present looks only at the
+# sentinel (lmehspt.sh) and hotspot/, the first two entries remove_files deletes, so after a cut
+# in the middle of the list it says "gone" while pages remain. Same list and same skips as
+# remove_files; removes and writes nothing.
+files_left() {
+    module_files "$1" | while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        case "$rel" in ""|hotspot_data|globals.env|config|.|..|/*|*..*) continue ;; esac
+        for _p in "$ROOT"/$rel; do
+            if [ -e "$_p" ] || [ -L "$_p" ]; then echo y; break 2; fi
+        done
+    done
+}
+
+# Is the mod_postremove half of an uninstall still undone? hotspot: globals.env still has
+# HOTSPOT_ENABLED set to anything but 0 (the first thing mod_postremove writes), or one of the
+# two tmpfs hardware-NAT markers is still there. Reads only: a clean boot writes and syncs nothing.
+postremove_pending() {
+    case "$1" in
+        hotspot)
+            if [ -f /tmp/hotspot_hwnat_off ] || [ -f /tmp/hotspot_hwnat_state ]; then return 0; fi
+            if [ -f "$GLOBALS" ] && $BB grep -q '^HOTSPOT_ENABLED=' "$GLOBALS" 2>/dev/null &&
+               ! $BB grep -Eq '^HOTSPOT_ENABLED=("0"|0)[[:space:]]*$' "$GLOBALS" 2>/dev/null; then return 0; fi
+            return 1 ;;
+        *) return 1 ;;
+    esac
 }
 
 # ============================================================
@@ -379,6 +500,15 @@ remove_files() {
 # ============================================================
 do_reconcile() {
     for _id in $MODULES; do
+        # The install lock is on ubifs, so one orphaned by a power cut outlives
+        # the reboot: sweep it if its owner is gone, and leave a module alone
+        # while an install is genuinely running (reconcile is also called by
+        # ota.sh after a base OTA — it used to delete files mid-install).
+        if [ -d "$(lock_dir_for "$_id")" ]; then
+            if install_lock_live "$_id"; then continue; fi
+            rm -rf "$(lock_dir_for "$_id")" 2>/dev/null
+            log "reconcile: cleared stale install lock for $_id"
+        fi
         gc_legacy_assets "$_id"
         _st=$(state_of "$_id")
         if [ -z "$_st" ]; then
@@ -391,11 +521,28 @@ do_reconcile() {
                 log "reconcile: $_id -> uninstalled (default)"
             fi
         fi
-        if [ "$_st" = "uninstalled" ] && files_present "$_id"; then
-            log "reconcile: removing $_id files (state=uninstalled)"
-            mod_prestop "$_id"
-            remove_files "$_id"
-            mod_postremove "$_id"
+        if [ "$_st" = "uninstalled" ]; then
+            if files_present "$_id"; then
+                log "reconcile: removing $_id files (state=uninstalled)"
+                mod_prestop "$_id"
+                mod_preremove "$_id"
+                remove_files "$_id"
+                mod_postremove "$_id"
+            else
+                # An uninstall cut short by power loss can leave leftovers once
+                # the sentinel is gone; remove_files is idempotent, finish it.
+                # The post-remove half (HOTSPOT_ENABLED back to 0, hardware NAT
+                # restored) belongs to the same uninstall: run it too when files
+                # were left or it is still undone. Both are read BEFORE
+                # remove_files, and a clean boot (nothing left, nothing undone)
+                # runs mod_postremove not at all, so it writes nothing.
+                _left=""; [ -n "$(files_left "$_id")" ] && _left=1
+                remove_files "$_id"
+                if [ -n "$_left" ] || postremove_pending "$_id"; then
+                    log "reconcile: finishing the removal of $_id (an uninstall was cut short)"
+                    mod_postremove "$_id"
+                fi
+            fi
         fi
     done
 }
@@ -431,6 +578,8 @@ do_install() {
     _ver=$(reg_field "$_DL/modules.txt" "$_id" version)
     _url=$(reg_field "$_DL/modules.txt" "$_id" url)
     _sum=$(reg_field "$_DL/modules.txt" "$_id" sha256)
+    _size=$(reg_field "$_DL/modules.txt" "$_id" size | $BB tr -cd '0-9')
+    set_mod_size "${_size:-0}"
     [ -n "$_reqver" ] && log "install: requested $_reqver, registry has $_ver"
     if [ -z "$_url" ] || [ -z "$_sum" ]; then
         release_install_lock "$_id"; echo '{"ok":false,"error":"registry_incomplete"}'; return 1
@@ -471,9 +620,22 @@ do_install() {
         release_install_lock "$_id"; echo '{"ok":false,"error":"bad_module_payload"}'; return 1
     fi
 
+    _was=$(state_of "$_id")
     set_mod_status "applying"
     mod_prestop "$_id" 2>/dev/null
-    cp -a "$_base/." "$ROOT/" 2>>"$LOG"
+    # cp's exit status used to be ignored: on a full ubifs the module was left
+    # half-copied but recorded as installed (ok:true) with the service stopped.
+    if ! cp -a "$_base/." "$ROOT/" 2>>"$LOG"; then
+        log "install: $_id apply FAILED (cp error, flash full?) — state/version left unchanged"
+        rm -rf "$_DL"
+        if [ "$_was" = installed ]; then
+            mod_postinstall "$_id"      # upgrade: best effort to bring the service back
+        else
+            remove_files "$_id"         # fresh install: leave no partial module behind
+        fi
+        release_install_lock "$_id"
+        echo '{"ok":false,"error":"apply_failed"}'; return 1
+    fi
     chmod +x "$ROOT"/www2/cgi-bin/* 2>/dev/null
     [ "$_id" = hotspot ]   && { chmod +x "$ROOT/lmehspt.sh" "$ROOT"/hotspot/cgi-bin/*.sh 2>/dev/null; restore_assets hotspot; }
     [ "$_id" = tailscale ] && chmod +x "$ROOT"/tailscale/* 2>/dev/null
@@ -493,11 +655,17 @@ do_uninstall() {
     if install_lock_live "$_id"; then
         echo '{"ok":false,"error":"install_in_progress"}'; return 1
     fi
+    # Order matters. mod_prestop must run first: preserve_assets only snapshots
+    # while the saved state is still "installed". Then flip the state BEFORE
+    # deleting anything, so a power cut mid-removal leaves "uninstalled" and the
+    # next boot's reconcile finishes the job (it used to leave "installed" with
+    # half the files gone, which nothing ever repaired).
     mod_prestop "$_id"
-    remove_files "$_id"
-    mod_postremove "$_id"
+    mod_preremove "$_id"
     set_state "$_id" uninstalled
     rm -f "$MODDIR/$_id.version" 2>/dev/null
+    remove_files "$_id"
+    mod_postremove "$_id"
     log "uninstall: $_id removed (data/config kept)"
     echo '{"ok":true}'
 }
@@ -506,13 +674,15 @@ emit_status() { # emit_status <id> [regfile]
     _id="$1"; _reg="$2"
     _st=$(state_of "$_id"); [ -z "$_st" ] && { migrate_installed "$_id" && _st=installed || _st=uninstalled; }
     _inst="false"; [ "$_st" = "installed" ] && _inst="true"
-    _iv=$(version_of "$_id"); _av=""; _desc=""
+    _iv=$(version_of "$_id"); _av=""; _desc=""; _sz=""
     if [ -n "$_reg" ] && [ -f "$_reg" ]; then
         _av=$(reg_field "$_reg" "$_id" version); _desc=$(reg_field "$_reg" "$_id" description)
+        _sz=$(reg_field "$_reg" "$_id" size | $BB tr -cd '0-9')
     fi
-    printf '{"id":"%s","name":"%s","installed":%s,"version":"%s","available":"%s","description":"%s"}' \
+    # "size" = download size in bytes from the registry (0 when unknown / offline)
+    printf '{"id":"%s","name":"%s","installed":%s,"version":"%s","available":"%s","description":"%s","size":%s}' \
         "$(json_esc "$_id")" "$(json_esc "$(module_name "$_id")")" "$_inst" \
-        "$(json_esc "$_iv")" "$(json_esc "$_av")" "$(json_esc "$_desc")"
+        "$(json_esc "$_iv")" "$(json_esc "$_av")" "$(json_esc "$_desc")" "${_sz:-0}"
 }
 
 # do_list [local] / do_status <id> [local]
@@ -524,27 +694,39 @@ emit_status() { # emit_status <id> [regfile]
 # a wget that stalls for a minute or more when the device has no uplink.
 do_list() {
     mkdir -p "$DL"; _reg=""
-    if [ "$1" != "local" ] && fetch "$(modules_url)" "$DL/modules.txt" 2>/dev/null; then
-        _reg="$DL/modules.txt"
+    if [ "$1" != "local" ] && fetch "$(modules_url)" "$DL/modules.$$.txt" 2>/dev/null; then
+        _reg="$DL/modules.$$.txt"
     fi
     printf '{"ok":true,"modules":['
     _sep=""
     for _id in $MODULES; do printf '%s' "$_sep"; emit_status "$_id" "$_reg"; _sep=","; done
     printf ']}\n'
+    rm -f "$DL/modules.$$.txt" 2>/dev/null
 }
 
 do_status() {
     mkdir -p "$DL"; _reg=""
-    if [ "$2" != "local" ] && fetch "$(modules_url)" "$DL/modules.txt" 2>/dev/null; then
-        _reg="$DL/modules.txt"
+    if [ "$2" != "local" ] && fetch "$(modules_url)" "$DL/modules.$$.txt" 2>/dev/null; then
+        _reg="$DL/modules.$$.txt"
     fi
     printf '{"ok":true,"module":'; emit_status "$1" "$_reg"; printf '}\n'
+    rm -f "$DL/modules.$$.txt" 2>/dev/null
 }
 
 # ── Module auto-update ──────────────────────────────────────────────────────
 # Called by ota.sh do_cron() on every 6-hour tick.  Fetches the registry once
 # and installs any module whose registry version differs from the installed one.
 # Controlled by MOD_AUTO_UPDATE in ota.env (default "1" = enabled; "0" = off).
+# True while coin work is in flight. Restarting lmehspt.sh (which a hotspot
+# module upgrade does) runs write_coin_config(), which wipes /tmp/coin_sessions,
+# and the coin_pending replay in startup.sh only runs at BOOT — so a coin
+# inserted during the restart could be paid for but never credited.
+# Only recently-touched files count (-mmin -10) so a stray leftover can never
+# block updates forever; a stuck mirror is still replayed at the next boot.
+coin_busy() {
+    [ -n "$($BB find /tmp/coin_sessions "$ROOT/hotspot_data/coin_pending" -type f ! -name '*.tmp' -mmin -10 2>/dev/null | $BB head -n 1)" ]
+}
+
 do_auto_update() {
     [ "$MOD_AUTO_UPDATE" = "0" ] && { log "auto_update: disabled (MOD_AUTO_UPDATE=0)"; return 0; }
     log "auto_update: checking installed modules"
@@ -557,7 +739,9 @@ do_auto_update() {
         _iv=$(version_of "$_id")
         _av=$(reg_field "$DL/modules_au.txt" "$_id" version)
         [ -z "$_av" ] && continue
-        if [ "$_av" != "$_iv" ]; then
+        if [ "$_av" != "$_iv" ] && [ "$_id" = hotspot ] && coin_busy; then
+            log "auto_update: hotspot $_iv -> $_av deferred — coin session in flight (retry next tick)"
+        elif [ "$_av" != "$_iv" ]; then
             log "auto_update: updating $_id from ${_iv:-<unknown>} to $_av"
             do_install "$_id" >/dev/null   # silence JSON; log() captures progress
         else
@@ -572,9 +756,13 @@ do_get_mod_auto() { [ "$MOD_AUTO_UPDATE" = "0" ] && echo 0 || echo 1; }
 do_set_mod_auto() {
     case "$1" in 1) _v=1 ;; *) _v=0 ;; esac
     if [ -f "$ENV_FILE" ] && $BB grep -q '^MOD_AUTO_UPDATE=' "$ENV_FILE" 2>/dev/null; then
-        _tmp=$(mktemp /tmp/ota.env.XXXXXX)
-        $BB sed "s/^MOD_AUTO_UPDATE=.*/MOD_AUTO_UPDATE=\"$_v\"/" "$ENV_FILE" > "$_tmp" && mv "$_tmp" "$ENV_FILE"
+        # Temp file in the SAME directory: mv is then an atomic rename. From
+        # /tmp (tmpfs) to ubifs it was copy+delete, and a power cut mid-copy
+        # could leave a truncated ota.env.
+        _tmp="$ENV_FILE.tmp.$$"
+        $BB sed "s/^MOD_AUTO_UPDATE=.*/MOD_AUTO_UPDATE=\"$_v\"/" "$ENV_FILE" > "$_tmp" && mv "$_tmp" "$ENV_FILE" || rm -f "$_tmp"
     else
+        ensure_nl "$ENV_FILE"
         printf 'MOD_AUTO_UPDATE="%s"\n' "$_v" >> "$ENV_FILE"
     fi
     sync

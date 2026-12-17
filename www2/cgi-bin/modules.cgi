@@ -112,7 +112,7 @@ case "$ACT" in
             *) [ -z "$($BB find "$_STATUSF" -mmin +20 2>/dev/null)" ] && ok_json '{"ok":true,"started":false,"already_running":true}' ;;
         esac
         printf 'queued' > "$_STATUSF"
-        rm -f "$_RESULTF" 2>/dev/null
+        rm -f "$_RESULTF" "$_STATUSF.size" 2>/dev/null
         ( MOD_STATUS_FILE="$_STATUSF" "$MC" install "$ID" > "$_RESULTF" 2>/dev/null
           printf 'done' > "$_STATUSF" ) &
         ok_json '{"ok":true,"started":true}'
@@ -145,7 +145,21 @@ case "$ACT" in
                 fi
                 ;;
         esac
-        ok_json "{\"ok\":true,\"status\":\"$ST\",\"result\":$RES}"
+        # Download progress for the Modules page's progress bar: bytes of the tarball on disk so
+        # far, and the total module_ctl.sh took from the registry's size= field (0 = unknown, the
+        # page then shows an indeterminate bar). Only read while a download phase is running.
+        # $_DLF mirrors module_ctl.sh's  $DL/<id>/mod.tar.gz  (DL=/tmp/module_dl).
+        _got=0; _tot=0
+        case "$ST" in
+            downloading|download_retry_*)
+                _DLF="/tmp/module_dl/${_sid}/mod.tar.gz"
+                [ -f "$_DLF" ] && _got=$($BB wc -c < "$_DLF" 2>/dev/null | $BB tr -cd '0-9')
+                _tot=$($BB cat "$_STATUSF.size" 2>/dev/null | $BB tr -cd '0-9')
+                ;;
+        esac
+        [ -z "$_got" ] && _got=0
+        [ -z "$_tot" ] && _tot=0
+        ok_json "{\"ok\":true,\"status\":\"$ST\",\"downloaded\":$_got,\"total\":$_tot,\"result\":$RES}"
         ;;
     uninstall)
         ID=$(post_id)

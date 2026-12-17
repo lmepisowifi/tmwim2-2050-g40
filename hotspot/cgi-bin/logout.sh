@@ -30,6 +30,10 @@ AUTO_PAUSED_FILE="/lmepisowifi/hotspot_data/auto_paused.txt"
 [ -f /lmepisowifi/hotspot/macfix.sh ] && . /lmepisowifi/hotspot/macfix.sh
 # WiFi Rates expiry/validity bucket tracking - see ratevalidity.sh.
 [ -f /lmepisowifi/hotspot/ratevalidity.sh ] && . /lmepisowifi/hotspot/ratevalidity.sh
+# Data-based rates (spec DATA_RATES_SPEC.md 2.5, 8.5; issue #24 T2). ratevalidity.sh loads datalib.sh (data_pause_mac, _fmt_bytes) when it is installed;
+# these defaults only matter when neither coin_config.env nor datalib.sh set them, and with no data session ever started the file does not exist.
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
 _unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
@@ -154,6 +158,46 @@ NOW=$($BB awk '{print int($1)}' /proc/uptime)
 SESSION=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
 
 if [ -z "$SESSION" ]; then
+    # No live time row. A running DATA session is paused instead (spec 2.5, 8.5 rule 3). A MAC is never in both files (A-30). With no data
+    # session ever started DATA_ACTIVE_FILE does not exist and this is one `[ -s ]` test: the line below it is today's no_session.
+    if [ -s "$DATA_ACTIVE_FILE" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null; then
+        # data_pause_mac (datalib.sh) does the whole pause under DATA_LOCK: exact snapshot BEFORE any rule goes (A-28: the per-MAC ACCEPT rule
+        # is the upload counter), the DATA_FILE row with the live REMAIN (none when it is 0, rule 6: the exhaustion race), the frozen expiring
+        # bucket as the shadow row rvd_freeze would write, then the two rules, then the active row. The QoS class stays, as for a time pause (A-29).
+        # A CGI must not wait for the meter for long while it holds _lock: bound it (5 s); a busy lock leaves the session running.
+        DATA_LOCK_POLLS=50
+        if type data_pause_mac >/dev/null 2>&1 && data_pause_mac "$CLIENT_MAC"; then
+            _DREM="${DATA_PAUSED_REMAIN:-0}"
+            case "$_DREM" in ''|*[!0-9]*) _DREM=0 ;; esac
+            # Manual pause: nothing for AUTO_PAUSED_FILE, it is only ever set for a TIME session by the watchdog (8.5 rule 3).
+            _DTOT=0
+            [ -f "$DATA_FILE" ] && _DTOT=$($BB awk -v m="$CLIENT_MAC" '$1 == m { printf "%.0f", $3; exit }' "$DATA_FILE" 2>/dev/null)
+            case "$_DTOT" in ''|*[!0-9]*) _DTOT=0 ;; esac
+            _unlock
+            # Alert (8.5 rule 8): only when something was kept, like the time path. TPL_DATA_SESSION_PAUSED comes with notify_templates.sh.
+            case "$_DREM" in 0) ;; *)
+                if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_PAUSED:-}" ]; then
+                    _PAa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _PAb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)   # a missing file prints nothing: default each to 0
+                    _P_ACTIVE=$(( ${_PAa:-0} + ${_PAb:-0} ))
+                    _P_MSG=$(tpl_render "$TPL_DATA_SESSION_PAUSED" \
+                        reason "Manually" \
+                        remainingdata "$(_fmt_bytes "$_DREM")" \
+                        totaldata "$(_fmt_bytes "$_DTOT")" \
+                        mac "$CLIENT_MAC" \
+                        activeusrcount "${_P_ACTIVE:-0}")
+                    ( /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$CLIENT_MAC" >/dev/null 2>&1 </dev/null & )
+                fi ;;
+            esac
+            $BB echo "{\"ok\":true,\"mac\":\"$CLIENT_MAC\",\"mode\":\"data\",\"data_remaining\":$_DREM}"
+        elif $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null; then
+            # still running: the lock or a write failed and nothing was cut. The customer can tap again.
+            $BB echo '{"ok":false,"error":"try_again"}'
+        else
+            # the row went while we waited (the meter cut it on exhaustion): same answer as for a MAC with nothing running
+            $BB echo '{"ok":false,"error":"no_session"}'
+        fi
+        exit 0
+    fi
     $BB echo '{"ok":false,"error":"no_session"}'
     exit 0
 fi
@@ -217,6 +261,11 @@ _unlock
 if [ "$PAUSED_OK" = "1" ] && command -v tpl_render >/dev/null 2>&1; then
     _P_ACTIVE=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null)
     [ -n "$_P_ACTIVE" ] || _P_ACTIVE=0
+    # running data sessions count as active users too (spec 8.5 rule 8); no data session, no extra fork
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        _P_DACT=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
+        case "$_P_DACT" in ''|*[!0-9]*) ;; *) _P_ACTIVE=$(( _P_ACTIVE + _P_DACT )) ;; esac
+    fi
     _P_MSG=$(tpl_render "$TPL_SESSION_PAUSED" \
         reason "Manually" \
         remainingtime "$(_fmt_secs "$REMAINING")" \

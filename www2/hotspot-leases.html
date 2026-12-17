@@ -53,6 +53,9 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:960px;">
 
@@ -253,10 +256,10 @@ function tickLeases(){
     });
 }
 
-function deleteLease(mac, btn){
+async function deleteLease(mac, btn){
     var lease = _leases.filter(function(l){ return l.mac === mac; })[0];
     var ip = lease ? lease.ip : '';
-    if (!confirm('Delete the lease for '+mac+(ip?' ('+ip+')':'')+'? The device will be disconnected and must reconnect to get a new address.')) return;
+    if (!(await lmeConfirm('Delete the lease for '+mac+(ip?' ('+ip+')':'')+'? The device will be disconnected and must reconnect to get a new address.', {title:'Delete lease', okText:'Delete', danger:true}))) return;
     btn.disabled = true; btn.textContent = '…';
     fetch('/cgi-bin/hotspot.cgi?action=dhcp_lease_delete', {
         method: 'POST',

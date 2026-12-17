@@ -331,6 +331,30 @@ html body #v-status .d-flex .btn {
   width: 100%;
   max-width: 295px;
 }
+/* Pause (Resume) is a group: the button and the Time / Data dropdown merged
+   into its right end. The group is as wide as the other buttons; inside it the
+   button takes what the dropdown leaves. */
+html body .split-btn {
+  width: 100%;
+  max-width: 295px;
+}
+html body #v-login .d-flex .split-btn .btn,
+html body #v-status .d-flex .split-btn .btn {
+  width: auto;
+  max-width: none;
+}
+html body .split-btn .mode-wrap {
+  border-radius: 0 2px 2px 0;
+  border-left-color: rgba(255, 255, 255, .5);
+}
+html body .split-btn .mode-select {
+  font-size: 1rem !important;
+  font-weight: 400 !important;
+  line-height: 1.6;
+  letter-spacing: 0;
+  text-transform: none;
+  padding: 0 2rem 0 .75rem !important;
+}
 
 /* Cancel in the coin window: red, like Pause */
 html body #btn-coin-cancel {
@@ -411,23 +435,23 @@ html body .coin-modal .rates-modal-title { color: var(--accent-color); }
 html body .rates-modal-close { font-size: 26px; }
 html body .rates-modal-sub { font-size: .8rem; }
 
-/* WiFi Rates: a dark header band over a striped, ruled list */
-html body #rates-modal-overlay .rates-modal-sub {
-  margin: 0;
-  padding: .45rem .75rem;
+/* WiFi Rates: a dark header band over a striped, ruled table (#32: Amount | Time or Data | Validity) */
+html body #rates-modal-overlay .rates-table-wrap { border-radius: 0; }
+html body #rates-modal-overlay .rates-table th {
+  padding: .45rem .4rem;
   background: #212429;
   color: #ffffff;
-  font-weight: 700;
+  font-size: .8rem;
+  text-transform: none;
+  letter-spacing: 0;
 }
-html body #rates-modal-overlay .rates-list { gap: 0; }
-html body #rates-modal-overlay .rates-row {
-  margin-top: -1px;
-  padding: .55rem .75rem;
-  border-radius: 0;
-  background: transparent;
+html body #rates-modal-overlay .rates-table td { padding: .55rem .4rem; background: transparent; }
+html body #rates-modal-overlay .rates-table tbody tr:nth-child(odd) td { background: var(--rl-stripe-bg); }
+html body #rates-modal-overlay .rates-table tbody tr:hover td { background: var(--bg-surface-hover); }
+@media (max-width: 300px) {
+  html body #rates-modal-overlay .rates-table th { padding-left: .2rem; padding-right: .2rem; font-size: .7rem; }
+  html body #rates-modal-overlay .rates-table td { padding-left: .2rem; padding-right: .2rem; }
 }
-html body #rates-modal-overlay .rates-row:nth-child(odd) { background: var(--rl-stripe-bg); }
-html body #rates-modal-overlay .rates-row:hover { background: var(--bg-surface-hover); }
 html body .nodemcu-row { border-radius: 2px; }
 
 /* Insert Coin window */

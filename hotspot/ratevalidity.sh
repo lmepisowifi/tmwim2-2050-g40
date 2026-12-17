@@ -45,24 +45,29 @@
 # deliberately turned into the reboot policy below rather than worked
 # around.
 #
-# REBOOT POLICY — a bucket that's PAUSED (frozen) forfeits outright the
-# moment a reboot happens in between, whether or not its deadline would
-# otherwise still have time left. This is intentional, not a side effect:
-# there is no way to recover how much real time actually elapsed across a
-# reboot from uptime alone, so rather than silently mis-crediting or
-# mis-debiting that gap, an elapsed reboot is simply treated as the same
-# trigger as a missed deadline. Detected via FREEZE_UPTIME, recorded at the
-# moment a bucket is frozen: since uptime only ever increases within one
-# boot, a later reading LOWER than FREEZE_UPTIME can only mean the box
-# rebooted in between. Known, accepted gap in that check: if the new boot
-# is already up for longer than FREEZE_UPTIME's own value by the time this
-# is next read (e.g. paused shortly after a boot, then rebooted again and
-# not checked again until well into the next boot), the comparison alone
-# can't tell that boot apart from the original one and the reboot goes
-# undetected — the bucket is then judged purely on its ordinary deadline,
-# same as if no reboot had happened. That's the safe-for-the-customer
-# direction (nobody loses time this check merely failed to flag) and is a
-# narrow window in practice.
+# REBOOT POLICY — [comment corrected for the data-rates milestone (spec 5.4
+# item 4); the code is unchanged and is what this describes.] A PAUSED
+# (frozen) bucket is NOT forfeited just because the box rebooted. Once a
+# reboot is detected the bucket is judged by the window it still had when it
+# was frozen: it forfeits only if it had ALREADY expired at freeze time
+# (FREEZE_UPTIME >= DEADLINE_UPTIME); otherwise it is kept and the deadline is
+# re-anchored to the new boot (resume_uptime + (DEADLINE_UPTIME -
+# FREEZE_UPTIME)), so time with the power off does not count against it.
+# Detection uses FREEZE_UPTIME, recorded when the bucket is frozen: uptime
+# only ever increases within one boot, so a later reading LOWER than
+# FREEZE_UPTIME can only mean the box rebooted in between (see _rv_forfeited,
+# rv_freeze, rv_apply_resume).
+#
+# Known gap in that check (notes/B.md; spec 5.2 rule 5): if the new boot's
+# uptime is already >= FREEZE_UPTIME by the time the bucket is next read, the
+# reboot is not detected, the deadline is not re-anchored, and the OLD boot's
+# deadline is judged against the NEW boot's uptime. That can forfeit a bucket
+# that should have been frozen across the reboot (paused at 1 h uptime,
+# reboot, resumed at 10 h uptime with a 9 h window), and with a scheduled
+# daily reboot it is not a narrow window. Time keeps behaving as it always
+# has (GOAL.md: no data rate configured = exactly as today). The data buckets
+# (rvd_*, below) avoid the gap by storing /proc/sys/kernel/random/boot_id in
+# their rows and comparing that instead.
 #
 # A LIVE (actively ticking, not paused) bucket has no reboot policy to
 # apply directly — same as a paused bucket, there's no way to recover real
@@ -314,6 +319,83 @@ rv_apply_resume() {
     fi
 }
 
+# --- data-rates milestone (spec 5.4): frozen-mode support for time buckets ----
+
+# Loads MAC $1's row from RV_FROZEN_FILE ONLY into RV_REMAIN / RV_DEADLINE /
+# RV_FREEZE_UPTIME (all 0 if it has none). Unlike rv_peek this never looks at
+# RV_LIVE_FILE, so a "frozen" caller can never fold a live bucket into the
+# frozen file.
+_rv_load_frozen() {
+    local row _m remain freeze_up deadline
+    RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0
+    row=$(_rv_grep_row "$RV_FROZEN_FILE" "$1")
+    [ -n "$row" ] || return 0
+    read -r _m remain freeze_up deadline <<EOT
+$row
+EOT
+    case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
+    case "$freeze_up" in ''|*[!0-9]*) freeze_up=0 ;; esac
+    case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
+    RV_REMAIN=$remain; RV_FREEZE_UPTIME=$freeze_up; RV_DEADLINE=$deadline
+}
+
+# Resolve-only half of rv_apply_resume: judges MAC $1's FROZEN bucket at uptime
+# $2. Forfeited: the row is dropped and RV_FORFEITED is set to the seconds
+# lost (the caller subtracts them, grant protocol G1). Kept: if a reboot is
+# detected the deadline is re-anchored to this boot exactly as rv_apply_resume
+# does, and the FROZEN row is rewritten. Never writes RV_LIVE_FILE and never
+# makes the bucket live.
+rv_resolve_frozen() {
+    local mac="$1" now_up="$2"
+    RV_FORFEITED=0
+    _rv_load_frozen "$mac"
+    [ "${RV_REMAIN:-0}" -gt 0 ] || return 0
+
+    if _rv_forfeited "$now_up"; then
+        RV_FORFEITED=$RV_REMAIN
+        _rv_stage_excl "$RV_FROZEN_FILE" "$mac" && _rv_commit "$RV_FROZEN_FILE"
+        return 0
+    fi
+
+    if [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] && [ "$now_up" -lt "$RV_FREEZE_UPTIME" ]; then
+        if [ "${RV_DEADLINE:-0}" -gt "$RV_FREEZE_UPTIME" ]; then
+            RV_DEADLINE=$(( now_up + (RV_DEADLINE - RV_FREEZE_UPTIME) ))
+        fi
+        if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
+            printf '%s %d %d %d\n' "$mac" "$RV_REMAIN" "$now_up" "${RV_DEADLINE:-0}" >> "${RV_FROZEN_FILE}.tmp"
+            _rv_commit "$RV_FROZEN_FILE"
+        fi
+    fi
+}
+
+# rv_grant's "frozen" mode: merge a purchase into MAC $1's FROZEN bucket and
+# leave it frozen (no RV_LIVE_FILE row, no activation). Same stacking formula
+# as the live path. A purchase with no validity window only resolves what is
+# already there.
+_rv_grant_frozen() {
+    local mac="$1" new_secs="${2:-0}" new_valid_secs="${3:-0}" now_up="$4"
+    local exist_remain exist_deadline combined_remain combined_deadline
+
+    rv_resolve_frozen "$mac" "$now_up"
+    [ "$new_secs" -gt 0 ] && [ "$new_valid_secs" -gt 0 ] || return 0
+
+    _rv_load_frozen "$mac"
+    exist_remain=${RV_REMAIN:-0}
+    exist_deadline=${RV_DEADLINE:-0}
+    combined_remain=$(( exist_remain + new_secs ))
+    if [ "$exist_deadline" -gt "$now_up" ]; then
+        combined_deadline=$(( exist_deadline + new_valid_secs ))
+    else
+        combined_deadline=$(( now_up + new_valid_secs ))
+    fi
+
+    if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
+        printf '%s %d %d %d\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" >> "${RV_FROZEN_FILE}.tmp"
+        _rv_commit "$RV_FROZEN_FILE"
+        sync
+    fi
+}
+
 # Merges a freshly-purchased expiring bucket into MAC $1's existing one (if
 # any) and writes the result as a single live row anchored at $4 (uptime
 # "now" of the resulting session — always active, since a successful grant
@@ -323,16 +405,26 @@ rv_apply_resume() {
 #   $3 = that tier's validity duration in seconds (0 if $2 is 0)
 #   $4 = current uptime
 #
-# Combining two different validity windows into one pool is a deliberate
-# simplification: rather than tracking every purchase as its own
-# generation with its own deadline, this keeps a single combined expiring
-# pool per customer and applies the EARLIER (soonest) of the two deadlines
-# to the whole pool. That's conservative — it can only forfeit a top-up's
-# minutes sooner than that top-up's own validity alone would, never later
-# than any individual purchase's promised window.
+# Two validity windows combine into ONE pool by STACKING: if the customer
+# already has a deadline in the future, this purchase's window is added on top
+# of it; otherwise the window starts now. (An earlier version of this comment
+# said the EARLIER deadline applied to the whole pool; the code has always
+# stacked, which is also what GOAL.md asks for. Comment corrected for the
+# data-rates milestone, code unchanged.)
+#
+#   $5 = "live" (default, byte-for-byte the behaviour described above: the
+#        grantee is an ACTIVE time session and the bucket goes live) or
+#        "frozen" (data-rates milestone, D-8: the purchase was made while the
+#        MAC is NOT running time, e.g. it runs data or stays paused; see
+#        _rv_grant_frozen). Any other value means "live".
 rv_grant() {
     local mac="$1" new_secs="${2:-0}" new_valid_secs="${3:-0}" now_up="$4"
     local exist_remain exist_deadline new_deadline combined_remain combined_deadline
+
+    if [ "${5:-live}" = "frozen" ]; then
+        _rv_grant_frozen "$mac" "$new_secs" "$new_valid_secs" "$now_up"
+        return $?
+    fi
 
     if [ "$new_secs" -gt 0 ] && [ "$new_valid_secs" -gt 0 ]; then
         rv_apply_resume "$mac" "$now_up"
@@ -452,4 +544,389 @@ rv_snapshot_live() {
     done < "$RV_LIVE_FILE"
 
     _rv_commit "$RV_FROZEN_FILE"
+}
+
+# ============================================================================
+# DATA-RATES MILESTONE — rvd_*: the data-bucket twins of rv_* (spec section 5).
+# ============================================================================
+# A customer's data is up to two pools inside one balance (DATA_FILE.REMAIN):
+# an expiring pool with a deadline and the rest, which never expires. The
+# expiring pool's numbers live in ONE of two places (spec 1.3, 1.4, 5.2):
+#   - the MAC has a row in DATA_ACTIVE_FILE (tmpfs, "running data"): fields
+#     6 (EXP_REMAIN) and 7 (DEADLINE, uptime of THIS boot) of that row;
+#   - otherwise a row in RVD_FROZEN_FILE (flash):
+#         MAC EXP_REMAIN FREEZE_UPTIME DEADLINE_UPTIME BOOT
+#     BOOT is /proc/sys/kernel/random/boot_id of the boot that wrote the row.
+#     A different BOOT means a reboot happened, whatever the uptimes look
+#     like (D-9); across it the window is FROZEN, not forfeited (D-12).
+# "Frozen" means "not running data", including while the customer is online
+# on time (spec 5.2 rule 3).
+#
+# Rules this block follows:
+#   - Bytes are integers and are only ever added, compared or clamped in awk,
+#     printed with %.0f (spec 1.6 rule 1); shell arithmetic is used only for
+#     uptime seconds, which are small.
+#   - Every write holds DATA_LOCK (datalib.sh: data_lock / data_unlock), never
+#     _lock (the CGIs hold that, order is _lock then DATA_LOCK). The public
+#     functions take DATA_LOCK themselves UNLESS this process already holds
+#     it, so a caller that holds it (the meter, data_pause_mac, ...) can call
+#     them without deadlocking itself.
+#   - Writes use the guarded stage/commit of _rv_stage_excl: a read error
+#     refuses the whole write. chmod 600 after every commit; sync after a
+#     grant or a resume (same as rv_grant / rv_apply_resume).
+#   - Nothing here creates a data file that does not exist yet unless it
+#     writes a row, so a time-only install never gets one (spec 1.4 rule 5).
+#   - They never change DATA_FILE: the caller has already written the balance
+#     (grant protocol G1 to G3) and subtracts RVD_FORFEITED itself.
+# ============================================================================
+
+RVD_FROZEN_FILE="${RVD_FROZEN_FILE:-/lmepisowifi/hotspot_data/rate_validity_data.txt}"
+RVD_BOOT_ID_FILE="${RVD_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+
+# The rvd_* functions need datalib.sh (DATA_LOCK). Sourcing it defines
+# functions and defaults only; datalib.sh must never source this file.
+type data_lock >/dev/null 2>&1 || { [ -f /lmepisowifi/hotspot/datalib.sh ] && . /lmepisowifi/hotspot/datalib.sh; }
+:
+
+# --- small helpers ------------------------------------------------------------
+
+# $1 non-empty digits with at least one non-zero digit (a byte count > 0).
+_rvd_pos() { case "$1" in ''|*[!0-9]*) return 1 ;; *[1-9]*) return 0 ;; *) return 1 ;; esac; }
+
+# Sets _RVD_I to $1 as a plain decimal: not numeric -> 0, leading zeros removed
+# (BusyBox ash stops with an arithmetic error on 08 and 09).
+_rvd_int() {
+    local v="$1"
+    case "$v" in ''|*[!0-9]*) _RVD_I=0; return 0 ;; esac
+    while [ "${v#0}" != "$v" ]; do v="${v#0}"; done
+    _RVD_I="${v:-0}"
+}
+
+_rvd_min() { $BB awk -v a="$1" -v b="$2" 'BEGIN { x = a + 0; y = b + 0; printf "%.0f", (x < y) ? x : y }'; }
+
+# This boot's id into _RVD_CUR_BOOT; _RVD_BOOT_OK is 1 only for 36 chars of [0-9a-f-].
+_rvd_boot_load() {
+    _RVD_CUR_BOOT=""; _RVD_BOOT_OK=0
+    { read -r _RVD_CUR_BOOT < "$RVD_BOOT_ID_FILE"; } 2>/dev/null
+    case "$_RVD_CUR_BOOT" in *[!0-9a-f-]*|'') return 1 ;; esac
+    [ "${#_RVD_CUR_BOOT}" -eq 36 ] || return 1
+    _RVD_BOOT_OK=1
+}
+
+_rvd_active_row() { [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] && $BB grep "^$1 " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null | $BB head -1; }
+
+# The MAC's REMAIN in DATA_FILE ("0" if it has no row): the clamp of spec 5.2 rule 1.
+_rvd_data_remain() {
+    local row _m r
+    row=""
+    [ -f "${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}" ] && \
+        row=$($BB grep "^$1 " "${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}" 2>/dev/null | $BB head -1)
+    r=0
+    [ -n "$row" ] && { read -r _m r _ <<EOT
+$row
+EOT
+    }
+    case "$r" in ''|*[!0-9]*) r=0 ;; esac
+    echo "$r"
+}
+
+# DATA_LOCK, unless this process already holds it. Pair with _rvd_unlock. Not
+# re-entrant on its own flag: the public functions below call only the
+# _..._nl internals, never each other.
+# Bounded wait (D-41 2, spec 5.3): at most RVD_LOCK_POLLS polls of 0.1 s (default
+# 20, about 2 s; a value that is not a number counts as 20, 0 means do not wait),
+# then return 1 and log, instead of waiting behind a stuck live holder until
+# data_lock's 30 s failsafe steals the lock. A caller that already holds
+# DATA_LOCK never waits. A failed rvd_* call is "could not": the caller goes on.
+_rvd_lock() {
+    _RVD_LOCKED=0
+    type data_lock >/dev/null 2>&1 || return 1
+    local _h="" _rp="${RVD_LOCK_POLLS:-20}"
+    { read -r _h < "${DATA_LOCK:-/tmp/hotspot_data.lock}/pid"; } 2>/dev/null
+    [ -n "$_h" ] && [ "$_h" = "${_DATA_PID:-$$}" ] && return 0
+    case "$_rp" in ''|*[!0-9]*) _rp=20 ;; esac
+    if ! data_lock "$_rp"; then
+        logger -t ratevalidity "rvd: DATA_LOCK still busy after ${_rp} polls - call skipped (a validity window may be lost, balance untouched)" 2>/dev/null
+        return 1
+    fi
+    _RVD_LOCKED=1
+}
+_rvd_unlock() { [ "${_RVD_LOCKED:-0}" = 1 ] && data_unlock; _RVD_LOCKED=0; return 0; }
+
+_rvd_commit() {
+    $BB mkdir -p "${1%/*}" 2>/dev/null
+    $BB mv "${1}.tmp" "$1" && $BB chmod 600 "$1" 2>/dev/null
+}
+
+# Rewrites MAC $1's row in RVD_FROZEN_FILE to "$2" (a full row), or removes it
+# when $2 is empty. Does nothing (and creates no file) when there is nothing to
+# remove. Caller holds DATA_LOCK.
+_rvd_frozen_put() {
+    local mac="$1" row="$2"
+    if [ -z "$row" ]; then
+        [ -f "$RVD_FROZEN_FILE" ] && $BB grep -q "^${mac} " "$RVD_FROZEN_FILE" 2>/dev/null || return 0
+    fi
+    [ -n "$row" ] && $BB mkdir -p "${RVD_FROZEN_FILE%/*}" 2>/dev/null
+    _rv_stage_excl "$RVD_FROZEN_FILE" "$mac" || return 1
+    [ -n "$row" ] && printf '%s\n' "$row" >> "${RVD_FROZEN_FILE}.tmp"
+    _rvd_commit "$RVD_FROZEN_FILE"
+}
+
+# --- the one place the rule lives (spec 5.3.1) --------------------------------
+
+# Loads MAC $1's frozen row into _RVD_EXP_RAW / _RVD_FREEZE / _RVD_DEADLINE /
+# _RVD_BOOT ("" / 0 / 0 / "" when there is none). Never looks at the active file.
+_rvd_load_frozen() {
+    local row _m e f d b
+    _RVD_EXP_RAW=0; _RVD_FREEZE=0; _RVD_DEADLINE=0; _RVD_BOOT=""
+    [ -f "$RVD_FROZEN_FILE" ] || return 0
+    row=$($BB grep "^$1 " "$RVD_FROZEN_FILE" 2>/dev/null | $BB head -1)
+    [ -n "$row" ] || return 0
+    read -r _m e f d b _ <<EOT
+$row
+EOT
+    case "$e" in ''|*[!0-9]*) e=0 ;; esac
+    _rvd_int "$f"; _RVD_FREEZE=$_RVD_I
+    _rvd_int "$d"; _RVD_DEADLINE=$_RVD_I
+    _RVD_EXP_RAW=$e; _RVD_BOOT=$b
+}
+
+# Judges the row loaded by _rvd_load_frozen at uptime $1. Sets _RVD_VERDICT:
+#   none     no expiring part, nothing to judge
+#   keep     still valid; _RVD_DEADLINE_NEW is the deadline for THIS boot
+#   forfeit  expired (same boot: past the deadline; after a reboot: it had
+#            already expired when it was written)
+#   drop     the row's BOOT is malformed: its expiring part is dropped and the
+#            balance stays as ordinary no-expiry data (spec 1.4 rule 3), no loss
+# If THIS boot's id cannot be read nothing can be compared: the row is kept
+# unchanged (customer-favourable; [assumed], the spec is silent on readers).
+_rvd_judge() {
+    local n
+    _rvd_int "$1"; n=$_RVD_I
+    _RVD_VERDICT=none; _RVD_DEADLINE_NEW=$_RVD_DEADLINE; _RVD_REANCHOR=0
+    _rvd_pos "$_RVD_EXP_RAW" || return 0
+    case "$_RVD_BOOT" in *[!0-9a-f-]*|'') _RVD_VERDICT=drop; return 0 ;; esac
+    [ "${#_RVD_BOOT}" -eq 36 ] || { _RVD_VERDICT=drop; return 0; }
+    if [ "${_RVD_BOOT_OK:-0}" != 1 ]; then _RVD_VERDICT=keep; return 0; fi
+    if [ "$_RVD_BOOT" != "$_RVD_CUR_BOOT" ]; then
+        if [ "$_RVD_DEADLINE" -gt 0 ] && [ "$_RVD_FREEZE" -ge "$_RVD_DEADLINE" ]; then
+            _RVD_VERDICT=forfeit; return 0
+        fi
+        _RVD_VERDICT=keep; _RVD_REANCHOR=1
+        if [ "$_RVD_DEADLINE" -gt 0 ]; then _RVD_DEADLINE_NEW=$(( n + _RVD_DEADLINE - _RVD_FREEZE )); else _RVD_DEADLINE_NEW=0; fi
+        return 0
+    fi
+    if [ "$_RVD_DEADLINE" -gt 0 ] && [ "$n" -gt "$_RVD_DEADLINE" ]; then _RVD_VERDICT=forfeit; else _RVD_VERDICT=keep; fi
+}
+
+# --- read-only ----------------------------------------------------------------
+
+# rvd_peek MAC NOW -> RVD_EXP (expiring bytes, net of what would forfeit and
+# clamped to the balance), RVD_DEADLINE_REL (seconds until the effective
+# deadline, 0 = none), RVD_LIVE (1 = the MAC has an active row), and
+# RVD_FORFEITABLE (bytes that would be forfeited now; 0 for a live bucket,
+# which is never judged while it runs, spec 5.2 rule 2). Writes nothing, takes
+# no lock (every writer replaces whole files).
+rvd_peek() {
+    local mac="$1" now_up row _m c u d remain exp dl
+    _rvd_int "$2"; now_up=$_RVD_I
+    RVD_EXP=0; RVD_DEADLINE_REL=0; RVD_LIVE=0; RVD_FORFEITABLE=0
+    row=$(_rvd_active_row "$mac")
+    if [ -n "$row" ]; then
+        RVD_LIVE=1
+        read -r _m c u d remain exp dl _ <<EOT
+$row
+EOT
+        case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
+        case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+        RVD_EXP=$(_rvd_min "$exp" "$remain")
+        if _rvd_pos "$RVD_EXP"; then
+            _rvd_int "$dl"
+            [ "$_RVD_I" -gt "$now_up" ] && RVD_DEADLINE_REL=$(( _RVD_I - now_up ))
+        fi
+        return 0
+    fi
+    _rvd_boot_load
+    _rvd_load_frozen "$mac"
+    _rvd_judge "$now_up"
+    case "$_RVD_VERDICT" in
+        keep)
+            RVD_EXP=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")")
+            [ "$_RVD_DEADLINE_NEW" -gt "$now_up" ] && RVD_DEADLINE_REL=$(( _RVD_DEADLINE_NEW - now_up )) ;;
+        forfeit)
+            RVD_FORFEITABLE=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")") ;;
+    esac
+    return 0
+}
+rvd_peek_forfeit() { rvd_peek "$@"; }
+
+# --- writers ------------------------------------------------------------------
+
+# Resolve (no lock): judge the FROZEN row of a MAC that is not running data;
+# forfeit -> drop the row and set RVD_FORFEITED (bytes, clamped to the
+# balance); keep after a reboot -> re-anchor and rewrite the row; same boot and
+# still valid -> nothing is written. Never makes the bucket live.
+_rvd_resolve_nl() {
+    local mac="$1" now_up="$2"
+    RVD_FORFEITED=0
+    [ -n "$(_rvd_active_row "$mac")" ] && return 0
+    _rvd_boot_load
+    _rvd_load_frozen "$mac"
+    _rvd_judge "$now_up"
+    case "$_RVD_VERDICT" in
+        forfeit)
+            RVD_FORFEITED=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")")
+            _rvd_frozen_put "$mac" "" ;;
+        drop)
+            logger -t datalib "rate_validity_data: malformed BOOT in the row of $mac, expiring part dropped" 2>/dev/null
+            _rvd_frozen_put "$mac" "" ;;
+        keep)
+            [ "$_RVD_REANCHOR" = 1 ] && _rvd_frozen_put "$mac" "$mac $_RVD_EXP_RAW $now_up $_RVD_DEADLINE_NEW $_RVD_CUR_BOOT" ;;
+    esac
+    return 0
+}
+rvd_resolve() { _rvd_lock || return 1; _rvd_resolve_nl "$@"; _rvd_unlock; return 0; }
+
+# rvd_grant MAC EXP VALID NOW [live|frozen]
+#   EXP   = bytes of this purchase that came from a tier with a validity window
+#   VALID = the summed window in SECONDS (both from `_greedy data`)
+# EXP = 0 or VALID = 0 means this purchase has no validity: frozen only
+# resolves, live does nothing (spec 5.3.3 step 3; note rv_grant would ACTIVATE
+# a frozen bucket there, which is wrong for data). The caller has already
+# written the balance (G1 to G3); this only merges the bucket (G4). Sets
+# RVD_FORFEITED (frozen path).
+#   frozen: resolve, then combined = existing + EXP, deadline = existing
+#           deadline + VALID if it is still in the future, else NOW + VALID;
+#           ONE row "MAC combined NOW deadline BOOT", sync.
+#   live:   the bucket is NOT judged (spec 5.2 rule 2). Deadline still in the
+#           future: stack as above. Already passed: the old bytes stop being
+#           expiring (they stay in REMAIN as no-expiry data) and the purchase
+#           starts a fresh bucket EXP / NOW + VALID [S5-2]. EXP_REMAIN and
+#           DEADLINE of the active row are rewritten in one mv; its REMAIN is
+#           NOT touched (the caller's G2 already added the purchase to it), but
+#           EXP_REMAIN is clamped to it.
+_rvd_grant_nl() {
+    local mac="$1" exp="${2:-0}" valid="${3:-0}" now_up="${4:-0}" mode="${5:-frozen}" out c d
+    RVD_FORFEITED=0
+    _rvd_int "$now_up"; now_up=$_RVD_I
+    _rvd_int "$valid";  valid=$_RVD_I
+    if [ "$mode" = live ]; then
+        _rvd_pos "$exp" && [ "$valid" -gt 0 ] || return 0
+        [ -n "$(_rvd_active_row "$mac")" ] || return 1
+        out=$($BB awk -v mac="$mac" -v x="$exp" -v v="$valid" -v n="$now_up" '
+            $1 == mac && !done {
+                done = 1; r = $5 + 0; e = $6 + 0; ed = $7 + 0
+                if (ed > n && e > 0) { e = e + x; ed = ed + v } else { e = x + 0; ed = n + v }
+                if (e > r) e = r
+                $6 = sprintf("%.0f", e); $7 = sprintf("%.0f", ed)
+            }
+            { print }' "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}") || return 1
+        printf '%s\n' "$out" > "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}.tmp" || return 1
+        $BB mv "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}.tmp" "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+        return 0
+    fi
+    _rvd_resolve_nl "$mac" "$now_up"
+    _rvd_pos "$exp" && [ "$valid" -gt 0 ] || return 0
+    _rvd_boot_load
+    if [ "$_RVD_BOOT_OK" != 1 ]; then
+        # No readable boot id: write no row; the purchase carries no window.
+        logger -t datalib "rate_validity_data: unreadable boot_id, no validity window written for $mac" 2>/dev/null
+        return 0
+    fi
+    _rvd_load_frozen "$mac"
+    _rvd_judge "$now_up"
+    [ "$_RVD_VERDICT" = keep ] || { _RVD_EXP_RAW=0; _RVD_DEADLINE_NEW=0; }
+    out=$($BB awk -v e="$_RVD_EXP_RAW" -v ed="$_RVD_DEADLINE_NEW" -v x="$exp" -v v="$valid" -v n="$now_up" \
+        'BEGIN { c = e + x; d = (ed > n) ? ed + v : n + v; printf "%.0f %.0f", c, d }')
+    c=${out% *}; d=${out#* }
+    _rvd_frozen_put "$mac" "$mac $c $now_up $d $_RVD_CUR_BOOT" || return 1
+    sync
+}
+rvd_grant() { _rvd_lock || return 1; _rvd_grant_nl "$@"; local rc=$?; _rvd_unlock; return $rc; }
+
+# rvd_freeze MAC NOW CLAMP: a data pause / kick / mode switch away from data /
+# exhaustion with auto-switch. Moves the live bucket out of the MAC's ACTIVE
+# row into RVD_FROZEN_FILE ("MAC EXP NOW DEADLINE BOOT"); EXP is clamped to
+# CLAMP (the balance actually being paused). EXP <= 0 deletes the row. No-op
+# when the MAC has no active row, so a switch time -> data can never overwrite
+# a frozen row with a stale one. The deadline is not re-anchored: the active
+# row is tmpfs and was written in this boot. It does not remove the active
+# row (the caller does).
+_rvd_freeze_nl() {
+    local mac="$1" now_up="$2" clamp="${3:-}" row _m c u d remain exp dl
+    row=$(_rvd_active_row "$mac")
+    [ -n "$row" ] || return 0
+    read -r _m c u d remain exp dl _ <<EOT
+$row
+EOT
+    case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
+    case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
+    exp=$(_rvd_min "$exp" "$remain")
+    [ -n "$clamp" ] && exp=$(_rvd_min "$exp" "$clamp")
+    _rvd_int "$dl"; dl=$_RVD_I
+    _rvd_int "$now_up"; now_up=$_RVD_I
+    if ! _rvd_pos "$exp"; then _rvd_frozen_put "$mac" ""; return 0; fi
+    _rvd_boot_load
+    if [ "$_RVD_BOOT_OK" != 1 ]; then
+        logger -t datalib "rate_validity_data: unreadable boot_id, expiring part of $mac not frozen" 2>/dev/null
+        _rvd_frozen_put "$mac" ""; return 0
+    fi
+    _rvd_frozen_put "$mac" "$mac $exp $now_up $dl $_RVD_CUR_BOOT"
+}
+rvd_freeze() { _rvd_lock || return 1; _rvd_freeze_nl "$@"; _rvd_unlock; return 0; }
+
+# rvd_apply_resume MAC NOW: a resume into data or a switch time -> data. Resolve
+# (forfeit or re-anchor), then hand the bucket to the caller for the new active
+# row: RVD_EXP and RVD_DEADLINE_ABS (0 / 0 when there is none), and leave the
+# frozen row as a SHADOW (FREEZE = NOW, this boot's id, sync) so a power cut
+# right after the resume keeps the window. RVD_FORFEITED > 0 must be
+# subtracted by the caller before it writes DATA_FILE (G1). Never touches the
+# active file.
+_rvd_apply_resume_nl() {
+    local mac="$1" now_up="$2"
+    RVD_EXP=0; RVD_DEADLINE_ABS=0
+    _rvd_int "$now_up"; now_up=$_RVD_I
+    _rvd_resolve_nl "$mac" "$now_up"
+    _rvd_boot_load
+    _rvd_load_frozen "$mac"
+    _rvd_judge "$now_up"
+    [ "$_RVD_VERDICT" = keep ] || return 0
+    RVD_EXP=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")")
+    _rvd_pos "$RVD_EXP" || { RVD_EXP=0; return 0; }
+    RVD_DEADLINE_ABS=$_RVD_DEADLINE_NEW
+    if [ "$_RVD_BOOT_OK" = 1 ]; then
+        _rvd_frozen_put "$mac" "$mac $RVD_EXP $now_up $RVD_DEADLINE_ABS $_RVD_CUR_BOOT" && sync
+    fi
+    return 0
+}
+rvd_apply_resume() { _rvd_lock || return 1; _rvd_apply_resume_nl "$@"; _rvd_unlock; return 0; }
+
+# rvd_clear MAC: remove the MAC's row from RVD_FROZEN_FILE. Time buckets are in
+# other files, so rv_clear cannot delete this and this cannot delete those.
+rvd_clear() {
+    [ -f "$RVD_FROZEN_FILE" ] || return 0
+    $BB grep -q "^$1 " "$RVD_FROZEN_FILE" 2>/dev/null || return 0
+    _rvd_lock || return 1
+    _rvd_frozen_put "$1" ""
+    _rvd_unlock
+    return 0
+}
+
+# rvd_reconcile_mac OLD NEW (D-11): rename OLD's frozen row to NEW. Never
+# merges: if NEW already has a row both stay where they are. Called from
+# mf_reconcile only when the DATA_FILE rename happened (the active row is
+# rekeyed by datalib's own function).
+rvd_reconcile_mac() {
+    local old="$1" new="$2" row
+    [ -f "$RVD_FROZEN_FILE" ] || return 0
+    row=$($BB grep "^${old} " "$RVD_FROZEN_FILE" 2>/dev/null | $BB head -1)
+    [ -n "$row" ] || return 0
+    $BB grep -q "^${new} " "$RVD_FROZEN_FILE" 2>/dev/null && return 0
+    _rvd_lock || return 1
+    _rv_stage_excl "$RVD_FROZEN_FILE" "$old" && {
+        printf '%s\n' "${new}${row#"$old"}" >> "${RVD_FROZEN_FILE}.tmp"
+        _rvd_commit "$RVD_FROZEN_FILE"
+    }
+    _rvd_unlock
+    return 0
 }

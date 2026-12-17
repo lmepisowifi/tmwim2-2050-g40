@@ -33,6 +33,174 @@ AUTO_PAUSED_FILE="/lmepisowifi/hotspot_data/auto_paused.txt"
 # Free WiFi one-tap claim + per-device cooldown tracking - see freewifi.sh.
 [ -f /lmepisowifi/hotspot/freewifi.sh ] && . /lmepisowifi/hotspot/freewifi.sh
 
+# --- Data-based rates (spec DATA_RATES_SPEC.md 2.4, 6.4, 8.4; issue #24 T2, step 1: vouchers and the free-WiFi interlock) ---
+# ratevalidity.sh loads datalib.sh (grant_data, data_lock, voucher_parse_stream, _fmt_bytes) when it is installed. Without a data rate and without a
+# data row for the MAC none of the code below runs a new command, and a legacy voucher line takes today's path (A-17).
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+V_TYPE=time; V_BYTES=0; V_VMIN=0; V_DL=0; _LSFX=""; DACT_ROW=""; DROW=""; DATA_ANY=0
+# Same test as lmehspt.sh's _rates_have_peso (a copy, as in coin.sh): at least one token with pesos > 0. Shell only.
+_rates_on() {
+    local _rt _rp
+    for _rt in $1; do
+        _rp=${_rt%%:*}
+        case "$_rp" in ''|*[!0-9.]*) continue ;; esac
+        case "$_rp" in *[1-9]*) return 0 ;; esac
+    done
+    return 1
+}
+# This MAC's data rows and whether the data side matters at all (a rate exists, or the MAC has a row). Call with _lock held.
+_lg_data_prep() {
+    DACT_ROW=""; DROW=""; DATA_ANY=0
+    [ -f "$DATA_ACTIVE_FILE" ] && DACT_ROW=$($BB grep "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null)
+    [ -f "$DATA_FILE" ] && DROW=$($BB grep "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null)
+    if [ -n "$DACT_ROW" ] || [ -n "$DROW" ] || _rates_on "$DATA_RATES"; then DATA_ANY=1; fi
+}
+# LASTMODE=time (spec 1.2 rule 6, 6.4.4 path A step 5, S6-8): a TIME session starts while this MAC holds a DATA_FILE row, so the customer now runs time and
+# a later Resume must pick time first. Field 4 of that one row only; REMAIN and TOTAL are written back as read. Best effort: a short DATA_LOCK wait (1 s), the
+# guarded stage and commit of datalib.sh, and any failure is logged and NEVER blocks the grant. No row, no file, no library: it returns at once, no fork.
+_lg_lastmode_time() {
+    [ -s "$DATA_FILE" ] || return 0
+    $BB grep -q "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null || return 0
+    type data_lock >/dev/null 2>&1 && type _data_file_stage_excl >/dev/null 2>&1 && type _data_file_commit >/dev/null 2>&1 || return 0
+    local _lr
+    if ! data_lock 10; then
+        logger -t lastmode "DATA_LOCK busy: LASTMODE of $CLIENT_MAC left as it was" 2>/dev/null
+        return 0
+    fi
+    _lr=$($BB grep "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null | $BB head -1)
+    set -- $_lr
+    if [ -n "$1" ] && [ "${4:-}" != time ]; then
+        if _data_file_stage_excl "$CLIENT_MAC"; then
+            printf '%s %s %s time\n' "$1" "${2:-0}" "${3:-0}" >> "${DATA_FILE}.tmp"
+            _data_file_commit
+        else
+            logger -t lastmode "DATA_FILE could not be staged: LASTMODE of $CLIENT_MAC left as it was" 2>/dev/null
+        fi
+    fi
+    data_unlock
+    return 0
+}
+# DATA_LOCK taken for a data voucher BEFORE the burn is released first, then the session lock (reverse order, spec 6.4.3).
+_lg_dl_release() { [ "$V_DL" = 1 ] && { V_DL=0; data_unlock; }; return 0; }
+# A failed write after the burn (spec 6.4.5): put the code back through a guarded stage and commit, shaped like _voucher_file_replace_excl.
+_lg_voucher_restore() {
+    local rc=0
+    if [ -e "$VOUCHER_FILE" ]; then
+        $BB grep -v "^${VOUCHER} " "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" 2>/dev/null || rc=$?
+        [ "$rc" -le 1 ] || { $BB rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null; logger -t voucher "voucher lost: balance and restore writes failed" 2>/dev/null; return 1; }
+    else
+        : > "${VOUCHER_FILE}.tmp"
+    fi
+    if printf '%s\n' "$VOUCHER_LINE" >> "${VOUCHER_FILE}.tmp" && $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE"; then
+        $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null; sync; return 0
+    fi
+    $BB rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null
+    logger -t voucher "voucher lost: balance and restore writes failed" 2>/dev/null
+    return 1
+}
+# Duration text of the alerts (the same awk as _fmt_dur at the end of this file, which is defined too late for the branches that exit early).
+_lg_dur() {
+    $BB awk -v s="$1" 'BEGIN{
+        s=int(s); if(s<0)s=0
+        d=int(s/86400); s=s%86400
+        h=int(s/3600);  s=s%3600
+        m=int(s/60)
+        out=""
+        if(d>0){ out=out d"d " }
+        if(h>0||d>0){ out=out h"h " }
+        out=out m"m"
+        printf "%s", out
+    }'
+}
+# Start data for this MAC: from nothing, or as the switch from running time (spec 2.4). Answers and exits. Called with _lock held and DACT_ROW empty.
+# Everything that can fail is checked BEFORE the running time session is touched, so a refused switch changes nothing; if the start still fails after
+# the time was frozen, the time session is put back (never neither mode).
+_lg_to_data() {
+    local _d _dr=0 _xe _oe _ot _rem _fb _ok=0
+    # DATA_LOCK first, after _lock (order A-34), bounded and BEFORE anything is frozen: a busy lock refuses the switch with nothing changed instead of
+    # leaving the customer without a mode while data_start_mac waits. data_start_mac keeps a lock its caller holds; the exit trap releases it first.
+    if ! { type data_lock >/dev/null 2>&1 && data_lock "${DATA_CGI_POLLS:-50}"; }; then
+        echo '{"ok":false,"error":"try_again"}'; exit 0
+    fi
+    V_DL=1
+    trap '_lg_dl_release; _unlock' EXIT INT TERM
+    if [ -n "$DROW" ]; then set -- $DROW; _dr=${2:-0}; fi
+    case "$_dr" in ''|*[!0-9]*) _dr=0 ;; esac
+    RVD_FORFEITABLE=0
+    type rvd_peek >/dev/null 2>&1 && rvd_peek "$CLIENT_MAC" "$NOW"
+    case "${RVD_FORFEITABLE:-0}" in ''|*[!0-9]*) RVD_FORFEITABLE=0 ;; esac
+    if [ "$_dr" = 0 ] || [ "$(( _dr - RVD_FORFEITABLE ))" -le 0 ]; then
+        echo '{"ok":false,"error":"no_data_balance"}'; exit 0
+    fi
+    if ! type data_start_mac >/dev/null 2>&1; then echo '{"ok":false,"error":"try_again"}'; exit 0; fi
+    data_is_whitelisted "$CLIENT_MAC" && { echo '{"ok":false,"error":"whitelisted"}'; exit 0; }
+    _d=$(_data_ip_to_cid "$CLIENT_MAC" 2>/dev/null)
+    [ -n "$_d" ] || { echo '{"ok":false,"error":"no_class"}'; exit 0; }
+
+    if [ "$_RT" = 1 ]; then
+        # time -> data. Freeze the time: the paused users.txt row, the SESSION_FILE row dropped, the bucket frozen. The rules stay (data_start_mac
+        # inserts only what is missing).
+        _xe=$EXISTING
+        _oe=$($BB echo "$_xe" | $BB awk '{print $2}'); _ot=$($BB echo "$_xe" | $BB awk '{print $3}')
+        _rem=$(( _oe - NOW ))
+        [ -n "$_ot" ] || _ot=$_rem
+        if ! { _users_file_stage_excl "$CLIENT_MAC" && printf '%s paused %s %s %s\n' "$CLIENT_MAC" "$_rem" "$_ot" "$(_fmt_secs "$_rem")" >> "${USERS_FILE}.tmp" && _users_file_commit; }; then
+            echo '{"ok":false,"error":"try_again"}'; exit 0
+        fi
+        $BB grep -v "^$CLIENT_MAC " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
+        $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
+        type rv_freeze >/dev/null 2>&1 && rv_freeze "$CLIENT_MAC" "$NOW" "$_rem"
+    fi
+
+    if data_start_mac "$CLIENT_MAC"; then _ok=1; fi
+    if [ "$_ok" != 1 ]; then
+        if [ "$_RT" = 1 ]; then
+            # the start failed after the time was frozen: bring the time back exactly as it was (same expiry, the old users.txt row)
+            printf '%s %s %s\n' "$CLIENT_MAC" "$_oe" "$_ot" >> "$SESSION_FILE"
+            $BB chmod 600 "$SESSION_FILE" 2>/dev/null
+            if _users_file_stage_excl "$CLIENT_MAC"; then
+                printf '%s active %s %s %s\n' "$CLIENT_MAC" "$(( _oe - NOW ))" "$_ot" "$(_fmt_secs "$(( _oe - NOW ))")" >> "${USERS_FILE}.tmp"
+                _users_file_commit
+            fi
+            type rv_apply_resume >/dev/null 2>&1 && rv_apply_resume "$CLIENT_MAC" "$NOW"
+        fi
+        case "${DATA_GRANT_REASON:-}" in
+            whitelisted|no_class) echo "{\"ok\":false,\"error\":\"${DATA_GRANT_REASON}\"}" ;;
+            no_balance) echo '{"ok":false,"error":"no_data_balance"}' ;;
+            *) echo '{"ok":false,"error":"try_again"}' ;;
+        esac
+        exit 0
+    fi
+    _lg_data_prep
+    _lg_numbers
+    echo "{\"ok\":true,\"stacked\":false,\"remaining\":${N_TREM},\"total\":${N_TTOT},\"duration\":0,\"mac\":\"$CLIENT_MAC\",\"mode\":\"data\",\"data_remaining\":${N_DREM},\"data_total\":${N_DTOT}}"
+    if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_RESUMED:-}" ]; then
+        _fa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _fb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
+        N_MSG=$(tpl_render "$TPL_DATA_SESSION_RESUMED" remainingdata "$(_fmt_bytes "$N_DREM")" totaldata "$(_fmt_bytes "$N_DTOT")" \
+            mac "$CLIENT_MAC" activeusrcount "$(( ${_fa:-0} + ${_fb:-0} ))")
+        ( /lmepisowifi/hotspot/notify.sh "$N_MSG" "" session_resumed "$CLIENT_MAC" >/dev/null 2>&1 </dev/null & )
+    fi
+    exit 0
+}
+# Reply numbers of this MAC after a data redemption: data remaining and total (bytes), time remaining and total (seconds).
+_lg_numbers() {
+    local _dact="$DATA_ACTIVE_FILE" _dfile="$DATA_FILE" _o _xe _xt _pr _pt
+    [ -f "$_dact" ] || _dact=/dev/null
+    [ -f "$_dfile" ] || _dfile=/dev/null
+    _o=$($BB awk -v m="$CLIENT_MAC" 'FILENAME == ARGV[1] { if ($1 == m) { r = $5; f = 1 } next } $1 == m { if (!f) r = $2; t = $3 } END { printf "%.0f %.0f", r + 0, (t > r ? t : r) + 0 }' "$_dact" "$_dfile" 2>/dev/null)
+    set -- $_o; N_DREM=${1:-0}; N_DTOT=${2:-0}
+    N_TREM=0; N_TTOT=0
+    _xe=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
+    if [ -n "$_xe" ]; then
+        set -- $_xe
+        if [ "${2:-0}" -gt "$NOW" ] 2>/dev/null; then N_TREM=$(( $2 - NOW )); N_TTOT=${3:-$N_TREM}; fi
+    else
+        _pr=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
+        if [ -n "$_pr" ]; then set -- $_pr; N_TREM=${3:-0}; N_TTOT=${4:-$N_TREM}; fi
+    fi
+}
+
 _unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
     local i=0
@@ -238,12 +406,82 @@ fi
 _lock
 EXISTING=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
 PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
+_lg_data_prep
+
+# New optional field mode=time|data (spec 2.4). Read only when the data side matters, in the shell (no fork); a time-only box ignores it, as before.
+MODE_REQ=""
+if [ "$DATA_ANY" = 1 ]; then
+    _MP="&${POST_DATA}&"
+    case "$_MP" in *"&mode="*) MODE_REQ=${_MP#*&mode=}; MODE_REQ=${MODE_REQ%%&*} ;; esac
+    case "$MODE_REQ" in
+        ''|time|data) ;;
+        *) echo '{"ok":false,"error":"bad_mode"}'; exit 0 ;;
+    esac
+fi
 
 DURATION=0
 TOTAL=0
 
 # Handle Resumes First
+_SW_DATA=0
 if [ -n "$RESUME" ] && [ "$RESUME" = "1" ]; then
+    # ---- Data side (spec 2.4 matrix, 8.4 rules 3 and 4). R = the running mode, M = the requested one. Nothing here runs without DATA_ANY. ----
+    if [ "$DATA_ANY" = 1 ]; then
+        _RT=0; _RD=0
+        if [ -n "$EXISTING" ]; then
+            _RX=$($BB echo "$EXISTING" | $BB awk '{print $2}')
+            [ "${_RX:-0}" -gt "$NOW" ] 2>/dev/null && _RT=1
+        fi
+        [ -n "$DACT_ROW" ] && _RD=1
+        _LG_MODE=$MODE_REQ
+        if [ -z "$_LG_MODE" ]; then
+            if [ "$_RD" = 1 ]; then _LG_MODE=data
+            elif [ "$_RT" = 1 ]; then _LG_MODE=time
+            else
+                # nothing runs: LASTMODE if usable, else the other mode if usable (part 1, 1.2 rule 6; the same rule as status.sh)
+                _LM=time; _DR=0
+                if [ -n "$DROW" ]; then set -- $DROW; _DR=${2:-0}; _LM=${4:-time}; fi
+                case "$_DR" in ''|*[!0-9]*) _DR=0 ;; esac
+                _TR=0; [ -n "$PAUSED" ] && _TR=$($BB echo "$PAUSED" | $BB awk '{print $3+0}')
+                _DU=0; [ "$_DR" != 0 ] && _DU=1
+                _TU=0; [ "${_TR:-0}" -gt 0 ] && _TU=1
+                if [ "$_LM" = data ] && [ "$_DU" = 1 ]; then _LG_MODE=data
+                elif [ "$_LM" = time ] && [ "$_TU" = 1 ]; then _LG_MODE=time
+                elif [ "$_TU" = 1 ]; then _LG_MODE=time
+                elif [ "$_DU" = 1 ]; then _LG_MODE=data
+                else _LG_MODE=time; fi
+            fi
+        fi
+
+        if [ "$_LG_MODE" = data ]; then
+            # data -> data: an acknowledgement. none -> data and time -> data start data (the latter freezes the time first).
+            if [ "$_RD" = 1 ]; then
+                echo "{\"ok\":true,\"mac\":\"$CLIENT_MAC\",\"already\":true,\"mode\":\"data\"}"
+                exit 0
+            fi
+            _lg_to_data
+        elif [ "$_RD" = 1 ]; then
+            # data -> time: the time balance must be usable BEFORE anything changes (net of a chunk that would forfeit now)
+            _TR=0; [ -n "$PAUSED" ] && _TR=$($BB echo "$PAUSED" | $BB awk '{print $3+0}')
+            RV_FORFEITABLE=0
+            type rv_peek_forfeit >/dev/null 2>&1 && rv_peek_forfeit "$CLIENT_MAC" "$NOW"
+            _TR=$(( _TR - ${RV_FORFEITABLE:-0} ))
+            if [ "$_TR" -le 0 ]; then
+                echo '{"ok":false,"error":"no_paused_session"}'
+                exit 0
+            fi
+            # snapshot first (A-28), the row back to DATA_FILE, the bucket frozen, rules and active row removed: data_pause_mac does all of it
+            DATA_LOCK_POLLS=50
+            if ! { type data_pause_mac >/dev/null 2>&1 && data_pause_mac "$CLIENT_MAC"; }; then
+                echo '{"ok":false,"error":"try_again"}'
+                exit 0
+            fi
+            _SW_DATA=1
+        fi
+        # every time outcome of a resume on a data box names its mode
+        _LSFX=',"mode":"time"'
+    fi
+
     if [ -n "$PAUSED" ]; then
         DURATION=$($BB echo "$PAUSED" | $BB awk '{print $3}')
         TOTAL=$($BB echo "$PAUSED" | $BB awk '{print $4}')
@@ -277,7 +515,7 @@ if [ -n "$RESUME" ] && [ "$RESUME" = "1" ]; then
         ALREADY_REMAINING=$(( OLD_EXPIRY - NOW ))
         if [ "$ALREADY_REMAINING" -gt 0 ]; then
             [ -z "$OLD_TOTAL" ] && OLD_TOTAL=$ALREADY_REMAINING
-            echo "{\"ok\":true,\"stacked\":false,\"remaining\":$ALREADY_REMAINING,\"total\":$OLD_TOTAL,\"duration\":0,\"mac\":\"$CLIENT_MAC\"}"
+            echo "{\"ok\":true,\"stacked\":false,\"remaining\":$ALREADY_REMAINING,\"total\":$OLD_TOTAL,\"duration\":0,\"mac\":\"$CLIENT_MAC\"${_LSFX}}"
             exit 0
         fi
     fi
@@ -291,6 +529,8 @@ if [ -n "$RESUME" ] && [ "$RESUME" = "1" ]; then
         if [ -n "$PAUSED" ] && _users_file_stage_excl "$CLIENT_MAC"; then
             _users_file_commit
         fi
+        # a switch from data already paused the data session: it must not be left in neither mode
+        [ "$_SW_DATA" = 1 ] && type data_start_mac >/dev/null 2>&1 && data_start_mac "$CLIENT_MAC" >/dev/null 2>&1
         echo '{"ok":false,"error":"no_paused_session"}'
         exit 0
     fi
@@ -317,6 +557,13 @@ elif [ "$FREE" = "1" ]; then
             echo '{"ok":false,"error":"already_online"}'
             exit 0
         fi
+    fi
+
+    # A customer running DATA has nothing to claim either, and a granted free claim would start a live TIME row while data runs (both
+    # modes at once, I-2). Refused here, before fw_record, so a refused claim does not burn the device's cooldown (spec 2.4, A-24).
+    if [ -n "$DACT_ROW" ]; then
+        echo '{"ok":false,"error":"already_online"}'
+        exit 0
     fi
 
     # Don't burn a customer's claim (and start their cooldown) while the
@@ -455,6 +702,20 @@ else
     VALID_UNTIL=$($BB echo "$VOUCHER_LINE" | $BB awk '{print $3}')
     # Remember the voucher's own duration before any stacking mutates DURATION
     VOUCHER_TIME=$DURATION
+    # The typed line (CODE DURATION [EPOCH] [type=time|data] [amount_mb=N] [validity_min=N]) is read by the shared parser. A line it refuses is not a
+    # voucher: nothing is burned. A legacy line parses to the same duration and epoch as above (a field 3 that is not an epoch is ignored).
+    if type voucher_parse_stream >/dev/null 2>&1; then
+        set -- $(printf '%s\n' "$VOUCHER_LINE" | voucher_parse_stream)
+        if [ "$1" != 1 ]; then
+            echo '{"ok":false,"error":"invalid"}'
+            exit 0
+        fi
+        V_TYPE=$3; DURATION=$4; VOUCHER_TIME=$4; V_BYTES=$6; V_VMIN=$7
+        case "$8" in ''|*[!0-9]*) VALID_UNTIL="" ;; *) VALID_UNTIL=$8 ;; esac
+    else
+        # No parser (datalib.sh not installed): a data voucher cannot be told from a time one, so it is refused, not burned
+        case "$VOUCHER_LINE" in *type=data*) echo '{"ok":false,"error":"try_again"}'; exit 0 ;; esac
+    fi
 
     if [ -n "$VALID_UNTIL" ] && [ "$VALID_UNTIL" != "" ]; then
         NOW_EPOCH=$(date +%s 2>/dev/null)
@@ -464,12 +725,111 @@ else
         fi
     fi
 
+    # A data voucher takes DATA_LOCK now, after _lock (order A-34), bounded, BEFORE the burn: whatever can fail without a side effect fails before it.
+    # It is released with the session lock by the exit trap, which releases DATA_LOCK first. A time voucher takes no DATA_LOCK.
+    if [ "$V_TYPE" = data ]; then
+        if ! { type data_lock >/dev/null 2>&1 && data_lock "${DATA_CGI_POLLS:-50}"; }; then
+            echo '{"ok":false,"error":"try_again"}'
+            exit 0
+        fi
+        V_DL=1
+        trap '_lg_dl_release; _unlock' EXIT INT TERM
+    fi
+
     if ! _voucher_file_replace_excl "$VOUCHER"; then
         # VOUCHER_FILE couldn't be safely read/rewritten (transient flash
         # glitch) - fail closed. Granting time here without actually
         # burning the code would let the same voucher be redeemed
         # repeatedly until the file happens to read cleanly.
         echo '{"ok":false,"error":"try_again"}'
+        exit 0
+    fi
+fi
+
+# ---- Voucher outcomes that never touch the live time state (spec 6.4.4 paths B, C, D; 6.5): they answer and exit ----
+if [ -n "$VOUCHER" ] && [ -z "$RESUME" ] && [ "$FREE" != "1" ]; then
+    _RTIME=0
+    if [ -n "$EXISTING" ]; then
+        _XEXP=$($BB echo "$EXISTING" | $BB awk '{print $2}')
+        [ "${_XEXP:-0}" -gt "$NOW" ] 2>/dev/null && _RTIME=1
+    fi
+    if [ "$V_TYPE" = data ]; then
+        # Path C (running data, or nothing) and path D (running time: balance-only). The customer is never switched by a voucher (D-8).
+        _GM=RESUME
+        if [ "$_RTIME" = 1 ] || [ -n "$DACT_ROW" ]; then _GM=BALANCE_ONLY; fi
+        _VEXP=0; _VVAL=0
+        if [ "${V_VMIN:-0}" -gt 0 ]; then _VEXP=$V_BYTES; _VVAL=$(( V_VMIN * 60 )); fi
+        _GOT=0; DATA_GRANT_REASON=""
+        if type grant_data >/dev/null 2>&1; then
+            grant_data "$CLIENT_MAC" "$V_BYTES" "$_VEXP" "$_VVAL" "$_GM" && _GOT=1
+        fi
+        _VREASON=""
+        if [ "$_GOT" != 1 ]; then
+            case "${DATA_GRANT_REASON:-}" in
+                no_class|whitelisted|rules)
+                    # credited and paused: the code stays burned and the reply is a success with online:false (S2-4)
+                    _VREASON="$DATA_GRANT_REASON" ;;
+                *)
+                    # nothing credited (the DATA_FILE write failed, no datalib): restore the code and ask the client to retry (6.4.5)
+                    _lg_voucher_restore
+                    _lg_dl_release
+                    echo '{"ok":false,"error":"try_again"}'
+                    exit 0 ;;
+            esac
+        fi
+        # Re-read this MAC's rows: the grant changed them.
+        _lg_data_prep
+        _lg_numbers
+        _VMODE=none
+        if [ "$_RTIME" = 1 ]; then _VMODE=time
+        elif [ -n "$DACT_ROW" ]; then _VMODE=data; fi
+        _VONLINE=true; [ "$_VMODE" = none ] && _VONLINE=false
+        _VBAL=""; [ "$_RTIME" = 1 ] && _VBAL=',"balance_only":true'
+        [ -n "$_VREASON" ] && _VBAL="${_VBAL},\"reason\":\"${_VREASON}\""
+        _lg_dl_release
+        echo "{\"ok\":true,\"stacked\":false,\"remaining\":${N_TREM},\"total\":${N_TTOT},\"duration\":0,\"mac\":\"$CLIENT_MAC\",\"type\":\"data\",\"mode\":\"${_VMODE}\",\"online\":${_VONLINE},\"data_added\":${V_BYTES},\"data_remaining\":${N_DREM},\"data_total\":${N_DTOT}${_VBAL}}"
+        if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_VOUCHER_REDEEMED:-}" ]; then
+            N_MSG=$(tpl_render "$TPL_DATA_VOUCHER_REDEEMED" voucher "$VOUCHER" addeddata "$(_fmt_bytes "$V_BYTES")" \
+                totaldata "$(_fmt_bytes "$N_DTOT")" remainingdata "$(_fmt_bytes "$N_DREM")" mac "$CLIENT_MAC")
+            ( /lmepisowifi/hotspot/notify.sh "$N_MSG" "" voucher_redeemed >/dev/null 2>&1 </dev/null & )
+        fi
+        exit 0
+    elif [ -n "$DACT_ROW" ]; then
+        # Path B: a time voucher while DATA runs is balance-only: the paused time row grows (or is created), no live row, no rules,
+        # no rv_apply_resume (it would activate the time bucket), the bucket stays frozen. G1 judges the frozen bucket first.
+        _PR=0; _PT=0; _HAD=false
+        if [ -n "$PAUSED" ]; then
+            _PR=$($BB echo "$PAUSED" | $BB awk '{print $3+0}')
+            _PT=$($BB echo "$PAUSED" | $BB awk '{print $4+0}')
+            [ "$_PT" -ge "$_PR" ] || _PT=$_PR
+            _HAD=true
+        fi
+        RV_FORFEITED=0
+        type rv_resolve_frozen >/dev/null 2>&1 && rv_resolve_frozen "$CLIENT_MAC" "$NOW"
+        if [ "${RV_FORFEITED:-0}" -gt 0 ]; then
+            _PR=$(( _PR - RV_FORFEITED )); _PT=$(( _PT - RV_FORFEITED ))
+            [ "$_PR" -lt 0 ] && _PR=0
+            [ "$_PT" -lt 0 ] && _PT=0
+        fi
+        _NR=$(( _PR + DURATION )); _NT=$(( _PT + DURATION ))
+        if _users_file_stage_excl "$CLIENT_MAC" && printf '%s paused %s %s %s\n' "$CLIENT_MAC" "$_NR" "$_NT" "$(_fmt_secs "$_NR")" >> "${USERS_FILE}.tmp" && _users_file_commit; then
+            :
+        else
+            # nothing credited and no live row to fall back on (unlike the base): restore the code, ask to retry (6.4.5)
+            _lg_voucher_restore
+            echo '{"ok":false,"error":"try_again"}'
+            exit 0
+        fi
+        if [ "${V_VMIN:-0}" -gt 0 ] && command -v rv_grant >/dev/null 2>&1; then
+            rv_grant "$CLIENT_MAC" "$VOUCHER_TIME" "$(( V_VMIN * 60 ))" "$NOW" frozen
+        fi
+        echo "{\"ok\":true,\"stacked\":${_HAD},\"remaining\":${_NR},\"total\":${_NT},\"duration\":${_NR},\"mac\":\"$CLIENT_MAC\",\"type\":\"time\",\"mode\":\"data\",\"online\":true,\"balance_only\":true}"
+        if command -v tpl_render >/dev/null 2>&1; then
+            N_MSG=$(tpl_render "$TPL_VOUCHER_REDEEMED" \
+                voucher "$VOUCHER" addedtime "$(_lg_dur ${VOUCHER_TIME:-0})" \
+                totaltime "$(_lg_dur ${_NT:-0})" remainingtime "$(_lg_dur ${_NR:-0})" mac "$CLIENT_MAC")
+            ( /lmepisowifi/hotspot/notify.sh "$N_MSG" "" voucher_redeemed >/dev/null 2>&1 </dev/null & )
+        fi
         exit 0
     fi
 fi
@@ -549,13 +909,28 @@ if [ "${_FREE_GRANTED:-0}" = "1" ] && [ "${_FVAL:-0}" -gt 0 ] && command -v rv_g
     rv_grant "$CLIENT_MAC" "$_FREE_SECS" "$(( _FVAL * 60 ))" "$NOW"
 fi
 
-if [ "$NEED_FW_RULES" = "true" ]; then
-    iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
-    iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+# A time voucher with a validity window: its OWN seconds (VOUCHER_TIME, never the paused-stack DURATION) go into the expiring bucket. Only when a
+# window exists (D-15): a windowless voucher never called rv_grant and still does not (spec 6.4.4 path A step 4).
+if [ -n "$VOUCHER" ] && [ "${V_VMIN:-0}" -gt 0 ] && command -v rv_grant >/dev/null 2>&1; then
+    rv_grant "$CLIENT_MAC" "$VOUCHER_TIME" "$(( V_VMIN * 60 ))" "$NOW"
 fi
 
+if [ "$NEED_FW_RULES" = "true" ]; then
+    if [ "$DATA_ANY" = 1 ]; then
+        # iptables -I does not de-duplicate and a pause removes one copy (A-27): check first
+        iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+        iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+    else
+        iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+    fi
+fi
+
+# A time session is running now (a voucher, a resume, a free claim): if the MAC also holds a data balance, time is the mode it last ran.
+[ "$DATA_ANY" = 1 ] && [ -n "$DROW" ] && _lg_lastmode_time
 REMAINING=$(( NEW_EXPIRY - NOW ))
-echo "{\"ok\":true,\"stacked\":$STACKED,\"remaining\":$REMAINING,\"total\":$NEW_TOTAL,\"duration\":$DURATION,\"mac\":\"$CLIENT_MAC\"}"
+[ "$DATA_ANY" = 1 ] && [ -n "$VOUCHER" ] && _LSFX=',"type":"time","mode":"time","online":true'
+echo "{\"ok\":true,\"stacked\":$STACKED,\"remaining\":$REMAINING,\"total\":$NEW_TOTAL,\"duration\":$DURATION,\"mac\":\"$CLIENT_MAC\"${_LSFX}}"
 
 # --- Notifications (resume / voucher conversion) ---------------------------
 # Reached only on success (all failure paths exit earlier). Fire-and-forget.

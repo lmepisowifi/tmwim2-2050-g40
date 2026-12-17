@@ -339,6 +339,6 @@ case "$1" in
     log)        tail -c 6000 "$WORK/log" 2>/dev/null ;;
     discard)    busy && { res_err "an operation is running"; exit 0; }
                 rm -f "$TAR" "$WORK/meta" "$WORK/uImage" "$WORK/rootfs"; setstate idle ""; res_ok "Staged firmware discarded" ;;
-    reboot)     ( sleep 3; sync; reboot ) >/dev/null 2>&1 & res_ok "Rebooting" ;;
+    reboot)     ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 & res_ok "Rebooting" ;;
     *)          echo "usage: $0 status|setdefault N|bootonce N KEEP|cancel|check [tar]|fetch URL|flash N [tar]|devpath N kernel|rootfs|avail|state|log|discard|reboot" >&2; exit 2 ;;
 esac

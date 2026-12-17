@@ -33,17 +33,25 @@
 BB="busybox"
 
 # ── Built-in defaults ─────────────────────────────────────────────────────
-DEFAULT_TPL_NEW_SALE='%0A-------New Sale-------%0AMAC: *mac*%0ANodeMCU: *nodemcu*%0ATime Added: *addedtime*%0ATotal Time: *totaltime*%0ARemaining Time: *remainingtime*%0ACoin: ₱*insertcoinamt*%0A%0AOther Information: %0AActive Users: *activeusrcount*%0ADaily: ₱*dailyamt* | Monthly: ₱*monthlyamt* | Yearly: ₱*yearlyamt*%0ADate: *date*%0A%0ASystem Information:%0ACPU Usage: *cpuusage* %0ARAM Usage: *ramusage* %0A'
-DEFAULT_TPL_COINS_INSERTED='Coins Inserted%0AAmount: ₱*insertcoinamt*%0ADevice: *mac*%0ANodeMCU: *nodemcu*'
+DEFAULT_TPL_NEW_SALE='%0A-------New Sale-------%0AMAC: *mac*%0ANodeMCU: *nodemcu*%0ATime Added: *addedtime*%0ATotal Time: *totaltime*%0ARemaining Time: *remainingtime*%0ACoin: *currency**insertcoinamt*%0A%0AOther Information: %0AActive Users: *activeusrcount*%0ADaily: *currency**dailyamt* | Monthly: *currency**monthlyamt* | Yearly: *currency**yearlyamt*%0ADate: *date*%0A%0ASystem Information:%0ACPU Usage: *cpuusage* %0ARAM Usage: *ramusage* %0A'
+DEFAULT_TPL_COINS_INSERTED='Coins Inserted%0AAmount: *currency**insertcoinamt*%0ADevice: *mac*%0ANodeMCU: *nodemcu*'
 DEFAULT_TPL_ANTI_TROLL='-------Insert Coin Suspended-------%0ADevice: *mac*%0AReached *strikemax* Strikes%0ASuspended For: *cooldownmins* minute(s)'
 DEFAULT_TPL_VOUCHER_ANTI_TROLL='-------Voucher Conversion Suspended-------%0ADevice: *mac*%0AReached *strikemax* Strikes%0ASuspended For: *cooldownmins* minute(s)'
 DEFAULT_TPL_SESSION_EXPIRED='-------Ran Out of Time-------%0ADevice: *mac*'
 DEFAULT_TPL_SESSION_PAUSED='-------Time Paused *reason*-------%0ADevice: *mac*'
 DEFAULT_TPL_SESSION_RESUMED='-------Resumed Time-------%0ADevice: *mac*%0ATime Remaining: *remainingtime*%0AActive Users: *activeusrcount*'
 DEFAULT_TPL_VOUCHER_REDEEMED='-------Redeemed Voucher-------%0ADevice: *mac*%0AVoucher: *voucher*%0ATime Added: *addedtime*%0ATotal Time: *totaltime*%0ARemaining Time: *remainingtime*%0A'
-DEFAULT_TPL_DAILY_REPORT='-------Daily Income-------%0ADate: *label*%0ATotal: ₱*amount*'
-DEFAULT_TPL_MONTHLY_REPORT='-------Monthly Income------- Report%0AMonth: *label*%0ATotal: ₱*amount*'
-DEFAULT_TPL_YEARLY_REPORT='-------Yearly Income-------%0AYear: *label*%0ATotal: ₱*amount*'
+# Data-based rates (spec DATA_RATES_SPEC.md 8.7 rule 8, A-37): the data twins of the five texts above. Same event keys (new_sale, session_expired,
+# session_paused, session_resumed, voucher_redeemed), only new template names. *addeddata*, *totaldata* and *remainingdata* are human-readable
+# strings ("500 MB", "1.2 GB"), already formatted by the caller.
+DEFAULT_TPL_DATA_NEW_SALE='%0A-------New Data Sale-------%0AMAC: *mac*%0ANodeMCU: *nodemcu*%0AData Added: *addeddata*%0ATotal Data: *totaldata*%0ARemaining Data: *remainingdata*%0ACoin: *currency**insertcoinamt*%0A%0A'
+DEFAULT_TPL_DATA_SESSION_EXPIRED='-------Ran Out of Data-------%0ADevice: *mac*'
+DEFAULT_TPL_DATA_SESSION_PAUSED='-------Data Paused *reason*-------%0ADevice: *mac*%0AData Remaining: *remainingdata*%0AData Total: *totaldata*%0AActive Users: *activeusrcount*'
+DEFAULT_TPL_DATA_SESSION_RESUMED='-------Resumed Data-------%0ADevice: *mac*%0AData Remaining: *remainingdata*%0AActive Users: *activeusrcount*'
+DEFAULT_TPL_DATA_VOUCHER_REDEEMED='-------Redeemed Data Voucher-------%0ADevice: *mac*%0AVoucher: *voucher*%0AData Added: *addeddata*%0ATotal Data: *totaldata*%0ARemaining Data: *remainingdata*%0A'
+DEFAULT_TPL_DAILY_REPORT='-------Daily Income-------%0ADate: *label*%0ATotal: *currency**amount*'
+DEFAULT_TPL_MONTHLY_REPORT='-------Monthly Income------- Report%0AMonth: *label*%0ATotal: *currency**amount*'
+DEFAULT_TPL_YEARLY_REPORT='-------Yearly Income-------%0AYear: *label*%0ATotal: *currency**amount*'
 DEFAULT_TPL_TEST_ALERT='this is a test message.'
 
 # ── Built-in defaults: router-bot command responses ───────────────────────
@@ -55,7 +63,7 @@ DEFAULT_TPL_TEST_ALERT='this is a test message.'
 DEFAULT_TPL_CMD_STATUS='*uptime*'
 DEFAULT_TPL_CMD_REBOOT='The system is rebooting..'
 DEFAULT_TPL_CMD_HOTSPOTSTATS_NOTINSTALLED='Hotspot module is not installed on this device.'
-DEFAULT_TPL_CMD_HOTSPOTSTATS='Hotspot: *running*%0AActive sessions: *sessions*%0A%0AIncome%0AToday: ₱*daily*%0AMonth: ₱*monthly*%0AYear: ₱*yearly*%0AAll-time: ₱*total*'
+DEFAULT_TPL_CMD_HOTSPOTSTATS='Hotspot: *running*%0AActive sessions: *sessions*%0A%0AIncome%0AToday: *currency**daily*%0AMonth: *currency**monthly*%0AYear: *currency**yearly*%0AAll-time: *currency**total*'
 DEFAULT_TPL_CMD_ACTIVEUSERS_EMPTY='No active users right now.'
 DEFAULT_TPL_CMD_USERS_EMPTY='No active or paused users right now.'
 DEFAULT_TPL_CMD_KICK_USAGE='Usage: /kick <mac>%0AExample: /kick aa:bb:cc:dd:ee:ff%0ASee /activeusers for a list of connected MACs.'
@@ -94,6 +102,11 @@ TPL_SESSION_EXPIRED="${TPL_SESSION_EXPIRED:-$DEFAULT_TPL_SESSION_EXPIRED}"
 TPL_SESSION_PAUSED="${TPL_SESSION_PAUSED:-$DEFAULT_TPL_SESSION_PAUSED}"
 TPL_SESSION_RESUMED="${TPL_SESSION_RESUMED:-$DEFAULT_TPL_SESSION_RESUMED}"
 TPL_VOUCHER_REDEEMED="${TPL_VOUCHER_REDEEMED:-$DEFAULT_TPL_VOUCHER_REDEEMED}"
+TPL_DATA_NEW_SALE="${TPL_DATA_NEW_SALE:-$DEFAULT_TPL_DATA_NEW_SALE}"
+TPL_DATA_SESSION_EXPIRED="${TPL_DATA_SESSION_EXPIRED:-$DEFAULT_TPL_DATA_SESSION_EXPIRED}"
+TPL_DATA_SESSION_PAUSED="${TPL_DATA_SESSION_PAUSED:-$DEFAULT_TPL_DATA_SESSION_PAUSED}"
+TPL_DATA_SESSION_RESUMED="${TPL_DATA_SESSION_RESUMED:-$DEFAULT_TPL_DATA_SESSION_RESUMED}"
+TPL_DATA_VOUCHER_REDEEMED="${TPL_DATA_VOUCHER_REDEEMED:-$DEFAULT_TPL_DATA_VOUCHER_REDEEMED}"
 TPL_DAILY_REPORT="${TPL_DAILY_REPORT:-$DEFAULT_TPL_DAILY_REPORT}"
 TPL_MONTHLY_REPORT="${TPL_MONTHLY_REPORT:-$DEFAULT_TPL_MONTHLY_REPORT}"
 TPL_YEARLY_REPORT="${TPL_YEARLY_REPORT:-$DEFAULT_TPL_YEARLY_REPORT}"
@@ -118,6 +131,19 @@ TPL_CMD_BADMAC="${TPL_CMD_BADMAC:-$DEFAULT_TPL_CMD_BADMAC}"
 TPL_CMD_BADMINUTES="${TPL_CMD_BADMINUTES:-$DEFAULT_TPL_CMD_BADMINUTES}"
 TPL_CMD_UNKNOWN="${TPL_CMD_UNKNOWN:-$DEFAULT_TPL_CMD_UNKNOWN}"
 TPL_CMD_UNAUTHORIZED="${TPL_CMD_UNAUTHORIZED:-$DEFAULT_TPL_CMD_UNAUTHORIZED}"
+
+# ── Currency symbol (the universal *currency* token) ─────────────────────────
+# First line of hotspot_data/portal_currency (www2 > Hotspot > Portal > Branding),
+# the peso sign when the file is missing or empty. The default templates use it
+# as *currency**amount*; a template you saved earlier keeps the sign it was
+# written with until you reset it or put *currency* in.
+currency_symbol() {
+    local _c=""
+    [ -f "${HDATA:-/lmepisowifi/hotspot_data}/portal_currency" ] \
+        && _c=$($BB head -n1 "${HDATA:-/lmepisowifi/hotspot_data}/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
+    [ -n "$_c" ] || _c="₱"
+    printf '%s' "$_c"
+}
 
 # ── Live system stats (used by the universal *ramusage* / *cpuusage* tokens) ──
 # RAM: matches busybox top's own "used" calc (total - free - buffers - cached),
@@ -164,6 +190,7 @@ get_cpu_usage_pct() {
 # regex, so values are never mis-interpreted), then converts literal %0A
 # sequences to real newlines. Tokens with no matching value are left as-is.
 #
+# *currency* (the currency symbol, the peso sign unless changed),
 # *ramusage* (actual RAM used, e.g. "128 MB") and *cpuusage* (percentage,
 # e.g. "8%" — the "%" is already included, don't add your own or it can
 # break the Discord/Telegram send) are available in EVERY template
@@ -173,6 +200,7 @@ tpl_render() {
     local _t="$1"; shift
     case "$_t" in *'*ramusage*'*) set -- "$@" ramusage "$(get_ram_usage_mb) MB" ;; esac
     case "$_t" in *'*cpuusage*'*) set -- "$@" cpuusage "$(get_cpu_usage_pct)%" ;; esac
+    case "$_t" in *'*currency*'*) set -- "$@" currency "$(currency_symbol)" ;; esac
     while [ "$#" -ge 2 ]; do
         _t=$($BB awk -v t="$_t" -v ph="*$1*" -v val="$2" '
             BEGIN {

@@ -510,13 +510,13 @@
     }
 
     // WPS on/off restarts that radio; wscd comes up a few seconds later.
-    function toggleWps() {
+    async function toggleWps() {
         var b = cur, x = findBand(b);
         if (!x || !x.present || busy) return;
         var want = !x.enabled;
         var msg = (want ? 'Turn WPS on for ' : 'Turn WPS off for ') + bandName(b) +
                   '?\n\nThis restarts the ' + bandName(b) + ' radio, so devices on it will disconnect for a few seconds.';
-        if (!window.confirm(msg)) return;
+        if (!(await lmeConfirm(msg, {title:'Restart radio', okText:'Continue'}))) return;
         busy = true;
         showOverlay('Applying — restarting the ' + bandName(b) + ' radio…');
         post('set_enabled', { band: b, enabled: want ? 1 : 0 }).then(function (r) {
@@ -551,11 +551,11 @@
         });
     }
 
-    function savePin() {
+    async function savePin() {
         var v = $('router-pin').value.replace(/\D/g, '');
         if (!pinValid(v)) { notify('warning', 'Invalid PIN: 4 digits, or 8 digits with a valid checksum'); return; }
         if (ST && v === ST.pin) { notify('info', 'That is already the AP Pin'); return; }
-        if (!window.confirm('Save this PIN?\n\nThis restarts the current wlan band that has WPS on, so connected devices will disconnect for a few seconds.')) return;
+        if (!(await lmeConfirm('Save this PIN?\n\nThis restarts the current wlan band that has WPS on, so connected devices will disconnect for a few seconds.', {title:'Save WPS PIN', okText:'Save'}))) return;
         if (busy) return;
         busy = true;
         showOverlay('Saving PIN & Restarting wlan');

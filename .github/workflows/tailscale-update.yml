@@ -1,0 +1,253 @@
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+# ---------------------------------------------------------------------------
+
+name: tailscale-update
+# Watches upstream Tailscale for a newer STABLE release (even minor version,
+# no -pre/-rc suffix: v1.104.7, v1.106.4 ...). When there is one it builds the
+# daemon and CLI for the ONT, UPX-packs them, and opens a pull request that
+# replaces tailscale/tailscaled-small + tailscale/tailscale-small.
+#
+# It never tags a release and never pushes to main. Merge the PR, then push a
+# v* tag as usual: release.yml sees that tailscale/ changed and publishes a new
+# Tailscale module by itself. Devices only get the new binaries after that.
+#
+# The build recipe below mirrors the binaries already in the repo (read from
+# their embedded Go build info): linux/mips, GOMIPS=softfloat, the ts_omit_*
+# tags on the daemon, no tags on the CLI, -trimpath, -ldflags="-s -w", then
+# `upx --best --lzma`. The -s -w matters: UPX also packs the symbol table and
+# DWARF sections, so an unstripped build ends up ~2.3x bigger when packed.
+on:
+  schedule:
+    - cron: "23 3 * * *"          # every day, 03:23 UTC
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Build this release (e.g. v1.106.4) instead of the newest stable one"
+        required: false
+        type: string
+      force:
+        description: "Build and open the PR even if tailscale/UPSTREAM_VERSION is already at (or above) that version"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write         # push the auto/tailscale-<version> branch
+  pull-requests: write    # open the pull request
+
+concurrency:
+  group: tailscale-update
+  cancel-in-progress: false
+
+env:
+  # ---- build recipe (edit here) --------------------------------------------
+  # Daemon build tags. NOTE: ts_omit_gcp no longer exists upstream (as of
+  # v1.106 the feature list has aws, bird, cloud, kube, tap ...); Go ignores
+  # unknown tags, so it is harmless, but it does nothing.
+  TS_TAGS: ts_omit_aws,ts_omit_bird,ts_omit_kube,ts_omit_tap,ts_omit_gcp
+  # Fail the run (no PR) if a PACKED binary grows past these. Today's packed
+  # sizes are 6,240,044 (daemon) and 5,135,372 (CLI); these allow ~15% growth.
+  # Raise them only after checking how much flash the ONT has left.
+  MAX_DAEMON_BYTES: "7200000"
+  MAX_CLI_BYTES: "5900000"
+  # UPX release used for packing, pinned by sha256 of the tarball.
+  UPX_VERSION: "5.2.0"
+  UPX_SHA256: "3db5d3294707439db97866feab8d75d800f028f48481a40547411824da4288a1"
+
+jobs:
+  update:
+    if: github.repository == 'lmepisowifi/tmwim2-2050-g40'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: main
+
+      - name: Look for a newer stable Tailscale release
+        id: find
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          UP=https://github.com/tailscale/tailscale.git
+          CUR=$(tr -d '[:space:]' < tailscale/UPSTREAM_VERSION)
+
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            TAG="v${INPUT_VERSION#v}"
+            [[ "$TAG" =~ ^v1\.[0-9]+\.[0-9]+$ ]] || {
+              echo "::error::'$INPUT_VERSION' is not a release version like v1.106.4"; exit 1; }
+          else
+            # Tailscale's own convention: even minor = stable track; odd minor
+            # (tagged -pre) = unstable. Tags with any suffix are skipped.
+            TAG=$(git ls-remote --tags --refs "$UP" 'refs/tags/v1.*' \
+                  | sed 's#.*refs/tags/##' \
+                  | grep -E '^v1\.[0-9]*[02468]\.[0-9]+$' | sort -V | tail -n1 || true)
+            [ -n "$TAG" ] || { echo "::error::no stable Tailscale tag found upstream"; exit 1; }
+          fi
+          NEW="${TAG#v}"
+
+          # The commit the tag points at (annotated tags are peeled). It is
+          # pinned here so the build below cannot pick up a moved tag.
+          SHA=$(git ls-remote "$UP" "refs/tags/$TAG^{}" | cut -f1)
+          [ -n "$SHA" ] || SHA=$(git ls-remote "$UP" "refs/tags/$TAG" | cut -f1)
+          [ -n "$SHA" ] || { echo "::error::tag $TAG not found upstream"; exit 1; }
+
+          build=false
+          if [ "${INPUT_FORCE:-}" = "true" ]; then
+            build=true;  why="forced: $CUR -> $NEW"
+          elif [ "$NEW" = "$CUR" ]; then
+            why="already on $CUR"
+          elif [ "$(printf '%s\n%s\n' "$CUR" "$NEW" | sort -V | tail -n1)" = "$CUR" ]; then
+            why="repo has $CUR, which is newer than $NEW - never downgrading"
+          elif git ls-remote --exit-code --heads origin "auto/tailscale-$NEW" >/dev/null 2>&1; then
+            why="branch auto/tailscale-$NEW already exists (PR open, or closed without merging)"
+          else
+            build=true;  why="$CUR -> $NEW"
+          fi
+
+          {
+            echo "build=$build"
+            echo "tag=$TAG"
+            echo "version=$NEW"
+            echo "sha=$SHA"
+            echo "current=$CUR"
+          } >> "$GITHUB_OUTPUT"
+          echo "newest stable: $TAG ($SHA); repo: $CUR; build=$build ($why)"
+          echo "### Tailscale update check" >> "$GITHUB_STEP_SUMMARY"
+          echo "Newest stable: **$TAG** · repo has **$CUR** · build: **$build** ($why)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch the Tailscale source at that exact commit
+        if: steps.find.outputs.build == 'true'
+        env:
+          TAG: ${{ steps.find.outputs.tag }}
+          SHA: ${{ steps.find.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 -c advice.detachedHead=false --branch "$TAG" \
+            https://github.com/tailscale/tailscale.git ts-src
+          GOT=$(git -C ts-src rev-parse HEAD)
+          [ "$GOT" = "$SHA" ] || { echo "::error::tag $TAG moved while the job ran ($GOT != $SHA)"; exit 1; }
+          # Optional local patches, applied in name order. Keep them in
+          # .github/tailscale-patches/ (NOT in tailscale/, which ships to devices).
+          shopt -s nullglob
+          for p in .github/tailscale-patches/*.patch; do
+            echo "applying $p"
+            git -C ts-src apply --check "$GITHUB_WORKSPACE/$p" || {
+              echo "::error::$p does not apply to $TAG - update the patch"; exit 1; }
+            git -C ts-src apply "$GITHUB_WORKSPACE/$p"
+          done
+
+      - name: Set up Go (version taken from that release's go.mod)
+        if: steps.find.outputs.build == 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: ts-src/go.mod
+          cache: false
+
+      - name: Build daemon and CLI (linux/mips, soft-float)
+        if: steps.find.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          go version
+          mkdir -p out
+          cd ts-src
+          export GOOS=linux GOARCH=mips GOMIPS=softfloat CGO_ENABLED=0
+          go build -trimpath -ldflags="-s -w" -tags "$TS_TAGS" -o ../out/tailscaled-small ./cmd/tailscaled
+          go build -trimpath -ldflags="-s -w"                  -o ../out/tailscale-small  ./cmd/tailscale
+          cd ..
+          for f in tailscaled-small tailscale-small; do
+            echo "== $f (unpacked: $(stat -c %s out/$f) bytes)"
+            go version -m "out/$f" | grep -E "^\s*(path|mod|build\s+(GOARCH|GOMIPS|GOOS|CGO_ENABLED|-tags))" || true
+            go version -m "out/$f" | grep -q $'build\tGOARCH=mips'        || { echo "::error::$f is not GOARCH=mips"; exit 1; }
+            go version -m "out/$f" | grep -q $'build\tGOMIPS=softfloat'   || { echo "::error::$f is not GOMIPS=softfloat"; exit 1; }
+          done
+
+      - name: Pack with UPX (pinned, checksum-verified)
+        if: steps.find.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o upx.tar.xz \
+            "https://github.com/upx/upx/releases/download/v${UPX_VERSION}/upx-${UPX_VERSION}-amd64_linux.tar.xz"
+          echo "${UPX_SHA256}  upx.tar.xz" | sha256sum -c -
+          tar -xJf upx.tar.xz
+          UPX="$PWD/upx-${UPX_VERSION}-amd64_linux/upx"
+          "$UPX" --best --lzma -q out/tailscaled-small out/tailscale-small
+          "$UPX" -t out/tailscaled-small out/tailscale-small
+          D=$(stat -c %s out/tailscaled-small); C=$(stat -c %s out/tailscale-small)
+          echo "packed: tailscaled-small $D bytes (limit $MAX_DAEMON_BYTES), tailscale-small $C bytes (limit $MAX_CLI_BYTES)"
+          [ "$D" -le "$MAX_DAEMON_BYTES" ] || { echo "::error::tailscaled-small is $D bytes, over the $MAX_DAEMON_BYTES limit"; exit 1; }
+          [ "$C" -le "$MAX_CLI_BYTES" ]    || { echo "::error::tailscale-small is $C bytes, over the $MAX_CLI_BYTES limit"; exit 1; }
+
+      - name: Commit to a branch and open a pull request
+        if: steps.find.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.find.outputs.tag }}
+          NEW: ${{ steps.find.outputs.version }}
+          SHA: ${{ steps.find.outputs.sha }}
+          CUR: ${{ steps.find.outputs.current }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          BR="auto/tailscale-$NEW"
+          D=$(stat -c %s out/tailscaled-small); C=$(stat -c %s out/tailscale-small)
+          DS=$(sha256sum out/tailscaled-small | cut -d' ' -f1)
+          CS=$(sha256sum out/tailscale-small  | cut -d' ' -f1)
+          GOV=$(go version | awk '{print $3}')
+          shopt -s nullglob
+          PATCHES=$(for p in .github/tailscale-patches/*.patch; do basename "$p"; done | paste -sd, -)
+          [ -n "$PATCHES" ] || PATCHES=none
+
+          # cp onto the existing files keeps their current file mode.
+          cp out/tailscaled-small tailscale/tailscaled-small
+          cp out/tailscale-small  tailscale/tailscale-small
+          echo "$NEW" > tailscale/UPSTREAM_VERSION
+          cat > tailscale/BUILDINFO <<EOF
+          upstream=https://github.com/tailscale/tailscale
+          tag=$TAG
+          commit=$SHA
+          go=$GOV
+          target=linux/mips GOMIPS=softfloat CGO_ENABLED=0 -trimpath
+          ldflags=-s -w
+          daemon_tags=$TS_TAGS
+          upx=$UPX_VERSION --best --lzma
+          patches=$PATCHES
+          tailscaled-small.sha256=$DS
+          tailscale-small.sha256=$CS
+          EOF
+
+          cat > pr-body.md <<EOF
+          Automated update of the bundled Tailscale from **$CUR** to **$NEW** (stable track).
+
+          - Upstream release: https://github.com/tailscale/tailscale/releases/tag/$TAG
+          - Upstream commit: $SHA
+          - Built with $GOV for linux/mips (soft-float), then UPX $UPX_VERSION (--best --lzma)
+          - Local patches applied: $PATCHES
+          - tailscaled-small: $D bytes (limit $MAX_DAEMON_BYTES), sha256 $DS
+          - tailscale-small: $C bytes (limit $MAX_CLI_BYTES), sha256 $CS
+
+          **Before merging:** these binaries were built in CI and have not been run on an ONT. Copy them to a test device and check that tailscaled starts, logs in and that subnet routes / Tailscale SSH still work.
+
+          Merging does not publish anything. Push a v* tag afterwards; release.yml notices that tailscale/ changed and publishes a new Tailscale module.
+          EOF
+
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BR"
+          git add tailscale/tailscaled-small tailscale/tailscale-small tailscale/UPSTREAM_VERSION tailscale/BUILDINFO
+          git commit -m "tailscale: update to $NEW (stable)"
+          if [ "${FORCE:-}" = "true" ]; then git push --force origin "$BR"; else git push origin "$BR"; fi
+
+          if [ "$(gh pr list --head "$BR" --state open --json number --jq length)" != "0" ]; then
+            echo "A pull request for $BR is already open; branch updated."
+          elif gh pr create --base main --head "$BR" \
+                 --title "tailscale: update to $NEW (stable)" --body-file pr-body.md; then
+            :
+          else
+            echo "::warning::Could not open the pull request (enable Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests'). The branch $BR was pushed: open the PR from it by hand."
+          fi

@@ -31,6 +31,116 @@ HOTSPOT_BR="br1"
 # Free WiFi claim eligibility - see freewifi.sh.
 [ -f /lmepisowifi/hotspot/freewifi.sh ] && . /lmepisowifi/hotspot/freewifi.sh
 
+# ---- Data-based rates (spec DATA_RATES_SPEC.md 2.0, 2.1, 8.6; issue #24 T2) --------------------------------
+# Gating (2.0 rule 2): with no data rate AND no row for this MAC in DATA_FILE or DATA_ACTIVE_FILE, DATA_JSON stays empty and every reply is
+# byte-identical to the time-only one. In that case the code below forks nothing: shell builtins and two [ -f ] tests (A-17, poll cost).
+# Read-only, no DATA_LOCK (2.0 rule 6): both files are replaced by tmp-and-mv, and every mode transition holds _lock, which is held here.
+# Never reads iptables or tc (A-31): data_remaining is the meter's last stored value, at most one meter interval old.
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+
+# Same test as lmehspt.sh's _rates_have_peso: a rate list is "enabled" when at least one token has pesos > 0 (GOAL.md 2).
+_st_rates_on() {
+    local _rt _rp
+    for _rt in $1; do
+        _rp=${_rt%%:*}
+        case "$_rp" in ''|*[!0-9.]*) continue ;; esac
+        case "$_rp" in *[1-9]*) return 0 ;; esac
+    done
+    return 1
+}
+
+# Sets DATA_ON, TIME_ON, DATA_ANY and this MAC's rows DACT_ROW (DATA_ACTIVE_FILE: MAC CID UL DL REMAIN EXP DEADLINE START) and DROW
+# (DATA_FILE: MAC REMAIN TOTAL LASTMODE). Call it with _lock held.
+_st_data_prep() {
+    DATA_ON=0; TIME_ON=0; DATA_ANY=0; DACT_ROW=""; DROW=""; _D_PEEKED=0
+    D_REMAIN=0; D_TOTAL=0; D_USED=0; D_EXP=0; D_DL=0; D_LM=time
+    DATA_JSON=""
+    _st_rates_on "$DATA_RATES" && DATA_ON=1
+    [ -f "$DATA_ACTIVE_FILE" ] && DACT_ROW=$($BB grep "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null)
+    [ -f "$DATA_FILE" ] && DROW=$($BB grep "^$CLIENT_MAC " "$DATA_FILE" 2>/dev/null)
+    if [ "$DATA_ON" = 1 ] || [ -n "$DACT_ROW" ] || [ -n "$DROW" ]; then
+        DATA_ANY=1
+        _st_rates_on "$COIN_RATES" && TIME_ON=1
+    fi
+}
+
+# This MAC's data numbers (bytes, integers, awk %.0f: 2.0 rule 3) into D_REMAIN D_TOTAL D_USED D_EXP D_DL D_LM. Running: REMAIN from the active
+# row (A-31), TOTAL from DATA_FILE. Paused: both from DATA_FILE, net of the chunk that would forfeit now (rvd_peek, which writes nothing).
+# Only called when the MAC has a data row. Idempotent.
+_st_data_peek() {
+    [ "$_D_PEEKED" = 1 ] && return 0
+    _D_PEEKED=1
+    local _r=0 _t=0 _f=0 _x _lm=time _up
+    read -r _up _x < /proc/uptime; _up=${_up%%.*}
+    RVD_EXP=0; RVD_DEADLINE_REL=0; RVD_FORFEITABLE=0
+    type rvd_peek >/dev/null 2>&1 && rvd_peek "$CLIENT_MAC" "$_up"
+    if [ -n "$DACT_ROW" ]; then
+        read -r _x _x _x _x _r _x <<EOT
+$DACT_ROW
+EOT
+        if [ -n "$DROW" ]; then
+            read -r _x _x _t _lm <<EOT
+$DROW
+EOT
+        else
+            _t=$_r
+        fi
+    else
+        read -r _x _r _t _lm <<EOT
+$DROW
+EOT
+        _f="${RVD_FORFEITABLE:-0}"
+    fi
+    case "$_r" in ''|*[!0-9]*) _r=0 ;; esac
+    case "$_t" in ''|*[!0-9]*) _t=$_r ;; esac
+    case "$_f" in ''|*[!0-9]*) _f=0 ;; esac
+    case "$_lm" in data|time) ;; *) _lm=time ;; esac
+    D_LM=$_lm
+    set -- $($BB awk -v r="$_r" -v t="$_t" -v f="$_f" -v e="${RVD_EXP:-0}" -v d="${RVD_DEADLINE_REL:-0}" 'BEGIN {
+        r += 0; t += 0; f += 0; e += 0; d += 0
+        r -= f; if (r < 0) r = 0
+        t -= f; if (t < 0) t = 0; if (t < r) t = r
+        if (e > r) e = r
+        if (e < 0) e = 0
+        if (d < 0) d = 0
+        u = t - r; if (u < 0) u = 0
+        printf "%.0f %.0f %.0f %.0f %.0f", r, t, u, e, d }')
+    D_REMAIN=${1:-0}; D_TOTAL=${2:-0}; D_USED=${3:-0}; D_EXP=${4:-0}; D_DL=${5:-0}
+}
+
+# Usable data: the net remaining is > 0 (spec 2.1 definitions).
+_st_data_usable() { case "$D_REMAIN" in ''|0) return 1 ;; esac; return 0; }
+
+# Builds DATA_JSON, the one variable every reply appends just before its closing brace (8.6 rule 8). $1 = the reply shape:
+#   time (a time session is live) | data (a data session is live) | paused | none (nothing running and nothing to resume).
+# For paused, _T_USABLE (1 = the netted paused time balance is > 0) must be set by the caller. Empty when DATA_ANY is 0.
+_st_data_json() {
+    DATA_JSON=""
+    [ "$DATA_ANY" = 1 ] || return 0
+    local _tb=false _db=false _rm
+    [ "$TIME_ON" = 1 ] && _tb=true
+    [ "$DATA_ON" = 1 ] && _db=true
+    DATA_JSON=",\"time_enabled\":$_tb,\"data_enabled\":$_db"
+    [ -n "$DACT_ROW$DROW" ] && _st_data_peek
+    case "$1" in
+        time) DATA_JSON="$DATA_JSON,\"mode\":\"time\"" ;;
+        data) DATA_JSON="$DATA_JSON,\"mode\":\"data\"" ;;
+        paused)
+            # Part 1, 1.2 rule 6: LASTMODE if usable, else the other mode if usable. A MAC without a data row resumes in time.
+            _rm=$D_LM
+            if [ "$_rm" = data ] && _st_data_usable; then :
+            elif [ "$_rm" = time ] && [ "${_T_USABLE:-0}" = 1 ]; then :
+            elif [ "${_T_USABLE:-0}" = 1 ]; then _rm=time
+            elif _st_data_usable; then _rm=data
+            fi
+            DATA_JSON="$DATA_JSON,\"resume_mode\":\"$_rm\"" ;;
+        *) return 0 ;;
+    esac
+    [ -n "$DACT_ROW$DROW" ] || return 0
+    DATA_JSON="$DATA_JSON,\"data_remaining\":$D_REMAIN,\"data_total\":$D_TOTAL,\"data_used\":$D_USED,\"data_expiring_remaining\":$D_EXP,\"data_expiring_deadline_secs\":$D_DL"
+}
+
 # Admin-configured (see hotspot.cgi's config_set / RELOAD_AFTER_TIME_ADDED_ENABLED).
 # Surfaced on every status poll, logged-in or not, so index.html has it
 # cached before the coin-complete/resume codepaths that actually act on it.
@@ -150,6 +260,7 @@ fi
 # -----------------------------------------------------------------
 
 _lock
+_st_data_prep
 SESSION=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
 
 if [ -n "$SESSION" ]; then
@@ -177,7 +288,8 @@ if [ -n "$SESSION" ]; then
             [ "$RV_DEADLINE_SECS" -lt 0 ] && RV_DEADLINE_SECS=0
         fi
 
-        $BB echo "{\"logged_in\":true,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"remaining\":$REMAINING,\"total\":$TOTAL,\"used\":$USED,\"reload_after_time_added\":$RELOAD_BOOL,\"expiring_remaining\":${RV_REMAIN:-0},\"expiring_deadline_secs\":${RV_DEADLINE_SECS:-0},${CONN_JSON}${AVAIL_JSON}}"
+        _st_data_json time
+        $BB echo "{\"logged_in\":true,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"remaining\":$REMAINING,\"total\":$TOTAL,\"used\":$USED,\"reload_after_time_added\":$RELOAD_BOOL,\"expiring_remaining\":${RV_REMAIN:-0},\"expiring_deadline_secs\":${RV_DEADLINE_SECS:-0},${CONN_JSON}${AVAIL_JSON}${DATA_JSON}}"
         _unlock
         exit 0
     fi
@@ -209,6 +321,32 @@ if [ -n "$PAUSED" ]; then
         RV_DEADLINE_SECS=$(( RV_DEADLINE - _RV_NOW ))
         [ "$RV_DEADLINE_SECS" -lt 0 ] && RV_DEADLINE_SECS=0
     fi
+else
+    # No paused time row: the time keys are 0 (data-only shapes, spec 2.1).
+    REMAINING=0; TOTAL=0; RV_REMAIN=0; RV_DEADLINE=0; RV_DEADLINE_SECS=0
+fi
+
+# Usable time = the paused balance after netting the forfeitable chunk is > 0 (spec 2.1). Only the data shapes below read this.
+_T_USABLE=0
+case "$REMAINING" in ''|0|*[!0-9]*) ;; *) _T_USABLE=1 ;; esac
+
+# A data session is live (spec 2.1 shape 2): the time numbers are the FROZEN time balance, not a countdown (A-32); the portal reads `mode`
+# and picks remaining or data_remaining. Only reachable when DATA_ACTIVE_FILE has this MAC's row, so a time-only install never gets here.
+if [ -n "$DACT_ROW" ]; then
+    USED=$(( TOTAL - REMAINING )); [ "$USED" -lt 0 ] && USED=0
+    _st_data_json data
+    $BB echo "{\"logged_in\":true,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"remaining\":$REMAINING,\"total\":$TOTAL,\"used\":$USED,\"reload_after_time_added\":$RELOAD_BOOL,\"expiring_remaining\":${RV_REMAIN:-0},\"expiring_deadline_secs\":${RV_DEADLINE_SECS:-0},${CONN_JSON}${AVAIL_JSON}${DATA_JSON}}"
+    _unlock
+    exit 0
+fi
+
+# Paused: a paused time row (as today), or a usable paused data balance (spec 2.1 shape 3; has_paused is true if either type is usable).
+_DP=0
+if [ "$DATA_ANY" = 1 ] && [ -n "$DROW" ]; then
+    _st_data_peek
+    _st_data_usable && _DP=1
+fi
+if [ -n "$PAUSED" ] || [ "$_DP" = 1 ]; then
     # AUTO_RESUME_ENABLED comes from coin_config.env (sourced above). When
     # on, index.html fires the same resume=1 request the "Resume Time"
     # button sends, on this same status poll — no tap needed. login.sh
@@ -226,11 +364,14 @@ if [ -n "$PAUSED" ]; then
     # pause_session() and cleared by every manual-pause/resume/removal
     # code path — see that file's AUTO_PAUSED_FILE comment.
     AR_BOOL="false"
-    if [ "${AUTO_RESUME_ENABLED:-0}" = "1" ] && [ "${AUTO_PAUSE_ENABLED:-1}" = "1" ]; then
+    if [ "${AUTO_RESUME_ENABLED:-0}" = "1" ] && [ "${AUTO_PAUSE_ENABLED:-1}" = "1" ] && [ -n "$PAUSED" ]; then
         [ -f "$AUTO_PAUSED_FILE" ] && $BB grep -qx "$CLIENT_MAC" "$AUTO_PAUSED_FILE" 2>/dev/null && AR_BOOL="true"
     fi
-    $BB echo "{\"logged_in\":false,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"has_paused\":true,\"remaining\":$REMAINING,\"total\":$TOTAL,\"auto_resume\":$AR_BOOL,\"reload_after_time_added\":$RELOAD_BOOL,\"expiring_remaining\":${RV_REMAIN:-0},\"expiring_deadline_secs\":${RV_DEADLINE_SECS:-0},${CONN_JSON}${AVAIL_JSON}${FREE_JSON}}"
+    _st_data_json paused
+    $BB echo "{\"logged_in\":false,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"has_paused\":true,\"remaining\":$REMAINING,\"total\":$TOTAL,\"auto_resume\":$AR_BOOL,\"reload_after_time_added\":$RELOAD_BOOL,\"expiring_remaining\":${RV_REMAIN:-0},\"expiring_deadline_secs\":${RV_DEADLINE_SECS:-0},${CONN_JSON}${AVAIL_JSON}${FREE_JSON}${DATA_JSON}}"
 else
-    $BB echo "{\"logged_in\":false,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"reload_after_time_added\":$RELOAD_BOOL,${CONN_JSON}${AVAIL_JSON}${FREE_JSON}}"
+    # Nothing running, nothing usable to resume: today's reply plus the two enabled flags (spec 2.1 shape 4).
+    _st_data_json none
+    $BB echo "{\"logged_in\":false,\"mac\":\"$CLIENT_MAC\",\"ip\":\"$CLIENT_IP\",\"reload_after_time_added\":$RELOAD_BOOL,${CONN_JSON}${AVAIL_JSON}${FREE_JSON}${DATA_JSON}}"
 fi
 _unlock

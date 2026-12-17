@@ -401,7 +401,10 @@ html body .btn {
 }
 html body .btn:focus { box-shadow: var(--focus-shadow) !important; outline: none; }
 
-/* the WiFi Rates / Pause (Resume) / Insert Coin stack: centred, rates on top */
+/* the WiFi Rates / Free WiFi / Insert Coin / Pause (Resume) stack: centred,
+   rates on top, Free WiFi directly below it, Pause (Resume) last. The Time /
+   Data dropdown is part of Pause (Resume), see below; .split-btn is the group
+   that holds both. */
 html body #v-login > .d-flex.flex-column.gap-2,
 html body #v-status > .d-flex.flex-column.gap-2 {
   align-items: center;
@@ -409,12 +412,15 @@ html body #v-status > .d-flex.flex-column.gap-2 {
 }
 html body #btn-rates-login,
 html body #btn-rates-status          { order: 1; }
-html body #btn-pause,
-html body #btn-resume                { order: 2; }
+html body #btn-free-login            { order: 2; }
 html body #btn-coin-login,
 html body #btn-coin-status           { order: 3; }
+html body .split-btn                 { order: 4; width: 280px; max-width: 100%; }
 html body #v-login .d-flex .btn,
 html body #v-status .d-flex .btn     { width: 280px; max-width: 100%; }
+/* inside the group the button shares the row with the dropdown */
+html body #v-login .d-flex .split-btn .btn,
+html body #v-status .d-flex .split-btn .btn { width: auto; max-width: none; }
 
 /* Button icons (banknote, pause bars, wifi mark).
    They are an EMPTY inline-block with an explicit em size and the SVG as its
@@ -470,6 +476,44 @@ html body #btn-resume:hover {
   background: #218838 !important;
   border-color: #1e7e34 !important;
   color: #fff !important;
+}
+
+/* The Time / Data dropdown, merged into the right end of Pause (Resume): it
+   takes the button's colours (yellow beside Pause, green beside Resume), keeps
+   the button's type and is divided from the label by a thin line. */
+html body .split-btn .mode-select {
+  font-size: 1.1rem !important;
+  font-weight: 400 !important;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-transform: uppercase;
+  padding: 0 2rem 0 .9rem !important;
+}
+html body #btn-pause ~ .mode-wrap {
+  background: #ffc107;
+  border-color: #ffc107;
+  border-left-color: rgba(33, 37, 41, .35);
+  color: #212529;
+  border-radius: 0 .3rem .3rem 0;
+}
+html body #btn-pause ~ .mode-wrap:hover {
+  background: #e0a800;
+  border-color: #d39e00;
+  border-left-color: rgba(33, 37, 41, .35);
+  color: #212529;
+}
+html body #btn-resume ~ .mode-wrap {
+  background: #28a745;
+  border-color: #28a745;
+  border-left-color: rgba(255, 255, 255, .55);
+  color: #fff;
+  border-radius: 0 .3rem .3rem 0;
+}
+html body #btn-resume ~ .mode-wrap:hover {
+  background: #218838;
+  border-color: #1e7e34;
+  border-left-color: rgba(255, 255, 255, .55);
+  color: #fff;
 }
 
 /* WiFi Rates: the small outlined chip with a green wifi mark */
@@ -548,9 +592,11 @@ html body .rates-modal-title {
   text-transform: none;
 }
 html body .rates-modal-close { font-size: 26px; }
-html body .rates-row,
 html body .nodemcu-row { border-radius: .25rem; background: var(--bg-surface-hover); }
-html body .rates-row .rp { color: #007bff !important; }
+/* WiFi Rates (#32): a plain Bootstrap-style table; the tabs underline in blue */
+html body .rates-table-wrap { border-radius: .25rem; }
+html body .rates-table .rp { color: #007bff !important; }
+html body .rates-tab[aria-selected="true"] { border-bottom-color: #007bff; }
 html body .coin-display {
   border: 1px solid var(--border-color);
   border-radius: .25rem;

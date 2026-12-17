@@ -1065,7 +1065,7 @@
         // --------------------------------------------------------
         // Save global regulatory domain (HW_WLAN0/1_REG_DOMAIN — both radios)
         // --------------------------------------------------------
-        function saveRegDomain() {
+        async function saveRegDomain() {
             const sel = document.getElementById('regdomain-sel');
             const val = sel.value;
             if (!val) {
@@ -1073,9 +1073,9 @@
                 return;
             }
             const label = sel.options[sel.selectedIndex].textContent;
-            if (!confirm('Set the regulatory domain to ' + label + '?\n\n' +
+            if (!(await lmeConfirm('Set the regulatory domain to ' + label + '?\n\n' +
                          'WiFi restarts on the radio(s) whose domain changes, and the allowed channels ' +
-                         'and TX power follow the new domain. Use the domain that matches where this router operates.')) {
+                         'and TX power follow the new domain. Use the domain that matches where this router operates.', {title:'Regulatory domain', okText:'Apply'}))) {
                 return;
             }
             const body    = 'regdomain=' + encodeURIComponent(val);

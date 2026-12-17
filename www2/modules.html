@@ -20,16 +20,59 @@
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
         .field-hint { font-size:12px; color:var(--text-secondary); margin-top:4px; line-height:1.5; }
-        .mod-card { border:1px solid var(--border-color); border-radius:10px; background:var(--bg-surface);
-                    padding:16px 18px; margin-bottom:12px; }
-        .mod-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
-        .mod-name { font-size:16px; font-weight:700; display:flex; align-items:center; gap:8px; }
+
+        /* ── Tabs: Not installed / Installed ─────────────────────────────── */
+        /* Own classes on purpose: css/style.css styles the Bootstrap nav classes for the top navbar
+           (mostly with !important), which would draw this page's tabs as navbar items. */
+        .mod-tabs { display:flex; gap:4px; list-style:none; margin:0 0 16px; padding:0;
+                    border-bottom:1px solid var(--border-color); }
+        .mod-tab { display:flex; align-items:center; gap:8px; padding:10px 16px; margin:0 0 -1px;
+                   font-size:13px; font-weight:600; color:var(--text-secondary); background:none;
+                   border:0; border-bottom:2px solid transparent; cursor:pointer; }
+        .mod-tab:hover { color:var(--text-primary); }
+        .mod-tab.active { color:var(--text-primary); border-bottom-color:var(--accent-color); }
+        .mod-tab:focus-visible { outline:2px solid var(--accent-color); outline-offset:-2px; }
+        .mod-count { min-width:20px; padding:1px 7px; border-radius:10px; font-size:11px; font-weight:700;
+                     text-align:center; background:var(--lme-tint-2, rgba(255,255,255,.1)); color:var(--text-secondary); }
+        .mod-tab.active .mod-count { background:var(--accent-color); color:var(--accent-contrast, #111); }
+        .mod-empty { text-align:center; padding:28px 12px; font-size:13px; color:var(--text-secondary); }
+
+        /* ── Module cards ────────────────────────────────────────────────── */
+        .mod-card { display:flex; gap:14px; align-items:flex-start; border:1px solid var(--border-color);
+                    border-radius:10px; background:var(--bg-surface); padding:16px 18px; margin-bottom:12px; }
+        .mod-icon { width:44px; height:44px; flex-shrink:0; border-radius:10px; display:flex; align-items:center;
+                    justify-content:center; background:var(--bg-surface-hover); border:1px solid var(--border-color);
+                    color:var(--text-primary); }
+        .mod-icon svg { width:24px; height:24px; display:block; }
+        .mod-card.is-off .mod-icon { color:var(--text-secondary); }
+        .mod-main { flex:1; min-width:0; }
+        .mod-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px; }
+        .mod-name { font-size:16px; font-weight:700; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
         .mod-pill { display:inline-block; padding:2px 9px; border-radius:3px; font-size:11px; font-weight:700; }
         .mod-pill.on  { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
         .mod-pill.off { background:rgba(220,53,69,.18); color:var(--lme-danger, #e17e88); }
+        .mod-pill.upd { background:rgba(255,193,7,.18); color:var(--lme-warn, #ffca2c); }
         .mod-ver { font-size:12px; color:var(--text-secondary); font-family:monospace; }
         .mod-desc { font-size:13px; color:var(--text-primary); margin-top:10px; }
+        .mod-meta { font-size:12px; color:var(--text-secondary); margin-top:6px; }
         .mod-actions { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; }
+
+        /* ── Install / update / uninstall progress ───────────────────────── */
+        .mod-progress { margin-top:14px; }
+        .mod-progress .progress { height:8px; border-radius:4px; overflow:hidden;
+                                  --bs-progress-bg: var(--lme-tint-2, rgba(255,255,255,.1));
+                                  --bs-progress-bar-bg: var(--accent-color); }
+        .mod-progress .progress-bar { transition: width .4s ease; }
+        .mod-progress .progress-bar.indet { width:35% !important; transition:none;
+                                            animation: mod-slide 1.3s ease-in-out infinite; }
+        @keyframes mod-slide { 0% { margin-left:-35%; } 100% { margin-left:100%; } }
+        @media (prefers-reduced-motion: reduce) {
+            .mod-progress .progress-bar.indet { width:100% !important; opacity:.45; animation:none; }
+        }
+        .mod-prog-row { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; margin-top:6px;
+                        font-size:12px; color:var(--text-secondary); }
+        .mod-prog-nums { font-family:monospace; }
+
         /* toggle (same as ota.html) */
         .wlan-toggle { width:50px; height:28px; border-radius:14px; background:var(--lme-toggle-off, #555);
             position:relative; cursor:pointer; transition:background .25s; flex-shrink:0; user-select:none; }
@@ -42,21 +85,13 @@
 </head>
 <body>
 
-<div id="overlay">
-    <div id="overlay-blur"></div>
-    <div id="overlay-msg">
-        <div id="overlay-spinner"></div>
-        <span id="overlay-text"></span>
-    </div>
-</div>
-
 <script src="/js/nav.js?v=1.0.0"></script>
 
 <div class="container mt-4" style="max-width:720px;">
     <div class="card">
         <div class="card-header d-flex align-items-center justify-content-between">
             <span>Modules</span>
-            <button class="btn btn-sm btn-outline-secondary" onclick="loadModules()">Refresh</button>
+            <button class="btn btn-sm btn-outline-secondary" id="mod-refresh" onclick="loadModules()">Refresh</button>
         </div>
         <div class="card-body">
             <p class="field-hint" style="margin-bottom:16px;">
@@ -77,7 +112,21 @@
                     </span>
                 </span>
             </div>
-            <div id="mod-list"><div class="field-hint">Loading…</div></div>
+            <ul class="mod-tabs" id="mod-tabs" role="tablist" aria-label="Modules">
+                <li role="presentation">
+                    <button type="button" class="mod-tab" id="tab-available" role="tab" aria-controls="mod-list"
+                            aria-selected="false" onclick="setTab('available')">
+                        Not installed <span class="mod-count" id="cnt-available">0</span>
+                    </button>
+                </li>
+                <li role="presentation">
+                    <button type="button" class="mod-tab" id="tab-installed" role="tab" aria-controls="mod-list"
+                            aria-selected="false" onclick="setTab('installed')">
+                        Installed <span class="mod-count" id="cnt-installed">0</span>
+                    </button>
+                </li>
+            </ul>
+            <div id="mod-list" role="tabpanel"><div class="field-hint">Loading…</div></div>
         </div>
     </div>
 </div>
@@ -87,70 +136,178 @@
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3500, progressBar:true, closeButton:true };
-function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
-function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 function escHtml(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+function fmtBytes(n){
+    n = Number(n) || 0;
+    if (n < 1024) return Math.round(n) + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+    return (n / 1048576).toFixed(n < 10485760 ? 2 : 1) + ' MB';
+}
 
 var _modules = [];
-// Modules with an install/uninstall actively being watched by THIS tab right
-// now (keyed by id). Drives the disabled "Working…" button in render() and
-// stops a same-tab double-click from firing a second request before the
-// first one's response even comes back.
+var _tab = null;        // 'available' (= not installed) | 'installed'; picked on the first render
+var _listMsg = 'Loading…';   // shown instead of cards while there is nothing to list (loading / load failed)
+var _loadSeq = 0;       // newest loadModules() wins when several overlap
+// Modules with an install/update/uninstall being watched by THIS tab right
+// now (keyed by id). Drives the disabled "Working…" button + progress bar in
+// buildCard() and stops a same-tab double-click from firing a second request
+// before the first one's response even comes back.
 var _inFlight = {};
+// Latest progress per busy module: { verb, phase, done, total, t, speed }.
+// Kept here (not in the DOM) so a card that is not on screen — the person is
+// looking at the other tab — comes back at the right position when redrawn.
+var _prog = {};
+
+// ── Module icons ──────────────────────────────────────────────────────────
+// Inline SVG (stroke = currentColor, so they follow the light/dark theme). Inline rather than image
+// files because a module that is NOT installed has no files on the device yet, and the page must
+// look the same with no internet. A module without an entry here gets _ICON_DEFAULT.
+var _SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+              + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">';
+var _ICONS = {
+    // Wi-Fi arcs: the captive portal / coin-operated hotspot
+    hotspot:   _SVG_OPEN + '<path d="M2 8.3A15 15 0 0 1 22 8.3"/><path d="M5.3 12.1A10 10 0 0 1 18.7 12.1"/>'
+                         + '<path d="M8.6 15.8A5 5 0 0 1 15.4 15.8"/><circle cx="12" cy="19.5" r="1.1" fill="currentColor"/></svg>',
+    // Three linked nodes: a mesh VPN
+    tailscale: _SVG_OPEN + '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="18.5" cy="18" r="2.5"/>'
+                         + '<path d="M10.85 7.7 6.65 15.8M13.15 7.7l4.2 8.1M8 18h8"/></svg>'
+};
+var _ICON_DEFAULT = _SVG_OPEN + '<path d="M12 2.5l8.5 4.5v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2L12 11.6l8.2-4.4M12 11.6v9.9"/></svg>';
+function iconFor(id){ return Object.prototype.hasOwnProperty.call(_ICONS, id) ? _ICONS[id] : _ICON_DEFAULT; }
+
+// ── Tabs ──────────────────────────────────────────────────────────────────
+function modsFor(tab){
+    return _modules.filter(function(m){ return (tab === 'installed') === !!m.installed; });
+}
+function setTab(t){
+    _tab = (t === 'installed') ? 'installed' : 'available';
+    render();
+}
+function renderTabs(){
+    ['available', 'installed'].forEach(function(t){
+        var btn = document.getElementById('tab-' + t);
+        var on = (_tab === t);
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        btn.tabIndex = on ? 0 : -1;
+        document.getElementById('cnt-' + t).textContent = modsFor(t).length;
+    });
+}
+// Left / Right arrow keys move between the two tabs (standard tablist behaviour).
+function onTabKey(e){
+    var k = e.key || e.keyCode;
+    if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 37 || k === 39){
+        setTab(_tab === 'installed' ? 'available' : 'installed');
+        document.getElementById('tab-' + _tab).focus();
+        e.preventDefault();
+    }
+}
 
 // ── Module list ───────────────────────────────────────────────────────────
 function loadModules(){
-    var list = document.getElementById('mod-list');
-    list.innerHTML = '<div class="field-hint">Loading…</div>';
+    var btn = document.getElementById('mod-refresh');
+    var seq = ++_loadSeq;
+    // Keep what is already on screen while refreshing (the registry fetch can take a while without
+    // internet); only the very first load shows "Loading…".
+    if (!_modules.length){ _listMsg = 'Loading…'; render(); }
+    btn.disabled = true; btn.textContent = 'Refreshing…';
+    function fail(msg){
+        if (seq !== _loadSeq) return;
+        btn.disabled = false; btn.textContent = 'Refresh';
+        if (_modules.length) toastr.error(msg); else { _listMsg = msg; render(); }
+    }
     fetch('/cgi-bin/modules.cgi?action=list', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            if (!d.ok || !d.modules){ list.innerHTML = '<div class="field-hint">Failed to load modules.</div>'; return; }
-            _modules = d.modules;
+            if (seq !== _loadSeq) return;
+            if (!d.ok || !d.modules){ fail('Failed to load modules.'); return; }
+            btn.disabled = false; btn.textContent = 'Refresh';
+            _modules = d.modules; _listMsg = '';
             render();
             _modules.forEach(function(m){ resumeIfRunning(m.id); });
         })
-        .catch(function(){ list.innerHTML = '<div class="field-hint">Network error loading modules.</div>'; });
+        .catch(function(){ fail('Network error loading modules.'); });
+}
+
+function verLine(m, installed, hasUpd){
+    if (installed)
+        return (m.version ? 'v' + escHtml(m.version) : 'Installed')
+             + (hasUpd ? ' &rarr; v' + escHtml(m.available) : '');
+    return m.available ? 'v' + escHtml(m.available) + ' available' : '';
+}
+
+function buildCard(m){
+    var id = m.id;
+    var installed = !!m.installed;
+    var busy = !!_inFlight[id];
+    var hasUpd = installed && m.available && m.available !== m.version;
+    var sizeTxt = (Number(m.size) > 0) ? fmtBytes(m.size) : '';
+    var eid = escHtml(id);
+
+    var actions;
+    if (busy) {
+        actions = '<button class="btn btn-sm btn-outline-secondary" disabled>Working&hellip;</button>';
+    } else if (installed) {
+        actions = '<button class="btn btn-sm btn-outline-danger" onclick="doUninstall(\'' + eid + '\')">Uninstall</button>'
+                + (hasUpd
+                    ? '<button class="btn btn-sm btn-outline-primary" onclick="doInstall(\'' + eid + '\',true)">Update to v' + escHtml(m.available) + '</button>'
+                    : '');
+    } else {
+        actions = '<button class="btn btn-sm btn-outline-primary" onclick="doInstall(\'' + eid + '\',false)">Install from GitHub</button>';
+    }
+
+    var card = document.createElement('div');
+    card.className = 'mod-card' + (installed ? '' : ' is-off');
+    card.setAttribute('data-id', id);
+    card.innerHTML =
+        '<div class="mod-icon">' + iconFor(id) + '</div>'
+      + '<div class="mod-main">'
+      +   '<div class="mod-head">'
+      +     '<span class="mod-name">' + escHtml(m.name || id)
+      +       '<span class="mod-pill ' + (installed ? 'on' : 'off') + '">' + (installed ? 'Installed' : 'Not installed') + '</span>'
+      +       (hasUpd ? '<span class="mod-pill upd">Update available</span>' : '')
+      +     '</span>'
+      +     '<span class="mod-ver">' + verLine(m, installed, hasUpd) + '</span>'
+      +   '</div>'
+      +   (m.description ? '<div class="mod-desc">' + escHtml(m.description) + '</div>' : '')
+      +   ((sizeTxt && !installed) || (sizeTxt && hasUpd) ? '<div class="mod-meta">Download size: ' + sizeTxt + '</div>' : '')
+      +   (busy ? progHtml(id) : '')
+      +   '<div class="mod-actions">' + actions + '</div>'
+      + '</div>';
+    return card;
 }
 
 function render(){
+    // Pick the starting tab once the real list is in (not while it is still "Loading…", when every
+    // count is 0): Installed if anything is installed, otherwise Not installed.
+    if (_tab === null && _modules.length) _tab = modsFor('installed').length ? 'installed' : 'available';
+    renderTabs();
     var list = document.getElementById('mod-list');
+    list.setAttribute('aria-labelledby', 'tab-' + _tab);
     list.innerHTML = '';
-    _modules.forEach(function(m){
-        var installed = !!m.installed;
-        var busy = !!_inFlight[m.id];
-        var verLine = installed
-            ? ('Installed' + (m.version ? ' &middot; v' + escHtml(m.version) : '')
-               + (m.available && m.available !== m.version ? ' &middot; update available: v' + escHtml(m.available) : ''))
-            : ('Not installed' + (m.available ? ' &middot; available: v' + escHtml(m.available) : ''));
-        var actions;
-        if (busy) {
-            actions = '<button class="btn btn-sm btn-outline-secondary" disabled>Working&hellip;</button>';
-        } else {
-            actions = installed
-                ? '<button class="btn btn-sm btn-outline-danger" onclick="doUninstall(\'' + escHtml(m.id) + '\')">Uninstall</button>'
-                  + (m.available && m.available !== m.version
-                      ? '<button class="btn btn-sm btn-outline-primary" onclick="doInstall(\'' + escHtml(m.id) + '\',true)">Update to v' + escHtml(m.available) + '</button>'
-                      : '')
-                : '<button class="btn btn-sm btn-outline-primary" onclick="doInstall(\'' + escHtml(m.id) + '\',false)">Install from GitHub</button>';
-        }
+    if (!_modules.length){
+        list.innerHTML = '<div class="field-hint">' + escHtml(_listMsg || 'No modules found.') + '</div>';
+        return;
+    }
+    var items = modsFor(_tab);
+    if (!items.length){
+        list.innerHTML = '<div class="mod-empty">' + (_tab === 'installed'
+            ? 'No modules are installed.<br>Open the <b>Not installed</b> tab to add one.'
+            : 'Every available module is installed.') + '</div>';
+        return;
+    }
+    items.forEach(function(m){ list.appendChild(buildCard(m)); });
+}
 
-        var card = document.createElement('div');
-        card.className = 'mod-card';
-        card.innerHTML =
-            '<div class="mod-head">'
-          +   '<span class="mod-name">' + escHtml(m.name || m.id)
-          +     '<span class="mod-pill ' + (installed?'on':'off') + '">' + (installed?'Installed':'Not installed') + '</span>'
-          +   '</span>'
-          +   '<span class="mod-ver">' + verLine + '</span>'
-          + '</div>'
-          + (m.description ? '<div class="mod-desc">' + escHtml(m.description) + '</div>' : '')
-          + '<div class="mod-actions">' + actions + '</div>';
-        list.appendChild(card);
+// Update a module's local state right away (install/uninstall just finished) so it moves to the right
+// tab at once, without waiting for the registry round-trip that loadModules() does afterwards.
+function markLocal(id, installed, version){
+    _modules.forEach(function(m){
+        if (m.id === id){ m.installed = installed; m.version = installed ? (version || m.available || '') : ''; }
     });
 }
 
-// ── Install / update ──────────────────────────────────────────────────────
+// ── Progress bar ──────────────────────────────────────────────────────────
 // Human-readable labels for each install phase emitted by module_ctl.sh.
 var _phaseLabels = {
     'queued':            'Queued…',
@@ -160,8 +317,87 @@ var _phaseLabels = {
     'download_retry_2':  'Connection dropped — retrying download (last attempt)…',
     'verifying':         'Verifying checksum…',
     'extracting':        'Extracting…',
-    'applying':          'Applying…'
+    'applying':          'Applying…',
+    'uninstalling':      'Uninstalling…'
 };
+function isDlPhase(ph){ return ph === 'downloading' || String(ph).indexOf('download_retry') === 0; }
+
+function setProg(id, p){
+    var cur = _prog[id] || {};
+    var now = Date.now();
+    var o = {
+        verb:  p.verb  || cur.verb  || 'Install',
+        phase: p.phase || cur.phase || 'queued',
+        done:  (p.done  != null) ? p.done  : (cur.done  || 0),
+        total: (p.total != null) ? p.total : (cur.total || 0),
+        t: now, speed: 0
+    };
+    // Smoothed transfer rate from the bytes gained since the previous poll.
+    if (isDlPhase(o.phase) && isDlPhase(cur.phase) && cur.t && now > cur.t){
+        var inst = Math.max(0, o.done - (cur.done || 0)) * 1000 / (now - cur.t);
+        o.speed = cur.speed ? (cur.speed * 0.6 + inst * 0.4) : inst;
+    }
+    _prog[id] = o;
+    paintProg(id);
+}
+
+// What the bar should show for the module's current phase.
+//   det  : real percentage (download with a known size)
+//   busy : full bar, animated stripes (verify / extract / apply: no meaningful percentage)
+//   indet: sliding bar (queued, fetching registry, uninstalling, or a download of unknown size)
+function progView(id){
+    var p = _prog[id];
+    if (!p) return null;
+    var v = { label: _phaseLabels[p.phase] || 'Working…', mode: 'indet', pct: 0, nums: '' };
+    if (isDlPhase(p.phase)){
+        if (p.total > 0){
+            v.mode = 'det';
+            v.pct = Math.min(100, Math.floor(p.done * 100 / p.total));
+            v.nums = fmtBytes(p.done) + ' / ' + fmtBytes(p.total) + ' · ' + v.pct + '%';
+        } else if (p.done > 0){
+            v.nums = fmtBytes(p.done) + ' downloaded';
+        }
+        if (p.speed > 0) v.nums += (v.nums ? ' · ' : '') + fmtBytes(p.speed) + '/s';
+    } else if (p.phase === 'verifying' || p.phase === 'extracting' || p.phase === 'applying'){
+        v.mode = 'busy'; v.pct = 100;
+    }
+    return v;
+}
+function barClass(v){
+    return 'progress-bar' + (v.mode === 'busy' ? ' progress-bar-striped progress-bar-animated'
+                           : v.mode === 'indet' ? ' indet' : '');
+}
+function barStyle(v){ return v.mode === 'indet' ? '' : 'width:' + v.pct + '%'; }
+
+function progHtml(id){
+    var v = progView(id);
+    if (!v) return '';
+    return '<div class="mod-progress" id="mp-' + escHtml(id) + '">'
+         +   '<div class="progress" role="progressbar" aria-label="' + escHtml(v.label) + '" aria-valuemin="0" aria-valuemax="100"'
+         +        (v.mode === 'det' ? ' aria-valuenow="' + v.pct + '"' : '') + '>'
+         +     '<div class="' + barClass(v) + '" style="' + barStyle(v) + '"></div>'
+         +   '</div>'
+         +   '<div class="mod-prog-row"><span class="mod-prog-label">' + escHtml(v.label) + '</span>'
+         +   '<span class="mod-prog-nums">' + escHtml(v.nums) + '</span></div>'
+         + '</div>';
+}
+// Update the bar in place (no re-render, so the width transition animates). A card that is not on
+// screen has no element; render() draws it from _prog when the person switches back to its tab.
+function paintProg(id){
+    var el = document.getElementById('mp-' + id);
+    var v = progView(id);
+    if (!el || !v) return;
+    var wrap = el.querySelector('.progress'), bar = el.querySelector('.progress-bar');
+    bar.className = barClass(v);
+    bar.setAttribute('style', barStyle(v));
+    wrap.setAttribute('aria-label', v.label);
+    if (v.mode === 'det') wrap.setAttribute('aria-valuenow', v.pct); else wrap.removeAttribute('aria-valuenow');
+    el.querySelector('.mod-prog-label').textContent = v.label;
+    el.querySelector('.mod-prog-nums').textContent = v.nums;
+}
+function endWork(id){ _inFlight[id] = false; delete _prog[id]; }
+
+// ── Install / update ──────────────────────────────────────────────────────
 // Friendly text for the final result codes module_ctl.sh can return. Falls
 // back to showing the raw code for anything not listed here, rather than a
 // blanket "unknown_error" — a specific-but-unmapped code is still more
@@ -176,69 +412,85 @@ var _errorMessages = {
     'checksum_mismatch':     'The downloaded file failed verification — try again.',
     'extract_failed':        'Could not unpack the downloaded module — try again.',
     'bad_module_payload':    'The downloaded module was missing expected files — try again.',
-    'install_interrupted':   'The device lost track of this install (possibly a reboot or power loss) — please try again.'
+    'install_interrupted':   'The device lost track of this install (possibly a reboot or power loss) — please try again.',
+    'apply_failed':          'Could not write the module to flash (the device may be out of storage) — nothing was changed; free some space and try again.'
 };
 function errorMessage(code){ return _errorMessages[code] || ('Failed (' + (code || 'unknown_error') + ').'); }
 
-function doInstall(id, isUpdate){
+async function doInstall(id, isUpdate){
     if (_inFlight[id]){ toastr.info('An operation for "' + id + '" is already in progress.'); return; }
     var verb = isUpdate ? 'Update' : 'Install';
-    if (!confirm(verb + ' the "' + id + '" module from GitHub? The download is checksum-verified before it is applied.')) return;
-    _inFlight[id] = true; render();
-    showOverlay(verb + 'ing ' + id + ' — Queued…');
+    if (!(await lmeConfirm(verb + ' the "' + id + '" module from GitHub? The download is checksum-verified before it is applied.', {title:verb+' module', okText:verb}))) return;
+    _inFlight[id] = true;
+    setProg(id, { verb: verb, phase: 'queued', done: 0, total: 0 });
+    render();
     fetch('/cgi-bin/modules.cgi?action=install', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'id=' + encodeURIComponent(id)
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (!d.ok){ hideOverlay(); _inFlight[id] = false; render(); toastr.error('Install failed: ' + errorMessage(d.error)); return; }
+        if (!d.ok){ endWork(id); render(); toastr.error(verb + ' failed: ' + errorMessage(d.error)); return; }
         // d.started or d.already_running — either way, watch the real
         // status. already_running means this click didn't kick off its own
         // job (an install for this id was already running — another tab,
         // this tab's own earlier click, or the auto-update cron), so this
         // just resumes watching that one instead of erroring out.
-        pollInstall(id, verb, 0);
+        pollInstall(id, verb, Date.now(), 0);
     })
-    .catch(function(){ hideOverlay(); _inFlight[id] = false; render(); toastr.error('Network error'); });
+    .catch(function(){ endWork(id); render(); toastr.error('Network error'); });
 }
 
-function pollInstall(id, verb, tries){
-    // 500 x 2s ≈ 16.7 min ceiling — covers module_ctl.sh's own worst-case
-    // download-retry budget (3 attempts x up to 5 min each, plus backoff)
-    // for a large module on a genuinely bad connection, with headroom.
-    if (tries > 500){
-        hideOverlay(); _inFlight[id] = false; render();
+function pollInstall(id, verb, started, idle){
+    // ~17 min ceiling — covers module_ctl.sh's own worst-case download-retry
+    // budget (3 attempts x up to 5 min each, plus backoff) for a large module
+    // on a genuinely bad connection, with headroom. Time-based (not a poll
+    // count) because the poll interval is 1 s while downloading, 2 s otherwise.
+    if (Date.now() - started > 17 * 60 * 1000){
+        endWork(id); render();
         toastr.error('Install is taking too long — check the Modules page again shortly.');
         return;
     }
     fetch('/cgi-bin/modules.cgi?action=install_status&id=' + encodeURIComponent(id), { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            if (d.status !== 'done'){
-                // Update the overlay text as the install progresses through phases
-                var label = _phaseLabels[d.status] || 'Working…';
-                _inFlight[id] = true;
-                showOverlay(verb + 'ing ' + id + ' — ' + label);
-                setTimeout(function(){ pollInstall(id, verb, tries+1); }, 2000);
+            if (d.status === 'idle'){
+                // No status file at all: the device restarted (or /tmp was cleared) mid-install. A few
+                // polls in a row, so one odd read is not taken for the end of the job.
+                if ((idle || 0) >= 2){
+                    endWork(id); render();
+                    toastr.error(verb + ' failed: ' + errorMessage('install_interrupted'));
+                    loadModules();
+                    return;
+                }
+                setTimeout(function(){ pollInstall(id, verb, started, (idle || 0) + 1); }, 2000);
                 return;
             }
-            hideOverlay(); _inFlight[id] = false;
+            if (d.status !== 'done'){
+                _inFlight[id] = true;
+                setProg(id, { verb: verb, phase: d.status, done: Number(d.downloaded) || 0, total: Number(d.total) || 0 });
+                setTimeout(function(){ pollInstall(id, verb, started, 0); }, isDlPhase(d.status) ? 1000 : 2000);
+                return;
+            }
+            endWork(id);
             var res = d.result || {};
             if (res.ok){
                 toastr.success((verb === 'Update' ? 'Updated' : 'Installed') + (res.version ? ' v' + res.version : ''));
-                loadModules();
+                markLocal(id, true, res.version);
+                if (verb === 'Install') _tab = 'installed';   // show where it went
+                render();
             } else {
                 toastr.error(verb + ' failed: ' + errorMessage(res.error));
-                loadModules();
+                render();
             }
+            loadModules();
         })
-        .catch(function(){ setTimeout(function(){ pollInstall(id, verb, tries+1); }, 2000); });
+        .catch(function(){ setTimeout(function(){ pollInstall(id, verb, started, idle || 0); }, 2000); });
 }
 
 // A module can be mid-install without THIS tab knowing — a previous page
 // load, another tab, or the 6-hour auto-update cron may have started it.
 // Called for every module after each loadModules(), so a fresh page load
-// (or hitting Refresh) shows "Working…" and resumes real progress instead
+// (or hitting Refresh) shows the progress bar and resumes real progress instead
 // of a plain clickable button that invites a second, redundant install.
 function resumeIfRunning(id){
     if (_inFlight[id]) return; // this tab is already actively polling it
@@ -247,34 +499,45 @@ function resumeIfRunning(id){
         .then(function(d){
             if (_inFlight[id]) return; // a click may have started its own poll while this was in flight
             if (d.status && d.status !== 'idle' && d.status !== 'done'){
-                _inFlight[id] = true; render();
-                showOverlay('Working on ' + id + ' — ' + (_phaseLabels[d.status] || 'Working…'));
-                pollInstall(id, 'Install', 0);
+                var mod = null;
+                _modules.forEach(function(m){ if (m.id === id) mod = m; });
+                var verb = (mod && mod.installed) ? 'Update' : 'Install';
+                _inFlight[id] = true;
+                setProg(id, { verb: verb, phase: d.status, done: Number(d.downloaded) || 0, total: Number(d.total) || 0 });
+                render();
+                pollInstall(id, verb, Date.now(), 0);
             }
         })
         .catch(function(){});
 }
 
 // ── Uninstall ─────────────────────────────────────────────────────────────
-function doUninstall(id){
+async function doUninstall(id){
     if (_inFlight[id]){ toastr.info('An operation for "' + id + '" is already in progress.'); return; }
     var msg = (id === 'hotspot')
         ? 'Uninstall the Hotspot module? The captive portal, coin acceptor and admin pages will stop and be removed. Your hotspot_data (users, vouchers, income) and settings are KEPT, so reinstalling restores everything.'
         : 'Uninstall the "' + id + '" module?';
-    if (!confirm(msg)) return;
-    _inFlight[id] = true; render();
-    showOverlay('Uninstalling ' + id + '…');
+    if (!(await lmeConfirm(msg, {title:'Uninstall module', okText:'Uninstall', danger:true}))) return;
+    _inFlight[id] = true;
+    setProg(id, { verb: 'Uninstall', phase: 'uninstalling' });
+    render();
     fetch('/cgi-bin/modules.cgi?action=uninstall', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'id=' + encodeURIComponent(id)
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        hideOverlay(); _inFlight[id] = false;
-        if (d.ok){ toastr.success('Uninstalled ' + id + ' (data kept)'); }
-        else { toastr.error('Uninstall failed: ' + errorMessage(d.error)); }
+        endWork(id);
+        if (d.ok){
+            toastr.success('Uninstalled ' + id + ' (data kept)');
+            markLocal(id, false);
+            _tab = 'available';   // show where it went
+        } else {
+            toastr.error('Uninstall failed: ' + errorMessage(d.error));
+        }
+        render();
         loadModules();
     })
-    .catch(function(){ hideOverlay(); _inFlight[id] = false; render(); toastr.error('Network error'); });
+    .catch(function(){ endWork(id); render(); toastr.error('Network error'); });
 }
 
 // ── Auto-update toggle ────────────────────────────────────────────────────
@@ -310,6 +573,7 @@ function onToggleModAuto(){
 }
 
 window.addEventListener('DOMContentLoaded', function(){
+    document.getElementById('mod-tabs').addEventListener('keydown', onTabKey);
     loadModAutoConfig();
     loadModules();
 });

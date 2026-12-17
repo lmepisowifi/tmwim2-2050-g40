@@ -24,6 +24,9 @@
 # Order of work (nothing is touched until the preflight has passed):
 #   1. preflight   every MIB key we are about to write must exist
 #   2. backup      /config/config.xml -> config.xml.quicksetup.bak
+#      WAN trial   (router / AP) the new WAN profile is written onto a spare
+#                  row and removed again, so a field the device rejects stops
+#                  the job before anything is changed
 #   3. settings    upstream (PON mode / RJ45 port), WiFi per band (extender: the
 #                  uplink VXD), LAN + DHCP — plain `mib set`s, nothing destructive
 #   4. WAN         (router / AP) replace ALL WAN profiles — last on purpose, so
@@ -66,6 +69,7 @@ HAVE_WAN_LOCK=0
 TOUCHED=""            # bands (24 / 5) whose main AP was written
 WL_FALLBACK=0
 WAN_REPLACED=0
+WAN_TRIAL=0
 
 # ── plumbing ──────────────────────────────────────────────────────────────────
 log() { printf '[%s] %s\n' "$(date +%T)" "$*" >> "$LOG" 2>/dev/null; }
@@ -152,6 +156,25 @@ enc_for_sec() { # open|wpa2|wpa2wpa3|wpa3 -> MIB encrypt code
     case "$1" in
         open) echo 0 ;; wpa2) echo 4 ;; wpa2wpa3) echo 20 ;; wpa3) echo 16 ;; *) echo 4 ;;
     esac
+}
+
+# set_pmf PREFIX ENC — store the protected-management-frames values the way the
+# vendor's own WiFi form code does (fmwlan.c): WPA3-only 2 (required) and
+# SHA256 1, WPA2/WPA3 mixed 1 (optional) and SHA256 1, anything else 0 and 0.
+# PREFIX is e.g. WLAN_MBSSIB_TBL.0. SHA256 is written only where the key exists
+# (it sits in the same WLAN_11W block of the vendor struct as dotIEEE80211W).
+set_pmf() {
+    case "$2" in
+        16) _pmf=2; _sha=1 ;;
+        20) _pmf=1; _sha=1 ;;
+        *)  _pmf=0; _sha=0 ;;
+    esac
+    mset_or_fail "$1.dotIEEE80211W" "$_pmf"
+    if mib get "$1.sha256" 2>/dev/null | $BB grep -q '='; then
+        mset_or_fail "$1.sha256" "$_sha"
+    else
+        log "no $1.sha256 on this firmware: left alone"
+    fi
 }
 
 # ── helpers shared with wan-profile.cgi (kept in step with it) ───────────────
@@ -326,17 +349,23 @@ wan_set() { # key value — roll the half-made record back on failure
     mset "$CHAIN.$NEW_IDX.$1" "$2" && return 0
     mib del "$CHAIN.$NEW_IDX" >/dev/null 2>&1
     mib commit >/dev/null 2>&1
+    if [ "$WAN_TRIAL" = "1" ]; then
+        fail "The device rejected WAN setting '$1', so nothing was changed."
+    fi
     fail "The device rejected WAN setting '$1'. The old WAN profiles were already removed; restore $BAK from System > MIB Configuration if needed."
 }
 
-wan_create() {
+# wan_build VC — add one WAN profile row and write every field of it. Nothing
+# is committed here. Used twice: wan_trial runs it on a throwaway row before
+# anything has been changed, wan_create runs it for the real profile.
+wan_build() {
     WT=$(jg wan_type)
     case "$WT" in
         pppoe)  CM=2; PPP=0 ;;
         bridge) CM=0; PPP=$DUMMY_PPP ;;
         *)      CM=1; PPP=$DUMMY_PPP ;;
     esac
-    VC=0   # the table was just emptied
+    VC=$1
     IFINDEX=$(( (MEDIA_ETH << 16) | (PPP << 8) | VC ))
     MAC=$(next_wan_mac "$VC")
     case "$MAC" in ''|000000000000|900000000000)
@@ -344,7 +373,9 @@ wan_create() {
 
     ADD_OUT=$(mib add "$CHAIN" 2>/dev/null)
     NEW_NUM=$(printf '%s' "$ADD_OUT" | $BB grep 'NUM=' | $BB awk -F= '{print $2}' | $BB tr -d ' \r\n')
-    case "$NEW_NUM" in ''|*[!0-9]*) fail "Could not add a WAN profile (mib add failed)." ;; esac
+    case "$NEW_NUM" in ''|*[!0-9]*)
+        [ "$WAN_TRIAL" = "1" ] && return 1     # no spare row (table full?): no trial
+        fail "Could not add a WAN profile (mib add failed)." ;; esac
     NEW_IDX=$((NEW_NUM - 1))
 
     if [ "$CM" = "2" ]; then MTU=1492; else MTU=1500; fi
@@ -400,13 +431,35 @@ wan_create() {
             wan_set DNSMode 0
             ;;
     esac
+    return 0
+}
 
+wan_create() {
+    WAN_TRIAL=0
+    wan_build 0   # the table was just emptied
     mib commit >> "$LOG" 2>&1 || {
         mib del "$CHAIN.$NEW_IDX" >/dev/null 2>&1
         fail "Could not save the new WAN profile."
     }
     WAN_REPLACED=1
     log "created WAN profile idx=$NEW_IDX type=$WT ifindex=$IFINDEX itfGroup=$ITFG"
+}
+
+# wan_trial — before anything is saved or deleted, write the whole new WAN
+# profile onto a spare row and remove it again. A field the device would
+# reject then stops the job with every setting and the old WAN untouched,
+# instead of after the old profiles have been deleted. The spare row gets
+# the next free VC number; the real one is built later with VC 0.
+wan_trial() {
+    WAN_TRIAL=1
+    if wan_build "$(atm_total)"; then
+        mib del "$CHAIN.$NEW_IDX" >> "$LOG" 2>&1 || log "WAN trial: could not remove the spare row"
+        mib commit >> "$LOG" 2>&1 || log "WAN trial: commit after removing the spare row failed"
+        log "WAN trial ok: every WAN field was accepted on a spare row"
+    else
+        log "WAN trial skipped: the device would not add a spare row"
+    fi
+    WAN_TRIAL=0
 }
 
 # ── 4. WiFi ───────────────────────────────────────────────────────────────────
@@ -437,7 +490,7 @@ write_ap_band() { # band
         mset_or_fail "$T.0.wpaPSK" "$_pw"
         mset_or_fail "$T.0.wscPsk" "$_pw"
     fi
-    case "$_enc" in 16|20) mset_or_fail "$T.0.dotIEEE80211W" 1 ;; *) mset_or_fail "$T.0.dotIEEE80211W" 0 ;; esac
+    set_pmf "$T.0" "$_enc"
 }
 
 # extender: point the band's repeater/VXD interface (idx 5) at the upstream network
@@ -465,7 +518,7 @@ write_vxd() {
         mset_or_fail "$T.5.wpaPSK" ""
         mset_or_fail "$T.5.wscPsk" ""
     fi
-    case "$_enc" in 16|20) mset_or_fail "$T.5.dotIEEE80211W" 1 ;; *) mset_or_fail "$T.5.dotIEEE80211W" 0 ;; esac
+    set_pmf "$T.5" "$_enc"
 }
 
 # ── 5. LAN ────────────────────────────────────────────────────────────────────
@@ -573,13 +626,22 @@ run() {
     AUTO_REBOOT=0
     WAN_HELPER=0
     TOTAL=4
-    [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && TOTAL=5
+    [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && TOTAL=6
 
     progress "Checking the settings"
     preflight
 
     progress "Backing up the current configuration"
     backup_cfg
+
+    # A WAN field the device rejects must not be found out after the old WAN
+    # profiles are gone: try the whole new profile on a spare row first. The
+    # lock is taken here and held until the end.
+    if [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ]; then
+        progress "Checking the WAN settings"
+        acquire_wan_lock
+        wan_trial
+    fi
 
     # Everything that is a plain `mib set` goes first. The one destructive step
     # (replacing every WAN profile) comes last, so a rejected write above stops
@@ -595,7 +657,7 @@ run() {
         if [ "$(jg wan_action)" = "replace" ]; then
             progress "Replacing the WAN connection"
             [ "$AUTO_REBOOT" = "1" ] || { helper_ready && WAN_HELPER=1; }
-            acquire_wan_lock
+            [ "$HAVE_WAN_LOCK" = "1" ] || acquire_wan_lock
             wan_delete_all     # also commits the settings written above
             wan_create
         else
@@ -612,7 +674,7 @@ run() {
         REBOOTING=1
         write_state done
         log "rebooting"
-        ( sleep 3; sync; reboot ) >/dev/null 2>&1 </dev/null &
+        ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 </dev/null &
         trap - EXIT
         cleanup
         exit 0

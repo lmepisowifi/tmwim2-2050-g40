@@ -73,6 +73,9 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:960px;">
 
@@ -80,6 +83,29 @@
         <span id="nm-count" style="font-size:13px;color:var(--text-secondary);"></span>
         <button class="btn btn-sm btn-outline-primary" id="nm-add-btn" onclick="openAddModal()">+ Add NodeMCU</button>
         <button class="btn btn-sm btn-outline-secondary" onclick="loadNodemcus()">Refresh</button>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-body" style="display:flex;gap:12px;align-items:flex-start;">
+            <div class="form-check form-switch mb-0" style="padding-top:2px;">
+                <input class="form-check-input" type="checkbox" role="switch" id="nm-auto-iface" onchange="setAutoIface(this)">
+            </div>
+            <div>
+                <label for="nm-auto-iface" class="fw-semibold" style="font-size:13px;cursor:pointer;">Pick the coin slot by interface</label>
+                <div class="field-hint" style="margin-top:2px;">
+                    When on, a customer connected through the same interface as one or more units
+                    (see the <b>Interface</b> column) is offered only those units, so a lone match
+                    skips the picker. If no unit shares their interface, or it can't be determined,
+                    they get the normal picker with every in-service unit. A NodeMCU is 2.4GHz only, so to
+                    also serve customers on the 5GHz radio, tick it in the unit's Edit dialog
+                    (<b>Interface group</b>). A dash in the column means
+                    the unit's interface is unknown right now (offline, or not seen recently on a wired port).
+                </div>
+                <div class="field-hint" id="nm-auto-iface-na" style="margin-top:4px;color:var(--lme-warn,#e0a73c);" hidden>
+                    Interface detection isn't available on this install, so this switch has no effect.
+                </div>
+            </div>
+        </div>
     </div>
 
     <div class="card">
@@ -97,6 +123,7 @@
                             <th>Title</th>
                             <th>IP</th>
                             <th>MAC</th>
+                            <th>Interface</th>
                             <th>Status</th>
                             <th>CPU Freq</th>
                             <th></th>
@@ -123,7 +150,8 @@
                     Each unit needs its own IP and MAC (a static DHCP lease is created
                     automatically) and its own PSK. The unit marked <b>Primary</b> is the
                     box's built-in coin acceptor; it can be edited or removed here just like
-                    any additional unit.
+                    any additional unit. Removing it promotes the next unit in the list to
+                    primary.
                 </div>
 
                 <label class="form-label" style="font-size:11px;color:var(--text-secondary);">Title</label>
@@ -139,6 +167,16 @@
                     <input id="nm-psk" type="password" class="form-control form-control-sm" style="padding-right:40px;">
                     <button type="button" id="nm-psk-toggle" onclick="toggleNmPsk(this)"
                             style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;cursor:pointer;color:var(--text-secondary);font-size:12px;">Show</button>
+                </div>
+
+                <div id="nm-group-wrap" class="mb-2" hidden>
+                    <label class="form-label" style="font-size:11px;color:var(--text-secondary);">Interface group <span>(optional)</span></label>
+                    <div id="nm-group-list" style="display:flex;flex-wrap:wrap;gap:4px 16px;"></div>
+                    <div class="field-hint" style="margin-top:4px;">
+                        Customers on these interfaces are offered this unit, in addition to the
+                        interface it is connected through. Tick the 5GHz radio here: the NodeMCU
+                        itself only does 2.4GHz.
+                    </div>
                 </div>
 
                 <div class="form-check">
@@ -179,6 +217,8 @@ var _nodemcus  = [];
 var _editingId = null;
 var _nmModal   = null;
 var _maxUnits  = 0;
+var _autoIface = false;   // "pick by interface" switch; the interface group only exists while it is on
+var _ports     = [];      // member ports of the hotspot bridge (what a group is made of)
 
 function loadNodemcus(){
     var empty = document.getElementById('nm-empty');
@@ -190,6 +230,11 @@ function loadNodemcus(){
         .then(function(r){ return r.json(); })
         .then(function(d){
             _maxUnits = (typeof d.max_nodemcus === 'number') ? d.max_nodemcus : 0;
+            var autoSw = document.getElementById('nm-auto-iface');
+            if (autoSw) autoSw.checked = !!d.auto_iface;
+            _autoIface = !!d.auto_iface;
+            _ports = Array.isArray(d.ports) ? d.ports : [];
+            document.getElementById('nm-auto-iface-na').hidden = (d.iface_detect !== false);
             if (!d.ok || !d.nodemcus.length){
                 _nodemcus = [];
                 empty.textContent='No NodeMCUs configured'; empty.style.display='block';
@@ -206,6 +251,65 @@ function loadNodemcus(){
             empty.style.display='none'; tbl.style.display='table';
         })
         .catch(function(){ empty.textContent='Failed to load NodeMCUs'; tbl.style.display='none'; });
+}
+
+function setAutoIface(el){
+    var want = el.checked ? 1 : 0;
+    el.disabled = true;
+    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_auto_set',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'enabled='+want})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+        if (d.ok){
+            _autoIface = !!d.auto_iface;
+            renderNodemcus();
+            toastr.success(d.auto_iface ? 'Customers are now sent to the unit on their interface' : 'Picker lists every in-service unit again');
+        }
+        else { el.checked = !want; toastr.error('Could not save: '+(d.error||'')); }
+        el.disabled = false;
+    })
+    .catch(function(){ el.checked = !want; el.disabled = false; toastr.error('Network error'); });
+}
+
+function groupToArr(g){ return String(g||'').split(',').filter(function(x){ return x; }); }
+
+// Small "+ wlan0, wlan1" line under a unit's own interface; only while the switch is on.
+function groupNote(n){
+    if (!_autoIface || !n.group) return '';
+    return '<div style="font-size:11px;color:var(--text-secondary);" title="Interface group: this unit is also offered to customers on these interfaces">+ '
+        + escHtml(groupToArr(n.group).join(', ')) + '</div>';
+}
+
+// Interface-group field of the add/edit dialog. Hidden (and never saved) unless
+// "pick by interface" is on. Names stored for ports that are not up right now
+// stay listed and ticked, so saving never silently drops them.
+function syncGroupField(selected){
+    document.getElementById('nm-group-wrap').hidden = !_autoIface;
+    var box = document.getElementById('nm-group-list');
+    box.innerHTML = '';
+    var names = _ports.slice();
+    selected.forEach(function(x){ if (names.indexOf(x) < 0) names.push(x); });
+    if (!names.length){
+        var none = document.createElement('span');
+        none.className = 'field-hint';
+        none.textContent = 'No interfaces found on the hotspot bridge.';
+        box.appendChild(none);
+        return;
+    }
+    names.forEach(function(name){
+        var lab = document.createElement('label');
+        lab.className = 'form-check-label';
+        lab.style.cssText = 'font-size:13px;display:flex;align-items:center;gap:5px;cursor:pointer;';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.className = 'form-check-input nm-gp'; cb.style.marginTop = '0';
+        cb.value = name; cb.checked = selected.indexOf(name) >= 0;
+        var code = document.createElement('code');
+        code.textContent = name;
+        lab.appendChild(cb); lab.appendChild(code);
+        box.appendChild(lab);
+    });
+}
+function selectedGroup(){
+    return Array.prototype.map.call(document.querySelectorAll('#nm-group-list input.nm-gp:checked'), function(c){ return c.value; });
 }
 
 // ── Render the table from the in-memory _nodemcus array ──────────────────────
@@ -263,6 +367,7 @@ function renderNodemcus(){
             '<td>'+escHtml(n.title||('Slot '+n.id))+'</td>'+
             '<td><code>'+escHtml(n.ip)+'</code></td>'+
             '<td><code>'+escHtml(formatMac(n.mac))+'</code></td>'+
+            '<td>'+(n.iface ? '<code>'+escHtml(n.iface)+'</code>' : '<span style="color:var(--text-secondary);" title="Unknown right now">&mdash;</span>')+groupNote(n)+'</td>'+
             '<td>'+pills+'</td>'+
             '<td>'+freqCtl+'</td>'+
             '<td>'+actions+'</td>';
@@ -340,6 +445,7 @@ function openAddModal(){
     }
     _editingId = null;
     _resetNmForm();
+    syncGroupField([]);
     document.getElementById('nm-ip-note').textContent = 'IP is assigned automatically from the DHCP pool (the addresses below the range start — see DHCP Settings).';
     document.getElementById('nm-modal-title').textContent = 'Add NodeMCU';
     document.getElementById('nm-confirm').textContent = 'Add NodeMCU';
@@ -360,6 +466,7 @@ function openEditModal(n){
     document.getElementById('nm-psk').type='password';
     document.getElementById('nm-psk-toggle').textContent='Show';
     document.getElementById('nm-enabled').checked = !!n.enabled;
+    syncGroupField(groupToArr(n.group));
     document.getElementById('nm-modal-title').textContent = 'Edit ' + (n.title||('Slot '+n.id)) + (n.primary ? ' (Primary)' : '');
     document.getElementById('nm-confirm').textContent = 'Save Changes';
     if (!_nmModal) _nmModal = new bootstrap.Modal(document.getElementById('nmModal'));
@@ -392,9 +499,21 @@ function submitNodemcu(){
     .then(function(d){
         btn.disabled = false; btn.textContent = orig;
         if (d.ok){
-            toastr.success(_editingId ? 'NodeMCU updated' : 'NodeMCU added');
-            if (_nmModal) _nmModal.hide();
-            loadNodemcus();
+            var finish = function(){
+                toastr.success(_editingId ? 'NodeMCU updated' : 'NodeMCU added');
+                if (_nmModal) _nmModal.hide();
+                loadNodemcus();
+            };
+            if (!_autoIface){ finish(); return; }
+            // The group is keyed by the unit's MAC and has its own endpoint, so it is
+            // saved after the unit itself (a changed MAC takes its group along).
+            fetch('/cgi-bin/hotspot.cgi?action=nodemcu_ifgroup_set',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+                body:'mac='+encodeURIComponent(mac)+'&ifaces='+encodeURIComponent(selectedGroup().join(','))})
+            .then(function(r){ return r.json(); })
+            .then(function(g){ if (!g.ok) toastr.warning('Saved, but the interface group was not: '+(g.error||'')); finish(); })
+            .catch(function(){ toastr.warning('Saved, but the interface group was not (network error)'); finish(); });
+        } else if (d.error === 'mac_in_use') {
+            toastr.error('That MAC address is already used by another NodeMCU.');
         } else if (d.error === 'pool_full') {
             toastr.error('No free IP left — the DHCP range only allows ' + (_maxUnits||0) + ' NodeMCU' + ((_maxUnits||0)>1?'s':'') + '. Widen the range on the DHCP Settings page to add more.');
         } else {
@@ -404,26 +523,45 @@ function submitNodemcu(){
     .catch(function(){ btn.disabled = false; btn.textContent = orig; toastr.error('Network error'); });
 }
 
-function delNodemcu(id, btn){
+async function delNodemcu(id, btn, force){
     var n = _nodemcus.filter(function(x){ return String(x.id)===String(id); })[0];
+    // Deleting the primary promotes the next unit in the list (the backend picks
+    // the first non-primary unit in display order - the same one found here).
+    var next = (n && n.primary) ? (_nodemcus.filter(function(x){ return !x.primary; })[0] || null) : null;
+    var nextName = next ? (next.title || ('Slot ' + next.id)) : '';
     var msg = (n && n.primary)
-        ? 'Delete the PRIMARY NodeMCU? This clears the box\'s built-in coin acceptor config entirely — it will stop accepting coins until a unit is configured again.'
+        ? (next
+            ? 'Delete the PRIMARY NodeMCU? \u201c' + nextName + '\u201d (the next unit in the list) will become the new primary.'
+            : 'Delete the PRIMARY NodeMCU? This clears the box\'s built-in coin acceptor config entirely — it will stop accepting coins until a unit is configured again.')
         : 'Delete this NodeMCU? Customers using it mid-session may lose their connection.';
-    if (!confirm(msg)) return;
+    if (!force && !(await lmeConfirm(msg, {title:'Delete NodeMCU', okText:'Delete', danger:true}))) return;
     btn.disabled=true; btn.textContent='…';
-    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_del',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+id})
+    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_del',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+id+(force?'&force=1':'')})
     .then(function(r){ return r.json(); })
-    .then(function(d){
-        if (d.ok){ toastr.success('Deleted'); if(_editingId===id){ _editingId=null; if(_nmModal) _nmModal.hide(); } loadNodemcus(); }
+    .then(async function(d){
+        if (d.ok){
+            toastr.success(d.promoted ? ('Deleted \u2014 \u201c' + nextName + '\u201d is now the primary') : 'Deleted');
+            // A promoted unit changes id (N -> 1), so an open edit form for it is stale.
+            if(_editingId===id || (d.promoted && String(_editingId)===String(d.promoted))){ _editingId=null; if(_nmModal) _nmModal.hide(); }
+            loadNodemcus();
+        }
+        else if (d.error === 'node_busy' && !force) {
+            btn.disabled=false; btn.textContent='Delete';
+            if (await lmeConfirm('This unit has a coin session in progress or coins not yet credited. Deleting it now can lose those coins.\n\nDelete anyway?', {title:'Coins may be lost', okText:'Delete anyway', danger:true})) delNodemcu(id, btn, true);
+        }
+        else if (d.error === 'promote_busy' && !force) {
+            btn.disabled=false; btn.textContent='Delete';
+            if (await lmeConfirm('The next unit (\u201c' + nextName + '\u201d) would become the primary, but it has a coin session in progress or coins not yet credited, and promoting it resets that state. Doing it now can lose those coins.\n\nDelete anyway?', {title:'Coins may be lost', okText:'Delete anyway', danger:true})) delNodemcu(id, btn, true);
+        }
         else { toastr.error('Delete failed: '+(d.error||'')); btn.disabled=false; btn.textContent='Delete'; }
     })
     .catch(function(){ toastr.error('Network error'); btn.disabled=false; btn.textContent='Delete'; });
 }
 
-function applyFreq(id, btn){
+async function applyFreq(id, btn){
     var sel = document.getElementById('nm-freq-'+id);
     var freq = sel ? sel.value : '80';
-    if (!confirm('Set this NodeMCU to '+freq+'MHz and reboot it now? Any active coin session on it will be interrupted.')) return;
+    if (!(await lmeConfirm('Set this NodeMCU to '+freq+'MHz and reboot it now? Any active coin session on it will be interrupted.', {title:'Apply frequency', okText:'Apply & reboot'}))) return;
     btn.disabled=true; sel.disabled=true; btn.textContent='…';
 fetch('/cgi-bin/hotspot.cgi?action=nodemcu_setfreq',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+id+'&freq='+freq})
     .then(function(r){ return r.json(); })
@@ -439,11 +577,11 @@ fetch('/cgi-bin/hotspot.cgi?action=nodemcu_setfreq',{method:'POST',headers:{'Con
     })
     .catch(function(){ toastr.error('Network error'); btn.disabled=false; sel.disabled=false; btn.textContent='Apply'; });
 }
-function rebootNodemcu(id, btn){
+async function rebootNodemcu(id, btn){
     var n = _nodemcus.filter(function(x){ return String(x.id)===String(id); })[0];
     var name = n ? (n.title || ('Slot ' + id)) : ('Unit ' + id);
 
-    if (!confirm('Reboot ' + name + ' now? Any active coin session will be interrupted.')) return;
+    if (!(await lmeConfirm('Reboot ' + name + ' now? Any active coin session will be interrupted.', {title:'Reboot NodeMCU', okText:'Reboot', danger:true}))) return;
 
     btn.disabled = true; var orig = btn.textContent; btn.textContent = '…';
     fetch('/cgi-bin/hotspot.cgi?action=nodemcu_reboot', {
@@ -470,7 +608,7 @@ function rebootNodemcu(id, btn){
     });
 }
 
-function resetNodemcu(id, btn){
+async function resetNodemcu(id, btn){
     var n = _nodemcus.filter(function(x){ return String(x.id)===String(id); })[0];
     var name = n ? (n.title || ('Slot ' + id)) : ('Unit ' + id);
 
@@ -478,13 +616,13 @@ function resetNodemcu(id, btn){
     var msg1 = 'FACTORY RESET ' + name.toUpperCase() + '?\n\n'
              + '⚠️ WARNING: This will completely erase its Wi-Fi credentials and configuration!\n\n'
              + 'The unit will disconnect from the hotspot and revert to an open "PisoWifi-Setup" access point.';
-    if (!confirm(msg1)) return;
+    if (!(await lmeConfirm(msg1, {title:'Factory reset', okText:'Continue', danger:true}))) return;
 
     // ── Prompt 2: Final Confirmation ──────────────────────────────────
     var msg2 = 'FINAL CONFIRMATION:\n\n'
              + 'Are you ABSOLUTELY sure you want to proceed?\n\n'
              + 'The coin slot will be completely offline until you connect your phone/PC to "PisoWifi-Setup" (192.168.4.1) and reconfigure it.';
-    if (!confirm(msg2)) return;
+    if (!(await lmeConfirm(msg2, {title:'Final confirmation', okText:'Factory reset', danger:true}))) return;
 
     btn.disabled = true; var orig = btn.textContent; btn.textContent = '…';
     fetch('/cgi-bin/hotspot.cgi?action=nodemcu_reset', {

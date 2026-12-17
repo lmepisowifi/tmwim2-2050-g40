@@ -224,8 +224,8 @@
         }, 2000);
     }
 
-    function doUpdate() {
-        if (!confirm('Download and install the latest version now?\n\nThe portal and admin UI will restart briefly. If anything is wrong it rolls back automatically.')) return;
+    async function doUpdate() {
+        if (!(await lmeConfirm('Download and install the latest version now?\n\nThe portal and admin UI will restart briefly. If anything is wrong it rolls back automatically.', {title:'Install update', okText:'Update'}))) return;
         document.getElementById('update-btn').disabled = true;
         setBadge('Working: starting', 'badge-busy');
         fetch('/cgi-bin/ota.cgi?action=apply', {
@@ -239,8 +239,8 @@
         .catch(function(){ /* httpd may restart mid-request — poll anyway */ startPolling(); });
     }
 
-    function doRollback() {
-        if (!confirm('Roll back to the previous version?')) return;
+    async function doRollback() {
+        if (!(await lmeConfirm('Roll back to the previous version?', {title:'Roll back', okText:'Roll back', danger:true}))) return;
         setBadge('Working: rollback', 'badge-busy');
         fetch('/cgi-bin/ota.cgi?action=rollback', {
             method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'confirm=1'
@@ -287,15 +287,15 @@
         document.getElementById('tls-warn').style.display = skip ? 'block' : 'none';
     }
 
-    function onToggleTls() {
+    async function onToggleTls() {
         var t = document.getElementById('tls-toggle');
         var turnOn = !t.classList.contains('on');
-        if (turnOn && !confirm('Skip HTTPS certificate checking?\n\n' +
+        if (turnOn && !(await lmeConfirm('Skip HTTPS certificate checking?\n\n' +
             'Updates, module downloads and Telegram/Discord alerts will no longer verify who they are ' +
             'talking to. Anyone on the network path between this device and GitHub could replace an ' +
             'update with malicious code.\n\n' +
             'Only do this if updates fail with a certificate error you cannot fix (for example the ' +
-            'device clock cannot be set).')) return;
+            'device clock cannot be set).', {title:'Skip certificate checking?', okText:'Skip checking', danger:true}))) return;
         t.classList.add('disabled-ui');          // block double-clicks while saving
         fetch('/cgi-bin/ota.cgi?action=setinsecure', {
             method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},

@@ -225,10 +225,10 @@
         xhr.send(chosen);
     }
 
-    function doFlash() {
+    async function doFlash() {
         var slot = document.getElementById('flash-slot').value;
-        if (!confirm('Overwrite slot ' + slot + ' with this firmware? Its current contents will be erased. ' +
-                     'The slot you are running and the default slot are not touched.')) return;
+        if (!(await lmeConfirm('Overwrite slot ' + slot + ' with this firmware? Its current contents will be erased. ' +
+                     'The slot you are running and the default slot are not touched.', {title:'Overwrite slot', okText:'Overwrite', danger:true}))) return;
         post('action=flash&slot=' + slot).then(function(j) {
             if (!j.ok) { toastr.error(j.error, 'Error'); return; }
             refresh().then(poll);

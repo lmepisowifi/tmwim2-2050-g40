@@ -56,7 +56,7 @@ elif [ "$_ACT_PRE" = "portal_css_save" ] || [ "$_ACT_PRE" = "portal_css_draft" ]
     # %-encoded). Anything cut short by this cap fails the css_len cross-check
     # in _pcss_read_post instead of being saved as a truncated stylesheet.
     [ "$CONTENT_LENGTH" -gt 61440   ] && CONTENT_LENGTH=61440
-elif [ "$_ACT_PRE" = "users_import" ]; then
+elif [ "$_ACT_PRE" = "users_import" ] || [ "$_ACT_PRE" = "data_import" ]; then
     # A url-encoded users.txt (colons/spaces expand to %XX) needs more room
     # than the default cap for any deployment beyond a handful of users.
     [ "$CONTENT_LENGTH" -gt 1048576  ] && CONTENT_LENGTH=1048576
@@ -84,6 +84,8 @@ COIN_BANK_FILE="$HDATA/coin_bank.txt"
 FREE_CLAIM_FILE="$HDATA/free_claims.txt"
 # WiFi Rates expiry/validity bucket tracking - see ratevalidity.sh.
 [ -f /lmepisowifi/hotspot/ratevalidity.sh ] && . /lmepisowifi/hotspot/ratevalidity.sh
+# mac_iface(): which bridge port a MAC is connected through (NodeMCUs page "Interface" column).
+[ -f /lmepisowifi/hotspot/ifacelib.sh ] && . /lmepisowifi/hotspot/ifacelib.sh
 
 _unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
@@ -188,6 +190,63 @@ _nodemcu_ip_in_use() {
     $BB awk -F'|' -v ip="$ip" -v ex="$exclude" \
         '$1!=ex && $3==ip {f=1} END{exit !f}' "$NODEMCU_EXTRA_FILE"
 }
+# Same guard for MACs: true if $1 (12 hex, lowercase) already belongs to some
+# OTHER configured node than $2 (pass "0" on add). Two units sharing a MAC would
+# get two static_lease lines for one station and ambiguous ARP/PSK matching.
+_nodemcu_mac_in_use() {
+    local mac="$1" exclude="$2" n1mac
+    n1mac=$(printf '%s' "${NODEMCU_MAC:-$(read_lmehspt_var NODEMCU_MAC)}" | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
+    [ "$exclude" != "1" ] && [ -n "$n1mac" ] && [ "$mac" = "$n1mac" ] && return 0
+    [ -f "$NODEMCU_EXTRA_FILE" ] || return 1
+    $BB awk -F'|' -v m="$mac" -v ex="$exclude" \
+        '$1!=ex && tolower($4)==m {f=1} END{exit !f}' "$NODEMCU_EXTRA_FILE"
+}
+# Next unit id. Monotonic: remembers the highest id ever handed out so deleting
+# the newest unit and adding another can no longer recycle its id (which let a
+# leftover lock/queue/pending row of the dead unit attach to the new one).
+# Call inside _lock.
+_nodemcu_next_id() {
+    local _seq _max
+    _seq=$($BB cat "$NODEMCU_IDSEQ_FILE" 2>/dev/null | $BB tr -cd '0-9')
+    _max=$($BB awk -F'|' '$1 ~ /^[0-9]+$/ && $1+0>m{m=$1+0} END{print m+0}' "$NODEMCU_EXTRA_FILE" 2>/dev/null)
+    case "$_seq" in ''|*[!0-9]*) _seq=0 ;; esac
+    case "$_max" in ''|*[!0-9]*) _max=0 ;; esac
+    [ "$_max" -gt "$_seq" ] && _seq=$_max
+    [ "$_seq" -lt 1 ] && _seq=1
+    _seq=$(( _seq + 1 ))
+    printf '%s\n' "$_seq" > "${NODEMCU_IDSEQ_FILE}.tmp" \
+        && $BB mv "${NODEMCU_IDSEQ_FILE}.tmp" "$NODEMCU_IDSEQ_FILE"
+    printf '%s' "$_seq"
+}
+# True while unit $1 still has a coin session in flight (a lock whose session
+# file exists) or unreplayed coins in a flash "pending" mirror row. Deleting it
+# then would orphan customer money: the boot replay resolves the PSK by node id.
+_nodemcu_busy() {
+    local _lf="/tmp/coin_lock_$1" _sid _f _pn
+    if [ -f "$_lf" ]; then
+        _sid=$($BB awk '{print $1; exit}' "$_lf")
+        [ -n "$_sid" ] && [ -f "/tmp/coin_sessions/$_sid" ] && return 0
+    fi
+    for _f in "$COIN_PENDING_DIR"/*; do
+        [ -f "$_f" ] || continue
+        case "$_f" in *.tmp) continue ;; esac
+        _pn=$($BB awk '{print ($5==""?1:$5); exit}' "$_f")
+        [ "$_pn" = "$1" ] && return 0
+    done
+    return 1
+}
+# Remove the per-unit runtime state of a deleted unit (lock + queue); with
+# force=1 also its pending mirror rows, which could never replay again.
+_nodemcu_purge_state() {
+    local _f _pn
+    rm -f "/tmp/coin_lock_$1" "/tmp/coin_queue_$1.txt" 2>/dev/null
+    [ "$2" = "1" ] || return 0
+    for _f in "$COIN_PENDING_DIR"/*; do
+        [ -f "$_f" ] || continue
+        _pn=$($BB awk '{print ($5==""?1:$5); exit}' "$_f")
+        [ "$_pn" = "$1" ] && rm -f "$_f"
+    done
+}
 # _nodemcu_conn ID  → sets NIP/NPT/CPSK for the given unit id (primary via
 # coin_config.env for #1, NODEMCU_EXTRA_FILE's id|title|ip|mac|port|psk|enabled
 # rows for #2+). Same resolution nodemcus_get/coin_reset already do inline for
@@ -267,12 +326,46 @@ _fmt_secs() {
 VOUCHER_FILE="$HDATA/vouchers.txt"
 NODEMCU_EXTRA_FILE="$HDATA/nodemcus_extra.txt"
 NODEMCU_ORDER_FILE="$HDATA/nodemcus_order.txt"
+NODEMCU_IDSEQ_FILE="$HDATA/nodemcus_idseq.txt"
+COIN_PENDING_DIR="$HDATA/coin_pending"
 # Drop a node id from the saved display-order file (best effort - the order
 # file is advisory; nodemcus_get and coin.sh both re-filter it against the
 # live set of ids, so a stale entry can never hide or duplicate a unit).
 _order_remove_id() {
     [ -f "$NODEMCU_ORDER_FILE" ] || return 0
     $BB grep -vx "$1" "$NODEMCU_ORDER_FILE" > "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null \
+        && $BB mv "${NODEMCU_ORDER_FILE}.tmp" "$NODEMCU_ORDER_FILE"
+    rm -f "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null
+}
+# The extra unit (#2+) that takes over the primary (#1) slot when the primary is
+# deleted: the first one in DISPLAY order (nodemcus_order.txt, then the extras
+# file's own order) - i.e. the first non-primary row the admin sees in the list.
+# Prints its id, or nothing when there is no extra unit.
+_nodemcu_promote_candidate() {
+    [ -f "$NODEMCU_EXTRA_FILE" ] || return 0
+    $BB awk -F'|' -v orderfile="$NODEMCU_ORDER_FILE" '
+        $1 ~ /^[0-9]+$/ && $1 + 0 != 1 { have[$1 + 0] = 1; if (first == "") first = $1 + 0 }
+        END {
+            found = 0
+            while ((getline l < orderfile) > 0) {
+                gsub(/[^0-9]/, "", l)
+                if (l != "" && ((l + 0) in have)) { print l + 0; found = 1; break }
+            }
+            close(orderfile)
+            if (!found && first != "") print first
+        }' "$NODEMCU_EXTRA_FILE"
+}
+# Display-order bookkeeping for a promotion: the old primary's "1" line goes and
+# the promoted unit's old id takes its place as "1", keeping its position in
+# the list. Best effort, like _order_remove_id.
+_order_promote_id() {
+    [ -f "$NODEMCU_ORDER_FILE" ] || return 0
+    $BB awk -v from="$1" '
+        { gsub(/[^0-9]/, "") }
+        $0 == "" { next }
+        $0 == "1" { next }
+        $0 == from { print "1"; next }
+        { print }' "$NODEMCU_ORDER_FILE" > "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null \
         && $BB mv "${NODEMCU_ORDER_FILE}.tmp" "$NODEMCU_ORDER_FILE"
     rm -f "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null
 }
@@ -326,27 +419,65 @@ _nodemcu_count() {
     [ -f "$NODEMCU_EXTRA_FILE" ] && _c=$(( _c + $($BB awk -F'|' '$1 ~ /^[0-9]+$/ {n++} END{print n+0}' "$NODEMCU_EXTRA_FILE") ))
     printf '%s' "$_c"
 }
-# Reassign every NodeMCU a pool IP (lowest-first, primary then extras order) so
-# they stay valid after the pool moves. Caller must have confirmed count <=
-# pool size and set the in-memory PORTAL_IP / DHCP_START to the NEW values.
+# Keep every NodeMCU inside the (possibly moved/shrunk) pool. A unit whose IP is
+# still a valid, unclaimed pool address KEEPS it (stable IPs, as the changelog
+# promises); only units that fell outside the pool - or collide - are given the
+# lowest free pool address (primary first, then file order). The old version
+# re-packed everyone on every DHCP save, so deleting a middle unit made the next
+# DNS-only save silently re-IP the units after it. MACs of units that actually
+# moved go to /tmp/hotspot_nodemcu_moved for lmehspt.sh's nodemcu_apply_moves
+# (targeted kick). Caller must have confirmed count <= pool size and set the
+# in-memory PORTAL_IP / DHCP_START to the NEW values.
 _dhcp_renormalize_ips() {
-    set -- $(_nodemcu_pool_ips)
-    _i=1
+    local _pool _pip _pmac _src _out="/tmp/nm_renorm.out" _npip
+    _pool=$(_nodemcu_pool_ips | $BB tr '\n' ' ')
     _pip="${NODEMCU_IP:-$(read_lmehspt_var NODEMCU_IP)}"
-    if [ -n "$_pip" ]; then
-        eval "_new=\${$_i}"
-        save_coin_env_var NODEMCU_IP "$_new"; set_lmehspt_var NODEMCU_IP "$_new"; set_globals_var NODEMCU_IP "$_new"
-        _i=$(( _i + 1 ))
+    _pmac="${NODEMCU_MAC:-$(read_lmehspt_var NODEMCU_MAC)}"
+    _src="$NODEMCU_EXTRA_FILE"; [ -f "$_src" ] || _src=/dev/null
+    rm -f /tmp/hotspot_nodemcu_moved
+
+    _lock
+    $BB awk -F'|' -v OFS='|' -v pool="$_pool" -v pip="$_pip" -v pmac="$_pmac" '
+        function nextfree() {
+            while (c <= np && (P[c] in used)) c++
+            if (c > np) return ""
+            used[P[c]] = 1
+            return P[c]
+        }
+        BEGIN { np = split(pool, P, " "); for (i = 1; i <= np; i++) inpool[P[i]] = 1; c = 1 }
+        $1 ~ /^[0-9]+$/ { n++; id[n]=$1; ti[n]=$2; ip[n]=$3; mac[n]=$4; pt[n]=$5; ps[n]=$6; en[n]=$7 }
+        END {
+            # pass 1: keep any valid, unclaimed pool IP (primary first)
+            if (pip != "" && (pip in inpool) && !(pip in used)) { used[pip] = 1; npip = pip }
+            for (i = 1; i <= n; i++)
+                if (ip[i] != "" && (ip[i] in inpool) && !(ip[i] in used)) { used[ip[i]] = 1; nip[i] = ip[i] }
+            # pass 2: re-home the rest onto the lowest free pool addresses
+            if (pip != "" && npip == "") { npip = nextfree(); if (npip == "") npip = pip }
+            for (i = 1; i <= n; i++)
+                if (nip[i] == "") { nip[i] = nextfree(); if (nip[i] == "") nip[i] = ip[i] }
+            print "P", npip
+            if (pip != "" && npip != pip && pmac != "") print "M", pmac
+            for (i = 1; i <= n; i++) {
+                if (nip[i] != ip[i]) { chg = 1; if (mac[i] != "") print "M", mac[i] }
+                print "R", id[i], ti[i], nip[i], mac[i], pt[i], ps[i], en[i]
+            }
+            if (chg) print "X", 1
+        }' "$_src" > "$_out" 2>/dev/null || { rm -f "$_out"; _unlock; return 1; }
+
+    _npip=$($BB sed -n 's/^P|//p' "$_out")
+    $BB sed -n 's/^M|//p' "$_out" > /tmp/hotspot_nodemcu_moved
+    [ -s /tmp/hotspot_nodemcu_moved ] || rm -f /tmp/hotspot_nodemcu_moved
+    # Only touch flash when something actually changed.
+    if $BB grep -q '^X|1$' "$_out" && [ -f "$NODEMCU_EXTRA_FILE" ]; then
+        $BB sed -n 's/^R|//p' "$_out" > "${NODEMCU_EXTRA_FILE}.tmp" \
+            && $BB mv "${NODEMCU_EXTRA_FILE}.tmp" "$NODEMCU_EXTRA_FILE"
+        sync
     fi
-    if [ -f "$NODEMCU_EXTRA_FILE" ]; then
-        : > /tmp/nm_renorm.tmp
-        while IFS='|' read -r _rid _rt _rip _rm _rp _rk _re; do
-            case "$_rid" in ''|*[!0-9]*) continue ;; esac
-            eval "_new=\${$_i}"
-            printf '%s|%s|%s|%s|%s|%s|%s\n' "$_rid" "$_rt" "$_new" "$_rm" "$_rp" "$_rk" "$_re" >> /tmp/nm_renorm.tmp
-            _i=$(( _i + 1 ))
-        done < "$NODEMCU_EXTRA_FILE"
-        $BB mv /tmp/nm_renorm.tmp "$NODEMCU_EXTRA_FILE"; sync
+    rm -f "$_out"
+    _unlock
+
+    if [ -n "$_npip" ] && [ "$_npip" != "$_pip" ]; then
+        save_coin_env_var NODEMCU_IP "$_npip"; set_lmehspt_var NODEMCU_IP "$_npip"; set_globals_var NODEMCU_IP "$_npip"
     fi
 }
 # ── DHCP dynamic lease helpers (leases page: list/renew/delete) ────────────
@@ -520,7 +651,7 @@ cfg_val_ok() {
             printf '%s' "$2" | $BB grep -qE '^[0-9]{1,7}$' ;;
         NODEMCU_PORT|PORTAL_PORT)
             printf '%s' "$2" | $BB grep -qE '^[0-9]{1,5}$' && [ "$2" -ge 1 ] && [ "$2" -le 65535 ] ;;
-        AUTO_PAUSE_ENABLED|AUTO_RESUME_ENABLED|RELOAD_AFTER_TIME_ADDED_ENABLED|EQUAL_SHARING_ENABLED|NODEMCU_1_ENABLED)
+        AUTO_PAUSE_ENABLED|AUTO_RESUME_ENABLED|RELOAD_AFTER_TIME_ADDED_ENABLED|EQUAL_SHARING_ENABLED|NODEMCU_1_ENABLED|AUTO_SWITCH)
             [ "$2" = "0" ] || [ "$2" = "1" ] ;;
         QOS_QDISC)
             # Strict enum: this lands in lmehspt.sh / globals.env / coin_config.env.
@@ -533,6 +664,15 @@ cfg_val_ok() {
             # "PESO:MINUTES" or "PESO:MINUTES:VALIDITY", space separated. Also
             # echoed raw into JSON that the unauthenticated portal reads.
             printf '%s' "$2" | $BB grep -qE '^[0-9.]+(:[0-9.]+){1,2}( [0-9.]+(:[0-9.]+){1,2})*$' ;;
+        DATA_RATES)
+            # "PESO:MB" or "PESO:MB:VALIDITY_MIN", space separated (spec 5.1.1). Same shape as
+            # COIN_RATES but integer pesos, MB may carry up to 6 decimals, validity is integer
+            # minutes. The caps (6 digits each) are the ones of an amount_mb / validity_min voucher
+            # token (spec 6.1.1), so every byte count stays exact in awk. Also echoed raw into
+            # JSON that the unauthenticated portal reads, so nothing outside this alphabet.
+            printf '%s' "$2" | $BB grep -qE '^[0-9]{1,6}:[0-9]{1,6}(\.[0-9]{1,6})?(:[0-9]{1,6})?( [0-9]{1,6}:[0-9]{1,6}(\.[0-9]{1,6})?(:[0-9]{1,6})?)*$' || return 1
+            # A tier that would sell nothing is rejected, not skipped (a regex cannot test a number).
+            printf '%s\n' "$2" | $BB tr ' ' '\n' | $BB awk -F: '{ if ($1 + 0 <= 0 || $2 + 0 <= 0) bad = 1 } END { exit bad }' ;;
         NODEMCU_1_TITLE)
             [ "${#2}" -le 64 ] ;;
         COIN_PSK)
@@ -593,6 +733,45 @@ bot_running() {
 }
 
 esc_json() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# True when a rate list has at least one token that sells something: PESO > 0 and
+# the amount (minutes or MB) > 0. This is what "enabled" means (GOAL.md 2, spec 5.1.2).
+rates_on() { printf '%s\n' "$1" | $BB tr ' ' '\n' | $BB awk -F: '$1 + 0 > 0 && $2 + 0 > 0 { f = 1 } END { exit !f }'; }
+
+# Admin gating (spec 2.0 rule 2): the data keys of a reply are present only when a data rate is
+# configured or either data file exists. When this is false a reply is byte-identical to today's.
+data_rel() {
+    [ -f "${DATA_FILE:-$HDATA/data_balances.txt}" ] && return 0
+    [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] && return 0
+    load_coin_env
+    if [ "${DATA_RATES+x}" = x ]; then _dr="$DATA_RATES"; else _dr="$(read_lmehspt_var DATA_RATES)"; fi
+    rates_on "$_dr"
+}
+
+# Admin data amounts (spec 2.6 add_data / remove_data / create_session): $1 is the raw text of "mb".
+# Digits only, REJECTED not reduced (1.5 is not 15), 1 to 6 digits, > 0. Sets MB_ERR ("" | missing_mb |
+# bad_mb) and MB_BYTES (mb * 1,000,000, in awk: byte counts never go through shell arithmetic, D-7).
+parse_mb() {
+    MB_ERR=""; MB_BYTES=0
+    if [ -z "$1" ]; then MB_ERR=missing_mb; return 1; fi
+    case "$1" in *[!0-9]*) MB_ERR=bad_mb; return 1 ;; esac
+    _pm=$(printf '%s' "$1" | $BB sed 's/^0*//')
+    if [ -z "$_pm" ] || [ "${#_pm}" -gt 6 ]; then MB_ERR=bad_mb; return 1; fi
+    MB_BYTES=$($BB awk -v m="$_pm" 'BEGIN { printf "%.0f", m * 1000000 }')
+}
+
+# grant_data (datalib.sh) leaves its reason in DATA_GRANT_REASON. Two families (spec 8.3 rule 4, D-36):
+#   no_class | whitelisted | rules    the balance IS credited and stays PAUSED: only the start failed
+#   lock | commit | args | no_rvd     NOTHING was credited
+# grant_err prints the error name an admin reply uses for the second family.
+grant_err() {
+    case "$1" in
+        lock|commit) echo try_again ;;
+        no_rvd)      echo data_unavailable ;;
+        '')          echo grant_failed ;;
+        *)           echo "$1" ;;
+    esac
+}
 
 # Resolve a wlan* netdev name to its WLAN(1)_MBSSIB_TBL row and report
 # whether wlanbasic has it disabled. Naming per lmehspt.sh/wan-repurpose.cgi:
@@ -675,6 +854,27 @@ urldecode() {
 QS="$QUERY_STRING"
 
 # ================================================================
+# Hotspot currency symbol. One UTF-8 line in hotspot_data/portal_currency, kept
+# out of portal.env on purpose (portal_set and the logo upload rewrite that file
+# from scratch). Missing or empty = the peso sign. portal_config.sh (the portal)
+# and notify_templates.sh (the *currency* token) read the same file.
+# ================================================================
+cur_get() {
+    _cg=""
+    [ -f "$HDATA/portal_currency" ] && _cg=$($BB head -n1 "$HDATA/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
+    [ -n "$_cg" ] || _cg="₱"
+    printf '%s' "$_cg"
+}
+
+# ================================================================
+# GET ?action=currency_get  -> {ok, currency}
+# Small and early in the file on purpose: the admin pages ask for it on load.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=currency_get"; then
+    ok_json "{\"ok\":true,\"currency\":\"$(esc_json "$(cur_get)")\"}"
+fi
+
+# ================================================================
 # GET ?action=config_get
 # Returns all config vars (coin_config.env takes priority over lmehspt.sh)
 # ================================================================
@@ -701,6 +901,17 @@ if echo "$QS" | $BB grep -q "action=config_get"; then
     QDS="${QOS_QDISC_STATUS:-/tmp/hotspot_qdisc_status}"
     QDA=$($BB sed -n 's/^active=//p' "$QDS" 2>/dev/null | $BB head -n 1)
     QDN=$($BB sed -n 's/^note=//p'   "$QDS" 2>/dev/null | $BB head -n 1)
+    # Hardware NAT state, one word that lmehspt.sh's hwnat_off() publishes to a
+    # tmpfs file while the hotspot runs (D-17, O3-4). Read only: this CGI never
+    # writes it. The whole file is read and whitelisted, so the reply stays valid
+    # JSON and no file content reaches it; a missing file (hotspot stopped), a
+    # file of two lines or any other word gives "".
+    HWS="${HWNAT_STATE:-/tmp/hotspot_hwnat_state}"
+    HWV=$($BB cat "$HWS" 2>/dev/null)
+    case "$HWV" in
+        off|kept-off|failed|n/a|config-off) ;;
+        *) HWV="" ;;
+    esac
     CE="${COIN_ENABLED:-$(read_lmehspt_var COIN_ENABLED)}"
     VE="${VOUCHER_ENABLED:-$(read_lmehspt_var VOUCHER_ENABLED)}"
     NIP="${NODEMCU_IP:-$(read_lmehspt_var NODEMCU_IP)}"
@@ -710,7 +921,15 @@ if echo "$QS" | $BB grep -q "action=config_get"; then
     NEN="${NODEMCU_1_ENABLED:-$(read_lmehspt_var NODEMCU_1_ENABLED)}"
     NEN_BOOL="true"; [ "${NEN:-1}" = "0" ] && NEN_BOOL="false"
     CT="${COIN_TIMEOUT:-$(read_lmehspt_var COIN_TIMEOUT)}"
-    CR="${COIN_RATES:-$(read_lmehspt_var COIN_RATES)}"
+    # A rate list may be legitimately EMPTY (data-only or time-only operation, spec 1.7): when the
+    # key is present in coin_config.env, even empty, it is the answer; only a missing key falls
+    # back to the stored default (a cleared list must not resurrect the shipped time rates).
+    if [ "${COIN_RATES+x}" = x ]; then CR="$COIN_RATES"; else CR="$(read_lmehspt_var COIN_RATES)"; fi
+    if [ "${DATA_RATES+x}" = x ]; then DR="$DATA_RATES"; else DR="$(read_lmehspt_var DATA_RATES)"; fi
+    ASW="${AUTO_SWITCH:-$(read_lmehspt_var AUTO_SWITCH)}"
+    ASW_BOOL="false"; [ "${ASW:-0}" = "1" ] && ASW_BOOL="true"
+    TIME_EN="false"; rates_on "$CR" && TIME_EN="true"
+    DATA_EN="false"; rates_on "$DR" && DATA_EN="true"
     CPSK="${COIN_PSK:-$(read_lmehspt_var COIN_PSK)}"
     CST="${COIN_STRIKE_THRESHOLD:-$(read_lmehspt_var COIN_STRIKE_THRESHOLD)}"
     CCD="${COIN_COOLDOWN:-$(read_lmehspt_var COIN_COOLDOWN)}"
@@ -808,8 +1027,13 @@ if echo "$QS" | $BB grep -q "action=config_get"; then
 \"free_wifi_expiry_mode\":\"$FWX\",
 \"free_wifi_expiry_minutes\":\"$FWXM\",
 \"free_wifi_claims\":$FW_CLAIMS,
+\"hwnat_state\":\"$HWV\",
 \"internet_up\":$INET_UP,
-\"hotspot_running\":$HSP_RUNNING}"
+\"hotspot_running\":$HSP_RUNNING,
+\"data_rates\":\"$(esc_json "$DR")\",
+\"time_enabled\":$TIME_EN,
+\"data_enabled\":$DATA_EN,
+\"auto_switch\":$ASW_BOOL}"
 fi
 
 # ================================================================
@@ -842,12 +1066,21 @@ if echo "$QS" | $BB grep -q "action=config_set"; then
     # Validate EVERY submitted field before writing ANY of them: a bad value
     # must not leave the three config files half-updated, and none of these
     # values may reach a root-sourced file unchecked (see env_val_safe above).
-    for _m in GLOBAL_RATE:global_rate PER_USER_RATE:per_user_rate PER_USER_BURST:per_user_burst UNAUTH_RATE:unauth_rate INACTIVITY_TIMEOUT:inactivity_timeout AUTO_PAUSE_ENABLED:auto_pause_enabled AUTO_RESUME_ENABLED:auto_resume_enabled RELOAD_AFTER_TIME_ADDED_ENABLED:reload_after_time_added EQUAL_SHARING_ENABLED:equal_sharing_enabled QOS_QDISC:qos_qdisc NODEMCU_IP:nodemcu_ip NODEMCU_MAC:nodemcu_mac NODEMCU_PORT:nodemcu_port NODEMCU_1_TITLE:nodemcu_1_title NODEMCU_1_ENABLED:nodemcu_1_enabled COIN_TIMEOUT:coin_timeout COIN_RATES:coin_rates COIN_PSK:coin_psk COIN_STRIKE_THRESHOLD:coin_strike_threshold COIN_COOLDOWN:coin_cooldown VOUCHER_STRIKE_THRESHOLD:voucher_strike_threshold VOUCHER_COOLDOWN:voucher_cooldown PORTAL_IP:portal_ip PORTAL_PORT:portal_port; do
+    for _m in GLOBAL_RATE:global_rate PER_USER_RATE:per_user_rate PER_USER_BURST:per_user_burst UNAUTH_RATE:unauth_rate INACTIVITY_TIMEOUT:inactivity_timeout AUTO_PAUSE_ENABLED:auto_pause_enabled AUTO_RESUME_ENABLED:auto_resume_enabled RELOAD_AFTER_TIME_ADDED_ENABLED:reload_after_time_added EQUAL_SHARING_ENABLED:equal_sharing_enabled QOS_QDISC:qos_qdisc NODEMCU_IP:nodemcu_ip NODEMCU_MAC:nodemcu_mac NODEMCU_PORT:nodemcu_port NODEMCU_1_TITLE:nodemcu_1_title NODEMCU_1_ENABLED:nodemcu_1_enabled COIN_TIMEOUT:coin_timeout COIN_RATES:coin_rates COIN_PSK:coin_psk COIN_STRIKE_THRESHOLD:coin_strike_threshold COIN_COOLDOWN:coin_cooldown VOUCHER_STRIKE_THRESHOLD:voucher_strike_threshold VOUCHER_COOLDOWN:voucher_cooldown PORTAL_IP:portal_ip PORTAL_PORT:portal_port DATA_RATES:data_rates; do
         _k=${_m%%:*}; _f=${_m#*:}
         _v=$(fget "$_f")
         [ -z "$_v" ] && continue
         cfg_val_ok "$_k" "$_v" || err_json "invalid_$_f"
     done
+
+    # Clearing a rate list (spec 2.6, S2-6): X_clear=1 writes an EMPTY list to all three stores
+    # (apply_if skips empty values, so an empty field alone can never clear anything). The matching
+    # rate field must then be absent or empty. Checked before anything is written.
+    _CLR_C=$(fget coin_rates_clear); _CLR_D=$(fget data_rates_clear)
+    case "$_CLR_C" in ""|0|1) ;; *) err_json "invalid_coin_rates_clear" ;; esac
+    case "$_CLR_D" in ""|0|1) ;; *) err_json "invalid_data_rates_clear" ;; esac
+    if [ "$_CLR_C" = "1" ] && [ -n "$(fget coin_rates)" ]; then err_json "conflicting_rates"; fi
+    if [ "$_CLR_D" = "1" ] && [ -n "$(fget data_rates)" ]; then err_json "conflicting_rates"; fi
 
     # Capture old NodeMCU values before overwriting so we can detect a change
     OLD_NIP=$(read_lmehspt_var NODEMCU_IP)
@@ -878,6 +1111,13 @@ if echo "$QS" | $BB grep -q "action=config_set"; then
     apply_if "VOUCHER_COOLDOWN"    "$(fget voucher_cooldown)"
     apply_if "PORTAL_IP"           "$(fget portal_ip)"
     apply_if "PORTAL_PORT"         "$(fget portal_port)"
+    apply_if "DATA_RATES"          "$(fget data_rates)"
+    if [ "$_CLR_C" = "1" ]; then
+        save_coin_env_var "COIN_RATES" ""; set_lmehspt_var "COIN_RATES" ""; set_globals_var "COIN_RATES" ""
+    fi
+    if [ "$_CLR_D" = "1" ]; then
+        save_coin_env_var "DATA_RATES" ""; set_lmehspt_var "DATA_RATES" ""; set_globals_var "DATA_RATES" ""
+    fi
 
     # Restart DHCP when the NodeMCU static-lease entry changed OR it was
     # enabled/disabled — start_dhcp() in lmehspt.sh bakes NODEMCU_IP/MAC (and
@@ -925,7 +1165,14 @@ if echo "$QS" | $BB grep -q "action=config_set"; then
         # on Guard 2's own on-demand ping-and-retry.
         ping -c 1 -W 1 "$NEW_NIP" >/dev/null 2>&1
     fi
-    touch /tmp/hotspot_qos_reload
+    # A QoS reload rebuilds every class and so destroys the per-client byte counters the data
+    # meter reads (spec 3.7). Rate lists never touch QoS, so a save that carries nothing but rate
+    # lists must not trigger one (spec 2.6, C group 1 change 5).
+    if printf '%s' "$POST_DATA" | $BB tr '&' '\n' \
+        | $BB grep -v -E '^(coin_rates|data_rates|coin_rates_clear|data_rates_clear)=' \
+        | $BB grep -q '^[^=][^=]*=.'; then
+        touch /tmp/hotspot_qos_reload
+    fi
     ok_json "{\"ok\":true}"
 fi
 
@@ -945,7 +1192,10 @@ fi
 
 # ================================================================
 # POST ?action=hotspot_start
-# Launches lmehspt.sh in background; marks HOTSPOT_ENABLED=1
+# Launches lmehspt.sh in background; marks HOTSPOT_ENABLED=1 in coin_config.env,
+# lmehspt.sh and the persistent globals.env. globals.env is sourced after
+# lmehspt.sh's own default and wins at the next boot, so a Start after a Stop
+# persists too (D-25).
 # ================================================================
 if echo "$QS" | $BB grep -q "action=hotspot_start"; then
     if hotspot_running; then
@@ -953,6 +1203,7 @@ if echo "$QS" | $BB grep -q "action=hotspot_start"; then
     fi
     set_lmehspt_var "HOTSPOT_ENABLED" "1"
     save_coin_env_var "HOTSPOT_ENABLED" "1"
+    set_globals_var   "HOTSPOT_ENABLED" "1"
     /lmepisowifi/lmehspt.sh >/tmp/lmehspt_start.log 2>&1 &
     # Poll for the watchdog PID file instead of a fixed sleep — wait_for_wlan_ready
     # can block 90-180s at first boot, so sleep 2 would report false "not running"
@@ -972,11 +1223,30 @@ fi
 
 # ================================================================
 # POST ?action=hotspot_stop
-# Kills the watchdog, tears down iptables/tc, marks HOTSPOT_ENABLED=0
+# Kills the watchdog, tears down iptables/tc, marks HOTSPOT_ENABLED=0 in the
+# same three stores. Without the globals.env write the stop was lost at the
+# next boot: globals.env (seeded HOTSPOT_ENABLED="1") is sourced after
+# lmehspt.sh's own value, the daemon came back and turned hardware NAT off
+# again (D-25, V-11.7). With it the boot gate in lmehspt.sh exits before any
+# setup, so hardware NAT stays at its boot value (D-17 R3 is unchanged: it is
+# restored here, on a real Stop only).
 # ================================================================
 if echo "$QS" | $BB grep -q "action=hotspot_stop"; then
     set_lmehspt_var "HOTSPOT_ENABLED" "0"
     save_coin_env_var "HOTSPOT_ENABLED" "0"
+    set_globals_var   "HOTSPOT_ENABLED" "0"
+
+    # Data sessions (spec 2.6, 3.7, D-34): while the counters still exist, snapshot every
+    # running data client, flush the balances to flash and stop the meter. The rows of
+    # DATA_ACTIVE_FILE are KEPT: the sessions resume with the hotspot. Taken with _lock (the
+    # wait is bounded: _lock steals a dead holder's lock at once and any lock after 30 s) and
+    # data_stop_prepare does its own bounded wait for DATA_LOCK; the stop goes on regardless.
+    # Only when a data session is running, so a time-only Stop is exactly what it was.
+    if type data_stop_prepare >/dev/null 2>&1 && [ -s "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
+        _lock
+        data_stop_prepare >/dev/null 2>&1
+        _unlock
+    fi
 
     # Kill watchdog
     if [ -f /tmp/hotspot_watchdog.pid ]; then
@@ -1006,6 +1276,15 @@ if echo "$QS" | $BB grep -q "action=hotspot_stop"; then
     . /lmepisowifi/lmehspt.sh --lib
     cleanup_old_hotspot
 
+    # D-17 R3: this is a real disable, so give hardware NAT back. hwnat_restore
+    # does nothing unless the daemon itself turned it off (marker file), so it
+    # is safe on a router that never had it changed. Keep it HERE, after
+    # cleanup_old_hotspot, and never inside cleanup_old_hotspot (that runs at
+    # every restart, where D-17 says hardware NAT stays off). Silent on purpose:
+    # ok_json prints the HTTP headers itself, so stray output would break the
+    # reply. The type guard makes it a no-op against a lmehspt.sh without it.
+    type hwnat_restore >/dev/null 2>&1 && hwnat_restore >/dev/null 2>&1
+
     ok_json "{\"ok\":true,\"running\":false}"
 fi
 
@@ -1016,6 +1295,48 @@ if echo "$QS" | $BB grep -q "action=sessions"; then
     _lock
     UPTIME=$($BB awk '{print int($1)}' /proc/uptime)
     OUT="["; SEP=""; SEEN_MACS=" "
+
+    # Data (spec 2.6): when data is relevant every row also carries mode, data_remaining, data_total,
+    # data_used and data_paused (and data_conflict when macfix refused a reconciliation), appended
+    # before the closing brace through ${DJ}; ${DJ} is empty otherwise, so a time-only box gets
+    # today's rows byte for byte. ONE row per MAC (the page keys its table by MAC): a MAC that holds
+    # time AND data is one row, a MAC that is listed only for its data gets a row of its own below.
+    # Both data files are read ONCE into DMAP (" mac=remain/total/used/running ..."), bytes only in
+    # awk, so a row costs no extra process; no DATA_LOCK (every writer replaces whole files).
+    D_REL=0; DMAP=""; DCONF=" "; DJ=""; _DRUN=0
+    if data_rel; then
+        D_REL=1
+        _DF="${DATA_FILE:-$HDATA/data_balances.txt}"; _DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+        [ -f "$_DF" ] || _DF=/dev/null; [ -f "$_DAF" ] || _DAF=/dev/null
+        DMAP=$($BB awk -v af="$_DAF" '
+            BEGIN { while ((getline line < af) > 0) { n = split(line, a, " "); if (n >= 5) { run[a[1]] = 1; arem[a[1]] = a[5] } } }
+            NF >= 3 {
+                m = $1; rem = $2; tot = $3
+                if (m in run) rem = arem[m]
+                if (rem + 0 > tot + 0) tot = rem
+                used = tot - rem; if (used < 0) used = 0
+                seen[m] = 1
+                printf " %s=%.0f/%.0f/%.0f/%d", m, rem, tot, used, (m in run) ? 1 : 0
+            }
+            END { for (m in run) if (!(m in seen)) printf " %s=%.0f/%.0f/0/1", m, arem[m], arem[m] }
+        ' "$_DF")
+        [ -f /tmp/data_conflicts.txt ] && DCONF=" $($BB awk '{ print $1; print $2 }' /tmp/data_conflicts.txt | $BB tr '\n' ' ')"
+    fi
+    # $1 = mac, $2 = "time" for a row built from a LIVE time session, else "" (derive). Sets DJ and _DRUN.
+    _dkeys() {
+        DJ=""; _DRUN=0; [ "$D_REL" = "1" ] || return 0
+        local _t="${DMAP#*" $1="}" _r=0 _tt=0 _u=0 _have=0 _m="$2" _dp=false
+        if [ "$_t" != "$DMAP" ]; then
+            _have=1; _t="${_t%% *}"
+            IFS=/ read -r _r _tt _u _DRUN <<EOT
+$_t
+EOT
+        fi
+        [ -n "$_m" ] || { if [ "$_DRUN" = "1" ]; then _m=data; else _m=none; fi; }
+        if [ "$_have" = "1" ] && [ "$_DRUN" != "1" ]; then _dp=true; fi
+        DJ=",\"mode\":\"$_m\",\"data_remaining\":$_r,\"data_total\":$_tt,\"data_used\":$_u,\"data_paused\":$_dp"
+        case "$DCONF" in *" $1 "*) DJ="$DJ,\"data_conflict\":true" ;; esac
+    }
     if [ -f "$SESSION_DATA" ]; then
         while read -r mac expiry total; do
             [ -n "$mac" ] || continue
@@ -1029,7 +1350,8 @@ if echo "$QS" | $BB grep -q "action=sessions"; then
             bank=0
             [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
             case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":false,\"available_coins\":$bank}"
+            _dkeys "$mac" time
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":false,\"available_coins\":$bank${DJ}}"
             SEP=","
             SEEN_MACS="${SEEN_MACS}${mac} "
         done < "$SESSION_DATA"
@@ -1043,10 +1365,31 @@ if echo "$QS" | $BB grep -q "action=sessions"; then
             bank=0
             [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
             case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":true,\"available_coins\":$bank}"
+            _dkeys "$mac" ""
+            _pz=true; [ "$_DRUN" = "1" ] && _pz=false
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
             SEP=","
             SEEN_MACS="${SEEN_MACS}${mac} "
         done < "$USERS_FILE"
+    fi
+    # A MAC listed only because it holds data (nothing above surfaced it): its own row, time numbers 0,
+    # "paused" = no data running. Added to SEEN_MACS so the coins-only loop below skips it.
+    if [ "$D_REL" = "1" ]; then
+        for _tok in $DMAP; do
+            mac="${_tok%%=*}"
+            case "$SEEN_MACS" in *" ${mac} "*) continue ;; esac
+            ip=""
+            [ -f /tmp/hotspot_ip_map.txt ] && ip=$($BB grep "^$mac " /tmp/hotspot_ip_map.txt | $BB awk '{print $2}' | head -1)
+            [ -z "$ip" ] && ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
+            bank=0
+            [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
+            case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
+            _dkeys "$mac" ""
+            _pz=true; [ "$_DRUN" = "1" ] && _pz=false
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
+            SEP=","
+            SEEN_MACS="${SEEN_MACS}${mac} "
+        done
     fi
     # A MAC that inserted coins below the minimum tier has no active/paused
     # session at all until it crosses one — nothing above would otherwise
@@ -1059,7 +1402,8 @@ if echo "$QS" | $BB grep -q "action=sessions"; then
             [ "$bank" -gt 0 ] || continue
             case "$SEEN_MACS" in *" ${mac} "*) continue ;; esac
             ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":false,\"coins_only\":true,\"available_coins\":$bank}"
+            _dkeys "$mac" ""
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":false,\"coins_only\":true,\"available_coins\":$bank${DJ}}"
             SEP=","
         done < "$COIN_BANK_FILE"
     fi
@@ -1083,6 +1427,7 @@ if echo "$QS" | $BB grep -q "action=kick"; then
     ACTIVITY_FILE="/tmp/hotspot_activity.txt"
     UPTIME=$($BB awk '{print int($1)}' /proc/uptime)
     PAUSED="false"
+    K_DATA=0; _K_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
     _lock
     # Kick == PAUSE: move the device out of RAM active and into the flash master database
@@ -1112,6 +1457,27 @@ if echo "$QS" | $BB grep -q "action=kick"; then
         # AUTO_RESUME_ENABLED can't silently resume it.
         [ -f "$AUTO_PAUSED_FILE" ] && { $BB grep -vx "$MAC" "$AUTO_PAUSED_FILE" > /tmp/kick_ap.tmp 2>/dev/null; $BB mv /tmp/kick_ap.tmp "$AUTO_PAUSED_FILE"; }
         PAUSED="true"
+
+    # A MAC that is running DATA has no SESSION_DATA row, yet the iptables lines below delete its
+    # rules unconditionally; and a kick must PAUSE it, keeping the balance (spec 2.6, [E], [B]).
+    # data_pause_mac (datalib.sh, _lock held by this CGI) takes DATA_LOCK itself with a BOUNDED wait
+    # (D-38), snapshots first, moves the row to DATA_FILE with its frozen bucket, removes the two
+    # iptables rules and drops the active row; the QoS class stays (D-36, A-29). It can FAIL (lock or
+    # flush) and then removes NOTHING and the session keeps running: that is reported, and nothing
+    # below runs (cutting the rules of a session whose row is still there would split the two).
+    elif [ -f "$_K_DAF" ] && $BB grep -q "^$MAC " "$_K_DAF" 2>/dev/null && type data_pause_mac >/dev/null 2>&1; then
+        if ! data_pause_mac "$MAC"; then
+            _unlock; err_json "try_again"
+        fi
+        K_DATA=1
+        # The alert's figures: the exact balance as paused (DATA_PAUSED_REMAIN) and the TOTAL of the
+        # row the pause just wrote.
+        K_DREM="${DATA_PAUSED_REMAIN:-0}"
+        K_DTOT=$($BB awk -v m="$MAC" '$1==m { print $3; exit }' "${DATA_FILE:-$HDATA/data_balances.txt}" 2>/dev/null)
+        case "$K_DREM" in ''|*[!0-9]*) K_DREM=0 ;; esac
+        case "$K_DTOT" in ''|*[!0-9]*) K_DTOT=$K_DREM ;; esac
+        [ -f "$AUTO_PAUSED_FILE" ] && { $BB grep -vx "$MAC" "$AUTO_PAUSED_FILE" > /tmp/kick_ap.tmp 2>/dev/null; $BB mv /tmp/kick_ap.tmp "$AUTO_PAUSED_FILE"; }
+        PAUSED="true"
     fi
     _unlock
 
@@ -1130,15 +1496,40 @@ if echo "$QS" | $BB grep -q "action=kick"; then
         . /lmepisowifi/hotspot/notify_templates.sh
         _P_ACTIVE=$($BB grep -c '.' "$SESSION_DATA" 2>/dev/null)
         [ -n "$_P_ACTIVE" ] || _P_ACTIVE=0
-        _P_MSG=$(tpl_render "$TPL_SESSION_PAUSED" \
-            reason "Manually" \
-            remainingtime "$(_fmt_secs "$REM")" \
-            totaltime "$(_fmt_secs "$K_TOT")" \
-            mac "$MAC" \
-            activeusrcount "${_P_ACTIVE:-0}")
-        ( /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$MAC" >/dev/null 2>&1 </dev/null & )
+        # activeusrcount counts the running data sessions too (spec 8.x, the /kick alert row).
+        if [ -f "$_K_DAF" ]; then
+            _P_D=$($BB grep -c '.' "$_K_DAF" 2>/dev/null)
+            [ -n "$_P_D" ] && _P_ACTIVE=$(( _P_ACTIVE + _P_D ))
+        fi
+        if [ "$K_DATA" = "1" ]; then
+            # The data wording is TPL_DATA_SESSION_PAUSED (T2, notify_templates.sh): until it exists no
+            # alert is sent rather than a time-shaped message with a byte count in it.
+            if [ -n "${TPL_DATA_SESSION_PAUSED:-}" ]; then
+                _KDR="$K_DREM"; _KDT="$K_DTOT"
+                if type _fmt_bytes >/dev/null 2>&1; then _KDR=$(_fmt_bytes "$K_DREM"); _KDT=$(_fmt_bytes "$K_DTOT"); fi
+                _P_MSG=$(tpl_render "$TPL_DATA_SESSION_PAUSED" \
+                    reason "Manually" \
+                    remainingdata "$_KDR" \
+                    totaldata "$_KDT" \
+                    mac "$MAC" \
+                    activeusrcount "${_P_ACTIVE:-0}")
+                ( /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$MAC" >/dev/null 2>&1 </dev/null & )
+            fi
+        else
+            _P_MSG=$(tpl_render "$TPL_SESSION_PAUSED" \
+                reason "Manually" \
+                remainingtime "$(_fmt_secs "$REM")" \
+                totaltime "$(_fmt_secs "$K_TOT")" \
+                mac "$MAC" \
+                activeusrcount "${_P_ACTIVE:-0}")
+            ( /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$MAC" >/dev/null 2>&1 </dev/null & )
+        fi
     fi
 
+    # "mode":"data" is added on the data branch only; the time reply is untouched.
+    if [ "$K_DATA" = "1" ]; then
+        ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"paused\":$PAUSED,\"mode\":\"data\"}"
+    fi
     ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"paused\":$PAUSED}"
 fi
 
@@ -1157,8 +1548,12 @@ if echo "$QS" | $BB grep -q "action=add_time"; then
     ADD=$(( MINS * 60 ))
     UPTIME=$($BB awk '{print int($1)}' /proc/uptime)
     FOUND=0
+    # A MAC that is running DATA gets its time as a BALANCE only (D-8, A-35): a paused time row is
+    # extended or created, no live row and no rules, so the mode never changes under the customer.
+    DATA_RUN=0; _AT_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
     _lock
+    [ -f "$_AT_DAF" ] && $BB grep -q "^$MAC " "$_AT_DAF" 2>/dev/null && DATA_RUN=1
     # Active session -> update RAM and Flash
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
         $BB awk -v m="$MAC" -v add="$ADD" -v up="$UPTIME" '
@@ -1199,8 +1594,14 @@ if echo "$QS" | $BB grep -q "action=add_time"; then
         FOUND=1
     fi
 
-    # No existing session -> create a fresh active one
-    if [ "$FOUND" -eq 0 ]; then
+    # No existing session -> create a fresh active one (a PAUSED balance row for a MAC running data)
+    if [ "$FOUND" -eq 0 ] && [ "$DATA_RUN" = "1" ]; then
+        mkdir -p "$HDATA"; touch "$USERS_FILE"
+        if _users_file_stage_excl "$MAC"; then
+            echo "$MAC paused $ADD $ADD $(_fmt_secs "$ADD")" >> "${USERS_FILE}.tmp"
+            _users_file_commit
+        fi
+    elif [ "$FOUND" -eq 0 ]; then
         mkdir -p "$HDATA"; touch "$SESSION_DATA"; touch "$USERS_FILE"
         echo "$MAC $(( UPTIME + ADD )) $ADD" >> "$SESSION_DATA"
         
@@ -1215,6 +1616,9 @@ if echo "$QS" | $BB grep -q "action=add_time"; then
     _unlock
 
     CREATED="false"; [ "$FOUND" -eq 0 ] && CREATED="true"
+    if [ "$DATA_RUN" = "1" ]; then
+        ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"added\":$ADD,\"created\":$CREATED,\"balance_only\":true}"
+    fi
     ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"added\":$ADD,\"created\":$CREATED}"
 fi
 
@@ -1229,9 +1633,16 @@ if echo "$QS" | $BB grep -q "action=create_session"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     MINS=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*minutes=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
+    # New optional fields (spec 2.6): mode=time|data (default time) and mb (data). Anchored extractor.
+    SES_MODE=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mode=' | $BB sed 's/^mode=//' | head -1)
+    SES_MB=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mb=' | $BB sed 's/^mb=//' | head -1)
+    [ -z "$SES_MODE" ] && SES_MODE="time"
+    case "$SES_MODE" in time|data) ;; *) err_json "bad_mode" ;; esac
     [ -z "$MAC" ]  && err_json "missing_mac"
-    [ -z "$MINS" ] && err_json "missing_minutes"
-    [ "$MINS" -le 0 ] 2>/dev/null && err_json "bad_minutes"
+    if [ "$SES_MODE" = "time" ]; then
+        [ -z "$MINS" ] && err_json "missing_minutes"
+        [ "$MINS" -le 0 ] 2>/dev/null && err_json "bad_minutes"
+    fi
 
     # Manual entry has no ARP/DHCP source to sanity-check against (every
     # other action here only ever sees MACs the router itself already
@@ -1242,17 +1653,50 @@ if echo "$QS" | $BB grep -q "action=create_session"; then
         *) err_json "bad_mac" ;;
     esac
 
-    ADD=$(( MINS * 60 ))
+    if [ "$SES_MODE" = "data" ]; then
+        # There is no "missing_mb" here: an absent amount is a bad one (spec 2.6 lists bad_mb only).
+        parse_mb "$SES_MB" || err_json "bad_mb"
+        type grant_data >/dev/null 2>&1 || err_json "data_unavailable"
+    else
+        ADD=$(( MINS * 60 ))
+    fi
     UPTIME=$($BB awk '{print int($1)}' /proc/uptime)
 
     _lock
     # Duplicate guard: same two places add_time checks for an existing
     # session (live RAM table, then the flash-persisted paused row).
+    # A MAC is in one mode at a time: a time session is refused when the MAC has a live or paused
+    # time row OR runs data; a data session when it already has a data row OR runs time.
+    _CS_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"; _CS_DF="${DATA_FILE:-$HDATA/data_balances.txt}"
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
         _unlock; err_json "session_exists"
     fi
-    if [ -f "$USERS_FILE" ] && $BB grep -q "^$MAC paused " "$USERS_FILE"; then
-        _unlock; err_json "session_exists"
+    if [ "$SES_MODE" = "time" ]; then
+        if [ -f "$USERS_FILE" ] && $BB grep -q "^$MAC paused " "$USERS_FILE"; then
+            _unlock; err_json "session_exists"
+        fi
+        if [ -f "$_CS_DAF" ] && $BB grep -q "^$MAC " "$_CS_DAF"; then
+            _unlock; err_json "session_exists"
+        fi
+    else
+        if { [ -f "$_CS_DF" ] && $BB grep -q "^$MAC " "$_CS_DF"; } || { [ -f "$_CS_DAF" ] && $BB grep -q "^$MAC " "$_CS_DAF"; }; then
+            _unlock; err_json "session_exists"
+        fi
+        # grant_data (datalib.sh): guarded DATA_FILE write, active row, nat + HOTSPOT_FWD rules, class check.
+        if ! grant_data "$MAC" "$MB_BYTES" 0 0 RESUME; then
+            _CS_WHY="$DATA_GRANT_REASON"
+            _unlock
+            case "$_CS_WHY" in
+                no_class|whitelisted|rules)
+                    # The balance WAS credited and stays paused; only the start failed. The spec's error
+                    # names are kept, and "credited":true says what the admin would otherwise discover
+                    # later in the list.
+                    ok_json "{\"ok\":false,\"error\":\"$_CS_WHY\",\"credited\":true}" ;;
+                *) err_json "$(grant_err "$_CS_WHY")" ;;
+            esac
+        fi
+        _unlock
+        ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"added_bytes\":$MB_BYTES}"
     fi
 
     mkdir -p "$HDATA"; touch "$SESSION_DATA"; touch "$USERS_FILE"
@@ -1268,6 +1712,108 @@ if echo "$QS" | $BB grep -q "action=create_session"; then
     _unlock
 
     ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"added\":$ADD}"
+fi
+
+# ================================================================
+# POST ?action=add_data   body: mac=xx:xx:..&mb=N
+# Adds N MB (1,000,000 bytes each) to a MAC's data balance (spec 2.6). Running data: added to the
+# live row and to DATA_FILE; any other state: added to the PAUSED balance, creating it. A data
+# session is STARTED only for a MAC with no balance in either mode that runs nothing (the add-time
+# parity rule; every other state is balance-only, D-8) and only if a class exists. grant_data
+# (datalib.sh) does the guarded writes, the active row and the rules.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=add_data"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    MAC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mac=' | $BB sed 's/^mac=//' | head -1 | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
+    ADD_MB=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mb=' | $BB sed 's/^mb=//' | head -1)
+    [ -z "$MAC" ] && err_json "missing_mac"
+    parse_mb "$ADD_MB" || err_json "$MB_ERR"
+    case "$MAC" in
+        [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
+        *) err_json "bad_mac" ;;
+    esac
+    type grant_data >/dev/null 2>&1 || err_json "data_unavailable"
+    _AD_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"; _AD_DF="${DATA_FILE:-$HDATA/data_balances.txt}"
+
+    _lock
+    AD_RUN=0; AD_HAS_DATA=0; AD_HAS_TIME=0; AD_CREATED=false; AD_STARTED=false
+    [ -f "$_AD_DAF" ] && $BB grep -q "^$MAC " "$_AD_DAF" && AD_RUN=1
+    [ -f "$_AD_DF" ]  && $BB grep -q "^$MAC " "$_AD_DF"  && AD_HAS_DATA=1
+    { [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; } && AD_HAS_TIME=1
+    { [ -f "$USERS_FILE" ] && $BB grep -q "^$MAC " "$USERS_FILE"; } && AD_HAS_TIME=1
+    if [ "$AD_RUN" = "1" ]; then
+        grant_data "$MAC" "$MB_BYTES" 0 0 BALANCE_ONLY || { _AD_WHY="$DATA_GRANT_REASON"; _unlock; err_json "$(grant_err "$_AD_WHY")"; }
+    elif [ "$AD_HAS_DATA" = "0" ] && [ "$AD_HAS_TIME" = "0" ]; then
+        # Nothing at all yet: start a session if the class and rules allow it. A RESUME that could not
+        # START (no_class, whitelisted, rules) has still CREDITED the balance, paused (D-36): that is
+        # a success with started:false and is never granted a second time. Any other reason means
+        # nothing was credited: an error.
+        if grant_data "$MAC" "$MB_BYTES" 0 0 RESUME; then
+            AD_STARTED=true; AD_CREATED=true
+        else
+            _AD_WHY="$DATA_GRANT_REASON"
+            case "$_AD_WHY" in
+                no_class|whitelisted|rules) AD_CREATED=true ;;
+                *) _unlock; err_json "$(grant_err "$_AD_WHY")" ;;
+            esac
+        fi
+    else
+        grant_data "$MAC" "$MB_BYTES" 0 0 BALANCE_ONLY || { _AD_WHY="$DATA_GRANT_REASON"; _unlock; err_json "$(grant_err "$_AD_WHY")"; }
+        [ "$AD_HAS_DATA" = "0" ] && AD_CREATED=true
+    fi
+    _unlock
+    ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"added_bytes\":$MB_BYTES,\"created\":$AD_CREATED,\"started\":$AD_STARTED}"
+fi
+
+# ================================================================
+# POST ?action=remove_data   body: mac=xx:xx:..&mb=N
+# Subtracts N MB from REMAIN and TOTAL with a FLOOR of 1,000,000 bytes on REMAIN (kick or
+# remove_user zero a balance, A-36), keeps TOTAL >= REMAIN, and for a running MAC also updates the
+# live row and clamps its expiring part to REMAIN. The reply's removed_bytes is what was ACTUALLY
+# removed (it can be less than asked at the floor; remove_time echoes the asked amount, S2-8).
+# All byte arithmetic is awk; _lock then DATA_LOCK.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=remove_data"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    MAC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mac=' | $BB sed 's/^mac=//' | head -1 | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
+    RM_MB=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mb=' | $BB sed 's/^mb=//' | head -1)
+    [ -z "$MAC" ] && err_json "missing_mac"
+    parse_mb "$RM_MB" || err_json "$MB_ERR"
+    type data_lock >/dev/null 2>&1 || err_json "data_unavailable"
+    _RD_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"; _RD_DF="${DATA_FILE:-$HDATA/data_balances.txt}"
+
+    _lock
+    data_lock
+    RD_RUN=0
+    [ -f "$_RD_DAF" ] && $BB grep -q "^$MAC " "$_RD_DAF" && RD_RUN=1
+    RD_ROW=""; [ -f "$_RD_DF" ] && RD_ROW=$($BB grep "^$MAC " "$_RD_DF" | head -1)
+    if [ -z "$RD_ROW" ] && [ "$RD_RUN" = "0" ]; then data_unlock; _unlock; err_json "data_not_found"; fi
+    # new REMAIN / TOTAL / removed, all in awk: "NEW_REMAIN NEW_TOTAL REMOVED"
+    RD_LIVE=""; [ "$RD_RUN" = "1" ] && RD_LIVE=$($BB awk -v m="$MAC" '$1==m { print $5; exit }' "$_RD_DAF")
+    RD_RES=$($BB awk -v row="$RD_ROW" -v live="$RD_LIVE" -v subb="$MB_BYTES" 'BEGIN {
+        split(row, f, " ")
+        rem = (live != "") ? live + 0 : f[2] + 0
+        tot = (f[3] != "") ? f[3] + 0 : rem
+        if (tot < rem) tot = rem
+        nr = rem - subb
+        if (nr < 1000000) nr = (rem < 1000000) ? rem : 1000000
+        removed = rem - nr
+        nt = tot - removed
+        if (nt < nr) nt = nr
+        printf "%.0f %.0f %.0f", nr, nt, removed }')
+    RD_NR=${RD_RES%% *}; RD_REST=${RD_RES#* }; RD_NT=${RD_REST%% *}; RD_REMOVED=${RD_REST#* }
+    RD_LM="data"; [ -n "$RD_ROW" ] && RD_LM=$(printf '%s' "$RD_ROW" | $BB awk '{ print ($4 == "time" || $4 == "data") ? $4 : "data" }')
+    if [ "$RD_RUN" = "1" ]; then
+        # live row first (it is the authority while running), then the DATA_FILE mirror
+        $BB awk -v m="$MAC" -v nr="$RD_NR" '$1 == m && !d { d = 1; $5 = sprintf("%.0f", nr); if ($6 + 0 > nr + 0) $6 = sprintf("%.0f", nr) } { print }' "$_RD_DAF" > "${_RD_DAF}.tmp" && $BB mv "${_RD_DAF}.tmp" "$_RD_DAF"
+    fi
+    if _data_file_stage_excl "$MAC"; then
+        echo "$MAC $RD_NR $RD_NT $RD_LM" >> "${_RD_DF}.tmp"
+        _data_file_commit
+    fi
+    data_unlock
+    _unlock
+    ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"removed_bytes\":$RD_REMOVED}"
 fi
 
 # ================================================================
@@ -1347,11 +1893,33 @@ if echo "$QS" | $BB grep -q "action=remove_user"; then
     _lock
     [ -f "$SESSION_DATA" ] && { $BB grep -v "^$MAC " "$SESSION_DATA" > /tmp/rm_s.tmp; $BB mv /tmp/rm_s.tmp "$SESSION_DATA"; }
     _users_file_stage_excl "$MAC" && _users_file_commit
+
+    # Data balance (spec 2.6): the user's data rows go too, with NO snapshot: the balance is
+    # being destroyed. Active row first, then the balance, then the expiring bucket, so a cut
+    # in between never leaves a running session without a balance (I-3). Under _lock (held) and
+    # DATA_LOCK. Skipped entirely when no data file exists: a time-only install is untouched.
+    _RM_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"; _RM_DF="${DATA_FILE:-$HDATA/data_balances.txt}"
+    if type data_lock >/dev/null 2>&1 && { [ -f "$_RM_DAF" ] || [ -f "$_RM_DF" ] || [ -f "${RVD_FROZEN_FILE:-$HDATA/rate_validity_data.txt}" ]; }; then
+        data_lock
+        if [ -f "$_RM_DAF" ]; then
+            _RM_RC=0
+            $BB grep -v "^$MAC " "$_RM_DAF" > "${_RM_DAF}.tmp" 2>/dev/null || _RM_RC=$?
+            if [ "$_RM_RC" -gt 1 ]; then rm -f "${_RM_DAF}.tmp" 2>/dev/null; else $BB mv "${_RM_DAF}.tmp" "$_RM_DAF"; fi
+        fi
+        if [ -f "$_RM_DF" ] && type _data_file_stage_excl >/dev/null 2>&1; then
+            _data_file_stage_excl "$MAC" && _data_file_commit
+        fi
+        rvd_clear "$MAC"
+        data_unlock
+    fi
     _unlock
 
     # Revoke internet access (no-op if already paused/removed)
     iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
     iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
+    # A client that was running data keeps its QoS class, exactly as a removed time client does:
+    # this CGI never calls del_user_qos, and D-36 (A-29) leaves the class in place on every data
+    # pause too. Its two iptables rules went with the lines above.
 
     # Clean up auxiliary files
     [ -f "$RM_ACTIVITY" ]         && { $BB grep -v "^$MAC " "$RM_ACTIVITY"         > /tmp/rm_a.tmp 2>/dev/null; $BB mv /tmp/rm_a.tmp "$RM_ACTIVITY"; }
@@ -1502,6 +2070,134 @@ if echo "$QS" | $BB grep -q "action=users_import"; then
 fi
 
 # ================================================================
+# GET ?action=data_export
+# The raw data balances (DATA_FILE: "MAC REMAIN TOTAL LASTMODE", one row per MAC)
+# as plain text, for a backup or a move to another box. A missing file is an
+# empty reply. Read-only and lock-free, like every list view: every writer
+# replaces the whole file with a mv. Note a running customer's REMAIN here is
+# the last flushed value (up to one flush interval old, spec 1.2 rule 4).
+# ================================================================
+if echo "$QS" | $BB grep -q "action=data_export"; then
+    printf "Status: 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    [ -f "${DATA_FILE:-$HDATA/data_balances.txt}" ] && $BB cat "${DATA_FILE:-$HDATA/data_balances.txt}" 2>/dev/null
+    exit 0
+fi
+
+# ================================================================
+# POST ?action=data_import   body: mode=overwrite|merge & data=<data_balances.txt text>
+# The data twin of users_import. Only well-formed rows are kept (a MAC, a
+# REMAIN > 0, a TOTAL that is not below it, a LASTMODE of time or data, else
+# data); last row per MAC wins; every row lands PAUSED. overwrite first pauses
+# every running data session (data_pause_all) and replaces the whole file;
+# merge pauses only the imported MACs that are running and replaces just
+# those rows. The imported balance replaces the old one, so the old expiring
+# bucket of those MACs is dropped (rvd_clear). Needs datalib.sh; without it the
+# answer is data_unavailable and nothing is touched.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=data_import"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+
+    fget() {
+        printf '%s' "$POST_DATA" \
+            | $BB tr '&' '\n' \
+            | $BB grep "^$1=" \
+            | $BB sed 's/^[^=]*=//' \
+            | urldecode \
+            | head -1
+    }
+
+    MODE=$(fget mode | $BB tr -cd 'a-z')
+    case "$MODE" in overwrite|merge) ;; *) err_json "bad_mode" ;; esac
+
+    # data may be many lines: pulled out by hand, not through fget (first line only).
+    RAW=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^data=" | $BB sed 's/^data=//' | urldecode)
+    [ -z "$RAW" ] && err_json "no_data"
+
+    for _f in data_lock data_unlock _data_file_commit data_pause_all data_pause_mac; do
+        type "$_f" >/dev/null 2>&1 || err_json "data_unavailable"
+    done
+
+    IMPORT_TMP=$(mktemp /tmp/data_import.XXXXXX)
+    TOTAL_LINES=$(printf '%s\n' "$RAW" | $BB tr -d '\r' | $BB grep -c '[^[:space:]]')
+    printf '%s\n' "$RAW" | $BB tr -d '\r' | $BB awk '
+        {
+            mac = tolower($1)
+            if (mac !~ /^[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]$/) next
+            rem = $2; tot = $3; lm = $4
+            if (rem !~ /^[0-9]+$/ || length(rem) > 15) next
+            sub(/^0+/, "", rem); if (rem == "") next
+            if (tot !~ /^[0-9]+$/ || length(tot) > 15) tot = rem
+            else { sub(/^0+/, "", tot); if (tot == "" || tot + 0 < rem + 0) tot = rem }
+            if (lm != "time" && lm != "data") lm = "data"
+            val[mac] = mac " " rem " " tot " " lm
+        }
+        END { for (m in val) print val[m] }
+    ' > "$IMPORT_TMP"
+
+    IMPORTED_COUNT=$($BB grep -c '.' "$IMPORT_TMP" 2>/dev/null); [ -z "$IMPORTED_COUNT" ] && IMPORTED_COUNT=0
+    if [ "$IMPORTED_COUNT" -eq 0 ]; then
+        rm -f "$IMPORT_TMP"
+        err_json "no_valid_rows"
+    fi
+    SKIPPED_COUNT=$(( TOTAL_LINES - IMPORTED_COUNT )); [ "$SKIPPED_COUNT" -lt 0 ] && SKIPPED_COUNT=0
+
+    DF="${DATA_FILE:-$HDATA/data_balances.txt}"
+    # Refuse the whole import (touch nothing) if the existing file cannot be read.
+    if [ -f "$DF" ] && ! $BB cat "$DF" >/dev/null 2>&1; then
+        rm -f "$IMPORT_TMP"
+        logger -t lmehspt "data_balances.txt: refused import after read error - kept existing file" 2>/dev/null
+        err_json "read_error"
+    fi
+
+    # _lock for the mode changes, then DATA_LOCK for the file (order _lock, DATA_LOCK).
+    _lock
+    mkdir -p "$HDATA"
+    DROP_TMP=$(mktemp /tmp/data_import_drop.XXXXXX)
+    $BB awk '{ print $1 }' "$IMPORT_TMP" > "$DROP_TMP"
+    # The pause functions can FAIL (datalib.sh: data_pause_all returns 1 when it cannot take DATA_LOCK
+    # and then cut nothing; data_pause_mac returns 1 and removes nothing). Writing DATA_FILE while a
+    # session still runs would split its live row from its balance, so a failed pause stops the whole
+    # import before anything is written.
+    _DI_FAIL=""
+    if [ "$MODE" = "overwrite" ]; then
+        [ -f "$DF" ] && $BB awk '{ print $1 }' "$DF" >> "$DROP_TMP"
+        data_pause_all || _DI_FAIL=1
+    else
+        while read -r _dmac _; do
+            [ -n "$_dmac" ] || continue
+            [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] && $BB grep -q "^$_dmac " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" || continue
+            data_pause_mac "$_dmac" || { _DI_FAIL=1; break; }
+        done < "$IMPORT_TMP"
+    fi
+    if [ -n "$_DI_FAIL" ]; then
+        rm -f "$IMPORT_TMP" "$DROP_TMP"
+        _unlock
+        err_json "try_again"
+    fi
+
+    data_lock
+    {
+        if [ "$MODE" = "merge" ] && [ -f "$DF" ]; then
+            $BB awk -v importf="$IMPORT_TMP" '
+                BEGIN { while ((getline line < importf) > 0) { split(line, a, " "); skip[a[1]] = 1 } }
+                { if (!($1 in skip)) print }
+            ' "$DF"
+        fi
+        $BB cat "$IMPORT_TMP"
+    } > "${DF}.tmp"
+    _data_file_commit
+    # The old expiring buckets belonged to the balances just replaced.
+    while read -r _dmac; do
+        [ -n "$_dmac" ] && rvd_clear "$_dmac"
+    done < "$DROP_TMP"
+    data_unlock
+    rm -f "$IMPORT_TMP" "$DROP_TMP"
+    _unlock
+
+    ok_json "{\"ok\":true,\"mode\":\"$MODE\",\"imported\":$IMPORTED_COUNT,\"skipped\":$SKIPPED_COUNT}"
+fi
+
+# ================================================================
 # GET ?action=whitelist_get
 # ================================================================
 if echo "$QS" | $BB grep -q "action=whitelist_get"; then
@@ -1523,6 +2219,13 @@ if echo "$QS" | $BB grep -q "action=whitelist_add"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
+    # A MAC that is running data has a DATA_ACTIVE_FILE row. A whitelist rule identical to its
+    # session rule would make an iptables -D remove the SESSION's ACCEPT rule and its byte counter
+    # (spec 2.6, E finding 3), so refuse: the admin kicks the client first.
+    if [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
+        _WL_COLON=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
+        $BB grep -q "^$_WL_COLON " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && err_json "session_active"
+    fi
     mkdir -p "$HDATA"; touch "$WHITELIST_FILE"
     $BB grep -qi "^${MAC}$" "$WHITELIST_FILE" || echo "$MAC" >> "$WHITELIST_FILE"
     RAW_MAC=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
@@ -1538,6 +2241,13 @@ if echo "$QS" | $BB grep -q "action=whitelist_del"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
+    # A MAC that is running data has a DATA_ACTIVE_FILE row. A whitelist rule identical to its
+    # session rule would make an iptables -D remove the SESSION's ACCEPT rule and its byte counter
+    # (spec 2.6, E finding 3), so refuse: the admin kicks the client first.
+    if [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
+        _WL_COLON=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
+        $BB grep -q "^$_WL_COLON " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && err_json "session_active"
+    fi
     if [ -f "$WHITELIST_FILE" ]; then
         WL_RC=0
         $BB grep -iv "^${MAC}$" "$WHITELIST_FILE" > /tmp/wl_del.tmp 2>/dev/null || WL_RC=$?
@@ -1556,10 +2266,51 @@ fi
 
 # ================================================================
 # GET ?action=vouchers_get
+# One voucher_parse_stream pass over the whole file (datalib.sh, spec 6.1): the
+# list shows exactly what the portal would accept. Time rows keep today's
+# {"code","duration"} shape; a row with a use-by window adds validity_min; data
+# rows add type and amount_mb; a row the portal would refuse is listed with
+# "bad":"<reason>" so the admin can find and delete it (rows whose code has
+# unsafe characters are left out, their code cannot be echoed). "type":"time"
+# is added to time rows only when the data feature is visible to the admin
+# (a data rate is configured, a data file exists, or the list holds a data row),
+# so a time-only install keeps getting today's reply byte for byte. Without
+# datalib.sh (a partial update) the old loop below runs unchanged.
 # ================================================================
 if echo "$QS" | $BB grep -q "action=vouchers_get"; then
     OUT="["; SEP=""
     if [ -f "$VOUCHER_FILE" ]; then
+      if type voucher_parse_stream >/dev/null 2>&1; then
+        VOUT=$(voucher_parse_stream < "$VOUCHER_FILE")
+        V_VIS=0
+        if [ -f "${DATA_FILE:-$HDATA/data_balances.txt}" ] || [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
+            V_VIS=1
+        elif printf '%s\n' "$VOUT" | $BB grep -q '^1 [^ ]* data '; then
+            V_VIS=1
+        else
+            load_coin_env
+            if [ "${DATA_RATES+x}" = x ]; then V_DR="$DATA_RATES"; else V_DR="$(read_lmehspt_var DATA_RATES)"; fi
+            rates_on "$V_DR" && V_VIS=1
+        fi
+        while read -r _vok _vcode _va _vb _vc _vd _ve _vf; do
+            [ -n "$_vok" ] || continue
+            if [ "$_vok" = "1" ]; then
+                # _va type, _vb seconds, _vc MB, _vd bytes, _ve window (minutes), _vf legacy epoch
+                _vj="{\"code\":\"$_vcode\",\"duration\":$_vb"
+                [ "$V_VIS" = "1" ] && _vj="$_vj,\"type\":\"$_va\""
+                [ "$_va" = "data" ] && _vj="$_vj,\"amount_mb\":$_vc"
+                [ "$_ve" != "0" ] && _vj="$_vj,\"validity_min\":$_ve"
+                _vj="$_vj}"
+            else
+                [ "$_va" = "code" ] && continue
+                _vj="{\"code\":\"$_vcode\",\"duration\":0,\"bad\":\"$_va\"}"
+            fi
+            OUT="${OUT}${SEP}${_vj}"
+            SEP=","
+        done <<EOT
+$VOUT
+EOT
+      else
         # Voucher format is now just: CODE DURATION (expiry removed).
         # Skip comment/blank lines and any row with a non-numeric duration
         # so the emitted JSON is always valid.
@@ -1569,12 +2320,21 @@ if echo "$QS" | $BB grep -q "action=vouchers_get"; then
             OUT="${OUT}${SEP}{\"code\":\"$code\",\"duration\":$duration}"
             SEP=","
         done < "$VOUCHER_FILE"
+      fi
     fi
     ok_json "{\"ok\":true,\"vouchers\":${OUT}]}"
 fi
 
 # ================================================================
 # POST ?action=voucher_add  body: code=XX&duration=3600
+#                           or  code=XX&type=data&amount=<MB>[&validity=<minutes>]
+# type time (default): "CODE DUR" exactly as before, plus " validity_min=M" when a
+# use-by window (minutes after redemption) is given. type data: "CODE 0 type=data
+# amount_mb=N[ validity_min=M]" (field 2 is 0 on purpose: an older login.sh reads it
+# as seconds). The checks are the parser's own (spec 6.1.1), so an admin can never
+# write a row the portal refuses; amount and validity are REJECTED, never reduced
+# (1.5 must not become 15). A data voucher is accepted whether or not a data rate
+# exists. This action never calls rv_* / rvd_*: redemption applies the numbers.
 # ================================================================
 if echo "$QS" | $BB grep -q "action=voucher_add"; then
     read -n "$CONTENT_LENGTH" POST_DATA
@@ -1582,24 +2342,49 @@ if echo "$QS" | $BB grep -q "action=voucher_add"; then
     # so they're safe in the grep regex / file write and never break the row.
     CODE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*code=\([^&]*\).*/\1/p'     | urldecode | $BB tr 'a-z' 'A-Z' | $BB tr -cd 'A-Z0-9')
     DUR=$( printf '%s' "$POST_DATA" | $BB sed -n 's/.*duration=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
+    # The new fields use an ANCHORED extractor ("x_amount=" can never be read as "amount=").
+    _vfield() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | head -1; }
+    V_TYPE_SET=0; printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^type=' && V_TYPE_SET=1
+    V_TYPE=$(_vfield type); V_AMT=$(_vfield amount); V_VAL=$(_vfield validity)
     [ -z "$CODE" ] && err_json "missing_code"
-    [ -z "$DUR"  ] && err_json "missing_duration"
+    V_KIND="time"
+    if [ "$V_TYPE_SET" = "1" ]; then
+        case "$V_TYPE" in time) ;; data) V_KIND="data" ;; *) err_json "bad_type" ;; esac
+    fi
+    if [ "$V_KIND" = "time" ]; then
+        [ -z "$DUR" ] && err_json "missing_duration"
+        _vd=$(printf '%s' "$DUR" | $BB sed 's/^0*//')
+        { [ -z "$_vd" ] || [ "${#_vd}" -gt 9 ]; } && err_json "bad_duration"
+    else
+        [ -z "$V_AMT" ] && err_json "missing_amount"
+        case "$V_AMT" in *[!0-9]*) err_json "bad_amount" ;; esac
+        _va=$(printf '%s' "$V_AMT" | $BB sed 's/^0*//')
+        { [ -z "$_va" ] || [ "${#_va}" -gt 6 ]; } && err_json "bad_amount"
+    fi
+    case "$V_VAL" in *[!0-9]*) err_json "bad_validity" ;; esac
+    _vv=$(printf '%s' "$V_VAL" | $BB sed 's/^0*//')
+    [ "${#_vv}" -gt 6 ] && err_json "bad_validity"
+    if [ "$V_KIND" = "data" ]; then V_ROW="$CODE 0 type=data amount_mb=$_va"; else V_ROW="$CODE $DUR"; fi
+    [ -n "$_vv" ] && V_ROW="$V_ROW validity_min=$_vv"
     mkdir -p "$HDATA"; touch "$VOUCHER_FILE"
     # Locked: login.sh's redemption path takes this same lock before it
     # touches VOUCHER_FILE. Without taking it here too, an admin add landing
     # mid-redemption is a lost-update race - both sides read the pre-change
     # file, so whichever mv() lands second silently reverts the other's
     # change (e.g. resurrecting a code a customer just redeemed).
+    # Staged BESIDE the file (flash, like voucher_del and login.sh), not in
+    # /tmp: the mv is then a rename, not a copy and a delete (spec 6.3.1, O6-1).
     _lock
     VCH_RC=0
-    $BB grep -v "^$CODE " "$VOUCHER_FILE" > /tmp/vch_add.tmp 2>/dev/null || VCH_RC=$?
+    $BB grep -v "^$CODE " "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" 2>/dev/null || VCH_RC=$?
     if [ "$VCH_RC" -gt 1 ]; then
-        rm -f /tmp/vch_add.tmp 2>/dev/null
+        rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null
         logger -t lmehspt "vouchers.txt: refused overwrite after read error (rc=$VCH_RC) - kept existing file" 2>/dev/null
         err_json "read_error"
     fi
-    echo "$CODE $DUR" >> /tmp/vch_add.tmp
-    $BB mv /tmp/vch_add.tmp "$VOUCHER_FILE"
+    echo "$V_ROW" >> "${VOUCHER_FILE}.tmp"
+    $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE"
+    $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null
     sync
     _unlock
     ok_json "{\"ok\":true,\"code\":\"$CODE\"}"
@@ -1623,6 +2408,12 @@ if echo "$QS" | $BB grep -q "action=voucher_del"; then
     ok_json "{\"ok\":true,\"code\":\"$CODE\"}"
 fi
 
+# The interface a unit's MAC is connected through right now (wlan1, eth0.2.0,
+# ...), or nothing when it can't be told / ifacelib.sh is absent.
+_unit_iface() { type mac_iface >/dev/null 2>&1 || return 0; mac_iface "$1" "${HOTSPOT_BR:-br1}"; }
+# A unit's admin-defined interface group ("wlan0,wlan1"), nothing when none.
+_unit_group() { type nm_ifgroup >/dev/null 2>&1 || return 0; nm_ifgroup "$1"; }
+
 # ================================================================
 # GET ?action=nodemcus_get
 # Full merged registry (primary + extras) for the NodeMCUs admin page.
@@ -1645,16 +2436,16 @@ if echo "$QS" | $BB grep -q "action=nodemcus_get"; then
     NM_MAP="/tmp/nm_map.$$"
     : > "$NM_MAP"
     if [ -n "$N1_IP" ] || [ -n "$N1_MAC" ]; then
-        printf '1\t{"id":1,"title":"%s","ip":"%s","mac":"%s","port":"%s","psk":"%s","enabled":%s,"primary":true}\n' \
-            "$(esc_json "${N1_TITLE:-Coin Slot}")" "$(esc_json "$N1_IP")" "$(esc_json "$N1_MAC")" "$(esc_json "$N1_PORT")" "$(esc_json "$N1_PSK")" "$N1_EN_BOOL" >> "$NM_MAP"
+        printf '1\t{"id":1,"title":"%s","ip":"%s","mac":"%s","port":"%s","psk":"%s","enabled":%s,"primary":true,"iface":"%s","group":"%s"}\n' \
+            "$(esc_json "${N1_TITLE:-Coin Slot}")" "$(esc_json "$N1_IP")" "$(esc_json "$N1_MAC")" "$(esc_json "$N1_PORT")" "$(esc_json "$N1_PSK")" "$N1_EN_BOOL" "$(esc_json "$(_unit_iface "$N1_MAC")")" "$(esc_json "$(_unit_group "$N1_MAC")")" >> "$NM_MAP"
     fi
 
     if [ -f "$NODEMCU_EXTRA_FILE" ]; then
         while IFS='|' read -r nid ntitle nip nmac nport npsk nen; do
             case "$nid" in ''|*[!0-9]*) continue ;; esac
             EN_BOOL="true"; [ "${nen:-1}" = "0" ] && EN_BOOL="false"
-            printf '%s\t{"id":%s,"title":"%s","ip":"%s","mac":"%s","port":"%s","psk":"%s","enabled":%s,"primary":false}\n' \
-                "$nid" "$nid" "$(esc_json "$ntitle")" "$(esc_json "$nip")" "$(esc_json "$nmac")" "$(esc_json "$nport")" "$(esc_json "$npsk")" "$EN_BOOL" >> "$NM_MAP"
+            printf '%s\t{"id":%s,"title":"%s","ip":"%s","mac":"%s","port":"%s","psk":"%s","enabled":%s,"primary":false,"iface":"%s","group":"%s"}\n' \
+                "$nid" "$nid" "$(esc_json "$ntitle")" "$(esc_json "$nip")" "$(esc_json "$nmac")" "$(esc_json "$nport")" "$(esc_json "$npsk")" "$EN_BOOL" "$(esc_json "$(_unit_iface "$nmac")")" "$(esc_json "$(_unit_group "$nmac")")" >> "$NM_MAP"
         done < "$NODEMCU_EXTRA_FILE"
     fi
 
@@ -1673,7 +2464,87 @@ if echo "$QS" | $BB grep -q "action=nodemcus_get"; then
         }' "$NM_MAP")
     rm -f "$NM_MAP"
     NMAX=$(_nodemcu_pool_size)
-    ok_json "{\"ok\":true,\"nodemcus\":${OUT},\"max_nodemcus\":$NMAX}"
+    AIF="${NODEMCU_AUTO_IFACE:-$(read_lmehspt_var NODEMCU_AUTO_IFACE)}"
+    AIF_B=false; [ "$AIF" = "1" ] && AIF_B=true
+    IFD_B=false; type mac_iface >/dev/null 2>&1 && IFD_B=true
+    # Member ports of the hotspot bridge: what an interface group can be made of.
+    PORTS_J=""; PORTS_S=""
+    if type bridge_ports >/dev/null 2>&1; then
+        for _bp in $(bridge_ports "${HOTSPOT_BR:-br1}"); do
+            PORTS_J="${PORTS_J}${PORTS_S}\"$(esc_json "$_bp")\""; PORTS_S=","
+        done
+    fi
+    ok_json "{\"ok\":true,\"nodemcus\":${OUT},\"max_nodemcus\":$NMAX,\"auto_iface\":$AIF_B,\"iface_detect\":$IFD_B,\"ports\":[${PORTS_J}]}"
+fi
+
+# ================================================================
+# POST ?action=nodemcu_auto_set  body: enabled=1|0
+# "Pick the coin slot by interface" master switch (coin.sh _node_list_json).
+# Persisted the same three-way way as voucher_toggle so it survives a hotspot
+# restart / reboot; coin.sh picks it up from coin_config.env on its next call.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=nodemcu_auto_set"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
+    case "$VAL" in 0|1) ;; *) err_json "bad_value" ;; esac
+    save_coin_env_var "NODEMCU_AUTO_IFACE" "$VAL"
+    set_lmehspt_var   "NODEMCU_AUTO_IFACE" "$VAL"
+    set_globals_var   "NODEMCU_AUTO_IFACE" "$VAL"
+    if [ "$VAL" = "1" ]; then ok_json "{\"ok\":true,\"auto_iface\":true}"; fi
+    ok_json "{\"ok\":true,\"auto_iface\":false}"
+fi
+
+# ================================================================
+# POST ?action=nodemcu_ifgroup_set  body: mac=<12 hex>&ifaces=wlan0,wlan1
+# A unit's interface group (ifacelib.sh): extra interfaces whose customers are
+# offered this unit when "Pick the coin slot by interface" is on - typically the
+# 5GHz radio, since a NodeMCU is 2.4GHz only. Keyed by the unit's MAC, so the
+# group follows the unit when it is renumbered (primary delete promotes the
+# next unit). Empty ifaces clears it. Lines for MACs that are no longer a
+# configured unit are dropped on every save.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=nodemcu_ifgroup_set"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    type nm_ifgroup >/dev/null 2>&1 || err_json "unsupported"
+    GMAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
+    GRAW=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*ifaces=\([^&]*\).*/\1/p' | urldecode)
+    printf '%s' "$GMAC" | $BB grep -qE '^[0-9a-f]{12}$' || err_json "invalid_mac"
+
+    # Names go into a file that coin.sh matches against bridge port names:
+    # interface-name characters only, no globbing while splitting.
+    GLIST=""; GN=0
+    set -f
+    for _t in $(printf '%s' "$GRAW" | $BB tr ', ' '\n\n'); do
+        [ -n "$_t" ] || continue
+        printf '%s' "$_t" | $BB grep -qE '^[A-Za-z0-9._:-]{1,15}$' || { set +f; err_json "invalid_iface"; }
+        case ",$GLIST," in *",$_t,"*) continue ;; esac
+        GN=$((GN + 1))
+        [ "$GN" -le 16 ] || { set +f; err_json "too_many"; }
+        GLIST="${GLIST:+$GLIST,}$_t"
+    done
+    set +f
+
+    load_coin_env
+    CFG_MACS=$(printf '%s' "${NODEMCU_MAC:-$(read_lmehspt_var NODEMCU_MAC)}" | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
+    if [ -f "$NODEMCU_EXTRA_FILE" ]; then
+        CFG_MACS="$CFG_MACS $($BB awk -F'|' '$1 ~ /^[0-9]+$/ {printf " %s", tolower($4)}' "$NODEMCU_EXTRA_FILE")"
+    fi
+    case " $CFG_MACS " in *" $GMAC "*) ;; *) err_json "not_found" ;; esac
+
+    mkdir -p "$HDATA"
+    GTMP="${NM_IFGROUP_FILE}.tmp"
+    _lock
+    : > "$GTMP" || { _unlock; err_json "write_error"; }
+    if [ -f "$NM_IFGROUP_FILE" ]; then
+        $BB awk -F'|' -v keep=" $CFG_MACS " -v me="$GMAC" \
+            '$1 ~ /^[0-9a-f]{12}$/ && $1 != me && $2 != "" && index(keep, " " $1 " ") > 0 { print }' \
+            "$NM_IFGROUP_FILE" > "$GTMP" || { rm -f "$GTMP"; _unlock; err_json "read_error"; }
+    fi
+    if [ -n "$GLIST" ]; then printf '%s|%s\n' "$GMAC" "$GLIST" >> "$GTMP"; fi
+    $BB mv "$GTMP" "$NM_IFGROUP_FILE"
+    sync
+    _unlock
+    ok_json "{\"ok\":true,\"group\":\"$GLIST\"}"
 fi
 
 # ================================================================
@@ -1714,18 +2585,25 @@ if echo "$QS" | $BB grep -q "action=nodemcu_add"; then
     [ "$NENV" = "0" ] && NENV=0 || NENV=1
     NPORTV=8080   # fixed: NodeMCU firmware always listens on 8080
     load_coin_env
-    # IP is auto-assigned from the pool below the DHCP start; adding is refused
-    # once every usable address is taken (that cap IS the NodeMCU limit).
-    NIPV=$(_next_free_nodemcu_ip)
-    [ -z "$NIPV" ] && err_json "pool_full"
 
     mkdir -p "$HDATA"; touch "$NODEMCU_EXTRA_FILE"
 
+    # Everything that decides identity (duplicate MAC, free IP, next id) is
+    # evaluated INSIDE the lock so two concurrent adds can't be handed the same
+    # address or id.
     _lock
-    NEXT_ID=$($BB awk -F'|' '$1 ~ /^[0-9]+$/ && $1+0>m{m=$1+0} END{print m+0}' "$NODEMCU_EXTRA_FILE" 2>/dev/null)
-    [ -z "$NEXT_ID" ] && NEXT_ID=0
-    [ "$NEXT_ID" -lt 1 ] && NEXT_ID=1
-    NEXT_ID=$(( NEXT_ID + 1 ))
+    if _nodemcu_mac_in_use "$NMACV" 0; then
+        _unlock
+        err_json "mac_in_use"
+    fi
+    # IP is auto-assigned from the pool below the DHCP start; adding is refused
+    # once every usable address is taken (that cap IS the NodeMCU limit).
+    NIPV=$(_next_free_nodemcu_ip)
+    if [ -z "$NIPV" ]; then
+        _unlock
+        err_json "pool_full"
+    fi
+    NEXT_ID=$(_nodemcu_next_id)
 
     printf '%s|%s|%s|%s|%s|%s|%s\n' "$NEXT_ID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> "$NODEMCU_EXTRA_FILE"
     sync
@@ -1800,6 +2678,9 @@ if echo "$QS" | $BB grep -q "action=nodemcu_edit"; then
         OLD_NIP=$(read_lmehspt_var NODEMCU_IP)
         OLD_NMC=$(read_lmehspt_var NODEMCU_MAC)
         OLD_NEN=$(read_lmehspt_var NODEMCU_1_ENABLED)
+        if [ "$NMACV" != "$OLD_NMC" ] && _nodemcu_mac_in_use "$NMACV" 1; then
+            err_json "mac_in_use"
+        fi
 
         # NODEMCU_IP is intentionally left untouched.
         for _kv in "NODEMCU_MAC=$NMACV" "NODEMCU_PORT=$NPORTV" "NODEMCU_1_TITLE=$NTITLE" "NODEMCU_1_ENABLED=$NENV" "COIN_PSK=$NPSKV"; do
@@ -1836,16 +2717,25 @@ if echo "$QS" | $BB grep -q "action=nodemcu_edit"; then
     OLD_IPV=$(printf '%s' "$OLD_ROW" | awk -F'|' '{print $3}')
     OLD_MACV=$(printf '%s' "$OLD_ROW" | awk -F'|' '{print $4}')
     NIPV="$OLD_IPV"   # keep the unit's existing (auto-assigned) IP
+    # Only police the MAC when it is being CHANGED, so an install that already
+    # has a duplicate can still edit title/PSK on those units.
+    if [ "$OLD_MACV" != "$NMACV" ] && _nodemcu_mac_in_use "$NMACV" "$NID"; then
+        _unlock
+        err_json "mac_in_use"
+    fi
 
+    # Temp file lives NEXT TO the target (same filesystem) so the mv is an
+    # atomic rename; /tmp -> flash is copy+unlink and a power cut mid-copy
+    # could truncate the file and lose every unit's PSK.
     NM_RC=0
-    $BB grep -v "^${NID}|" "$NODEMCU_EXTRA_FILE" > /tmp/nm_edit.tmp 2>/dev/null || NM_RC=$?
+    $BB grep -v "^${NID}|" "$NODEMCU_EXTRA_FILE" > "${NODEMCU_EXTRA_FILE}.tmp" 2>/dev/null || NM_RC=$?
     if [ "$NM_RC" -gt 1 ]; then
-        rm -f /tmp/nm_edit.tmp 2>/dev/null
+        rm -f "${NODEMCU_EXTRA_FILE}.tmp" 2>/dev/null
         _unlock
         err_json "read_error"
     fi
-    printf '%s|%s|%s|%s|%s|%s|%s\n' "$NID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> /tmp/nm_edit.tmp
-    $BB mv /tmp/nm_edit.tmp "$NODEMCU_EXTRA_FILE"
+    printf '%s|%s|%s|%s|%s|%s|%s\n' "$NID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> "${NODEMCU_EXTRA_FILE}.tmp"
+    $BB mv "${NODEMCU_EXTRA_FILE}.tmp" "$NODEMCU_EXTRA_FILE"
     sync
     _unlock
 
@@ -2122,22 +3012,78 @@ if echo "$QS" | $BB grep -q "action=nodemcu_del"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     NID=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && err_json "missing_id"
+    FORCE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*force=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
 
-    # ---- Deleting the primary (#1): there is no separate row to drop, so wipe
-    # its config vars. No promotion happens - the box is simply left with no
-    # primary coin acceptor until one is configured again (the "allow empty"
-    # behaviour chosen for this build). ----
+    # Refuse while the unit has a live session or unreplayed coins; the admin
+    # UI offers a confirmed retry with force=1.
+    if [ "$FORCE" != "1" ] && _nodemcu_busy "$NID"; then
+        err_json "node_busy"
+    fi
+
+    # ---- Deleting the primary (#1): there is no separate row to drop, so its
+    # config vars are rewritten instead. If another unit exists, the first one
+    # in display order is PROMOTED into the #1 slot (it moves out of the extras
+    # file and its IP/MAC/PSK/title/enabled become the primary's vars), so the
+    # box keeps a primary and every "no id means #1" default keeps working.
+    # Only when the primary was the LAST unit are the vars blanked and the box
+    # left with no primary until one is configured again (the "allow empty"
+    # behaviour). Promotion renumbers the unit (N -> 1) and its lock/queue/
+    # pending rows are keyed by id, so it must be idle too (promote_busy), or
+    # the same force=1 retry applies. ----
     if [ "$NID" = "1" ]; then
+        PROMO_ID=$(_nodemcu_promote_candidate)
+        if [ -n "$PROMO_ID" ]; then
+            PROMO_ROW=$($BB awk -F'|' -v id="$PROMO_ID" '$1==id {print; exit}' "$NODEMCU_EXTRA_FILE")
+            P_TITLE=$(printf '%s' "$PROMO_ROW" | $BB awk -F'|' '{print $2}')
+            P_IP=$(printf '%s'    "$PROMO_ROW" | $BB awk -F'|' '{print $3}')
+            P_MAC=$(printf '%s'   "$PROMO_ROW" | $BB awk -F'|' '{print $4}')
+            P_PORT=$(printf '%s'  "$PROMO_ROW" | $BB awk -F'|' '{print $5}')
+            P_PSK=$(printf '%s'   "$PROMO_ROW" | $BB awk -F'|' '{print $6}')
+            P_EN=$(printf '%s'    "$PROMO_ROW" | $BB awk -F'|' '{print $7}')
+            [ -z "$P_TITLE" ] && P_TITLE="Coin Slot"
+            [ -z "$P_PORT" ] && P_PORT=8080
+            [ "$P_EN" = "0" ] || P_EN=1
+            # A malformed row is not promotable: fall back to the plain delete
+            # below instead of writing junk into the primary's vars.
+            if ! _valid_ipv4 "$P_IP" \
+               || ! printf '%s' "$P_MAC" | $BB grep -qE '^[0-9a-f]{12}$' \
+               || [ -z "$P_PSK" ] || ! env_val_safe "$P_PSK" || ! env_val_safe "$P_TITLE"; then
+                PROMO_ID=""
+            fi
+        fi
+        if [ -n "$PROMO_ID" ] && [ "$FORCE" != "1" ] && _nodemcu_busy "$PROMO_ID"; then
+            err_json "promote_busy"
+        fi
+
         load_coin_env
         OLD_NIP=$(read_lmehspt_var NODEMCU_IP)
-        for _k in NODEMCU_IP NODEMCU_MAC NODEMCU_1_TITLE COIN_PSK; do
-            save_coin_env_var "$_k" ""
-            set_lmehspt_var  "$_k" ""
-            set_globals_var  "$_k" ""
-        done
-        save_coin_env_var "NODEMCU_1_ENABLED" "0"
-        set_lmehspt_var  "NODEMCU_1_ENABLED" "0"
-        set_globals_var  "NODEMCU_1_ENABLED" "0"
+        if [ -n "$PROMO_ID" ]; then
+            # Take the unit out of the extras file first: that is the one step
+            # that can refuse (read error), and it refuses before anything has
+            # changed. A duplicate of the promoted unit under #1 is what a
+            # crash between the two steps must never leave behind.
+            _lock
+            if ! _nodemcu_file_replace_excl "$PROMO_ID"; then
+                _unlock
+                err_json "read_error"
+            fi
+            _unlock
+            for _kv in "NODEMCU_IP=$P_IP" "NODEMCU_MAC=$P_MAC" "NODEMCU_PORT=$P_PORT" "NODEMCU_1_TITLE=$P_TITLE" "NODEMCU_1_ENABLED=$P_EN" "COIN_PSK=$P_PSK"; do
+                _k=${_kv%%=*}; _v=${_kv#*=}
+                save_coin_env_var "$_k" "$_v"
+                set_lmehspt_var  "$_k" "$_v"
+                set_globals_var  "$_k" "$_v"
+            done
+        else
+            for _k in NODEMCU_IP NODEMCU_MAC NODEMCU_1_TITLE COIN_PSK; do
+                save_coin_env_var "$_k" ""
+                set_lmehspt_var  "$_k" ""
+                set_globals_var  "$_k" ""
+            done
+            save_coin_env_var "NODEMCU_1_ENABLED" "0"
+            set_lmehspt_var  "NODEMCU_1_ENABLED" "0"
+            set_globals_var  "NODEMCU_1_ENABLED" "0"
+        fi
 
         [ -f /tmp/hotspot_dhcp.pid ] && kill -9 "$(cat /tmp/hotspot_dhcp.pid)" 2>/dev/null
         load_coin_env
@@ -2148,8 +3094,28 @@ if echo "$QS" | $BB grep -q "action=nodemcu_del"; then
         if [ -n "$OLD_NIP" ]; then
             ip neigh del "$OLD_NIP" dev "$HOTSPOT_BR" 2>/dev/null
             $BB arp -d "$OLD_NIP" 2>/dev/null
+            # Its FORWARD DROP used to be left behind until the next restart.
+            while iptables -t filter -D FORWARD -d "$OLD_NIP" -j DROP 2>/dev/null; do :; done
+        fi
+        if [ -n "$PROMO_ID" ]; then
+            NODEMCU_IP="$P_IP"
+            # Extras first: it drops the promoted unit's old extra-side DROP rule
+            # (it is gone from the file now); apply_primary_nodemcu_fw then sweeps
+            # any leftover for that address and inserts the single #1 rule.
+            apply_extra_nodemcu_fw
+        else
+            NODEMCU_IP=""
+        fi
+        apply_primary_nodemcu_fw
+        _nodemcu_purge_state "1" "$FORCE"
+        if [ -n "$PROMO_ID" ]; then
+            _nodemcu_purge_state "$PROMO_ID" "$FORCE"
         fi
         touch /tmp/hotspot_qos_reload
+        if [ -n "$PROMO_ID" ]; then
+            _order_promote_id "$PROMO_ID"
+            ok_json "{\"ok\":true,\"id\":1,\"promoted\":$PROMO_ID}"
+        fi
         _order_remove_id "1"
         ok_json "{\"ok\":true,\"id\":1}"
     fi
@@ -2168,6 +3134,7 @@ if echo "$QS" | $BB grep -q "action=nodemcu_del"; then
     rm -f /tmp/udhcpd.leases
     start_dhcp
     apply_extra_nodemcu_fw
+    _nodemcu_purge_state "$NID" "$FORCE"
 
     _order_remove_id "$NID"
     ok_json "{\"ok\":true,\"id\":$NID}"
@@ -2281,6 +3248,26 @@ if echo "$QS" | $BB grep -q "action=lan_isolate_set"; then
         set_globals_var   "LAN_ISOLATE" "0"
         ok_json '{"ok":true,"lan_isolate":false}'
     fi
+fi
+
+# ================================================================
+# POST ?action=auto_switch_set   body: enabled=1|0
+# Global auto-switch between time and data when the active balance runs out (GOAL.md 4,
+# spec 2.6). Its own action, not part of config_set, so the Hotspot page saves it at once;
+# accepted even when only one rate type exists (inert then). Same three stores as every toggle.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=auto_switch_set"; then
+    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    VAL=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^enabled=' | $BB sed 's/^enabled=//' | head -1)
+    case "$VAL" in
+        1|0)
+            save_coin_env_var "AUTO_SWITCH" "$VAL"
+            set_lmehspt_var   "AUTO_SWITCH" "$VAL"
+            set_globals_var   "AUTO_SWITCH" "$VAL"
+            if [ "$VAL" = "1" ]; then ok_json '{"ok":true,"auto_switch":true}'; else ok_json '{"ok":true,"auto_switch":false}'; fi
+            ;;
+        *) err_json "bad_value" ;;
+    esac
 fi
 
 # ================================================================
@@ -3145,6 +4132,11 @@ if echo "$QS" | $BB grep -q "action=notify_templates_get"; then
 \"session_paused\":\"$(esc_json "$TPL_SESSION_PAUSED")\",\
 \"session_resumed\":\"$(esc_json "$TPL_SESSION_RESUMED")\",\
 \"voucher_redeemed\":\"$(esc_json "$TPL_VOUCHER_REDEEMED")\",\
+\"data_new_sale\":\"$(esc_json "$TPL_DATA_NEW_SALE")\",\
+\"data_session_expired\":\"$(esc_json "$TPL_DATA_SESSION_EXPIRED")\",\
+\"data_session_paused\":\"$(esc_json "$TPL_DATA_SESSION_PAUSED")\",\
+\"data_session_resumed\":\"$(esc_json "$TPL_DATA_SESSION_RESUMED")\",\
+\"data_voucher_redeemed\":\"$(esc_json "$TPL_DATA_VOUCHER_REDEEMED")\",\
 \"daily_report\":\"$(esc_json "$TPL_DAILY_REPORT")\",\
 \"monthly_report\":\"$(esc_json "$TPL_MONTHLY_REPORT")\",\
 \"yearly_report\":\"$(esc_json "$TPL_YEARLY_REPORT")\",\
@@ -3182,6 +4174,11 @@ if echo "$QS" | $BB grep -q "action=notify_templates_set"; then
         echo "TPL_SESSION_PAUSED=\"$(san "$(fget session_paused)")\""
         echo "TPL_SESSION_RESUMED=\"$(san "$(fget session_resumed)")\""
         echo "TPL_VOUCHER_REDEEMED=\"$(san "$(fget voucher_redeemed)")\""
+        echo "TPL_DATA_NEW_SALE=\"$(san "$(fget data_new_sale)")\""
+        echo "TPL_DATA_SESSION_EXPIRED=\"$(san "$(fget data_session_expired)")\""
+        echo "TPL_DATA_SESSION_PAUSED=\"$(san "$(fget data_session_paused)")\""
+        echo "TPL_DATA_SESSION_RESUMED=\"$(san "$(fget data_session_resumed)")\""
+        echo "TPL_DATA_VOUCHER_REDEEMED=\"$(san "$(fget data_voucher_redeemed)")\""
         echo "TPL_DAILY_REPORT=\"$(san "$(fget daily_report)")\""
         echo "TPL_MONTHLY_REPORT=\"$(san "$(fget monthly_report)")\""
         echo "TPL_YEARLY_REPORT=\"$(san "$(fget yearly_report)")\""
@@ -3490,7 +4487,19 @@ if echo "$QS" | $BB grep -q "action=hotspot_stats"; then
     fi
     _income=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
     [ -n "$_income" ] || _income='{"daily":0,"monthly":0,"yearly":0,"total":0,"synced":false}'
-    ok_json "{\"running\":${_running},\"sessions\":${_sessions},\"income\":${_income}}"
+    # Data sessions (spec 2.6): "sessions" becomes time + data, and time_sessions / data_sessions are
+    # added, only when data is relevant; otherwise this reply is byte-identical to today's.
+    _dkeys_json=""
+    if data_rel; then
+        _dsess=0
+        if [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
+            _dsess=$($BB grep -c '.' "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null)
+            [ -n "$_dsess" ] || _dsess=0
+        fi
+        _dkeys_json=",\"time_sessions\":${_sessions},\"data_sessions\":${_dsess}"
+        _sessions=$(( _sessions + _dsess ))
+    fi
+    ok_json "{\"running\":${_running},\"sessions\":${_sessions},\"income\":${_income}${_dkeys_json},\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================
@@ -3546,7 +4555,7 @@ if echo "$QS" | $BB grep -q "action=portal_get"; then
             _ins_bg="/audio/insert_bg_music.${_e}"; break
         fi
     done
-    ok_json "{\"ok\":true,\"title\":\"$(esc_json "$PORTAL_TITLE")\",\"brand\":\"$(esc_json "$PORTAL_BRAND")\",\"logo\":\"$(esc_json "$PORTAL_LOGO")\",\"promos\":[${_pj#,}],\"bg_music\":\"$(esc_json "$_bg")\",\"coin_sound\":\"$(esc_json "$_cs")\",\"insert_bg_music\":\"$(esc_json "$_ins_bg")\",\"footer\":\"$(esc_json "$PORTAL_FOOTER")\"}"
+    ok_json "{\"ok\":true,\"title\":\"$(esc_json "$PORTAL_TITLE")\",\"brand\":\"$(esc_json "$PORTAL_BRAND")\",\"logo\":\"$(esc_json "$PORTAL_LOGO")\",\"promos\":[${_pj#,}],\"bg_music\":\"$(esc_json "$_bg")\",\"coin_sound\":\"$(esc_json "$_cs")\",\"insert_bg_music\":\"$(esc_json "$_ins_bg")\",\"footer\":\"$(esc_json "$PORTAL_FOOTER")\",\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================
@@ -3582,13 +4591,35 @@ if echo "$QS" | $BB grep -q "action=portal_set"; then
     [ -n "$_footer_raw" ] && PORTAL_FOOTER="$NEW_FOOTER" || PORTAL_FOOTER=""
     [ "$RESET_LOGO" = "1" ] && { PORTAL_LOGO="/img/favicon.ico"; rm -f /lmepisowifi/hotspot/img/portal_logo.* 2>/dev/null; }
 
+    # Currency symbol: optional, so a page that does not send it never resets it.
+    # Rejected (not silently trimmed) when it holds a space, a control character or one of
+    # " ' \ ` < > & | ; % * + = (it ends up in JSON, HTML text and Telegram templates),
+    # or when it is longer than 12 bytes (4 characters of 3 bytes). Empty = back to the peso sign.
+    SET_CUR=0; NEW_CUR=""
+    if printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^currency='; then
+        SET_CUR=1
+        _cur_raw=$(fget currency)
+        NEW_CUR=$(printf '%s' "$_cur_raw" | $BB tr -d '\001-\040\042\045-\047\052\053\073-\076\134\140\174\177')
+        [ "$NEW_CUR" = "$_cur_raw" ] || err_json "bad_currency"
+        [ "$(printf '%s' "$NEW_CUR" | $BB wc -c | $BB tr -cd '0-9')" -le 12 ] || err_json "currency_too_long"
+    fi
+
     mkdir -p "$HDATA"
     { printf 'PORTAL_TITLE="%s"\n' "$PORTAL_TITLE"
       printf 'PORTAL_BRAND="%s"\n' "$PORTAL_BRAND"
       printf 'PORTAL_LOGO="%s"\n'  "$PORTAL_LOGO"
       printf 'PORTAL_FOOTER="%s"\n' "$PORTAL_FOOTER"; } > "$PCFG.tmp"
     $BB mv "$PCFG.tmp" "$PCFG"
-    ok_json "{\"ok\":true}"
+    if [ "$SET_CUR" = "1" ]; then
+        if [ -n "$NEW_CUR" ]; then
+            { printf '%s\n' "$NEW_CUR" > "$HDATA/portal_currency.tmp" \
+                && $BB mv "$HDATA/portal_currency.tmp" "$HDATA/portal_currency"; } 2>/dev/null \
+                || { rm -f "$HDATA/portal_currency.tmp"; err_json "write_failed"; }
+        else
+            rm -f "$HDATA/portal_currency"
+        fi
+    fi
+    ok_json "{\"ok\":true,\"currency\":\"$(esc_json "$(cur_get)")\"}"
 fi
 
 # ================================================================
@@ -3809,8 +4840,18 @@ fi
 # ================================================================
 # POST ?action=anti_tether_set   body: enabled=1|0
 # Enables or disables anti-tethering (TTL-based blocking of shared
-# sessions).  The iptables chain is managed directly so the change
-# takes effect immediately without a hotspot restart.
+# sessions). The setting is only SAVED here: runtime (coin_config.env, which
+# the hotspot watchdog re-sources every tick), lmehspt.sh, and the persistent
+# globals.env (which wins at the next start and survives an OTA). The
+# watchdog's hot-toggle then runs the same setup_anti_tether /
+# teardown_anti_tether as at start, within about a second; with the hotspot
+# stopped the saved value is applied by the next Start.
+# This handler used to build its own mangle chain (HOTSPOT_AT: DROP every
+# forwarded packet with TTL below 64). FORWARD sees the TTL after the router's
+# decrement, so an ordinary TTL-64 client arrives at 63 and was dropped too:
+# switching the toggle ON cut the internet for those clients while 10.0.0.1
+# (INPUT, not FORWARD) stayed reachable. The chain is removed below in case an
+# earlier version of this handler left it.
 # ================================================================
 if echo "$QS" | $BB grep -q "action=anti_tether_set"; then
     read -n "${CONTENT_LENGTH:-0}" POST_DATA
@@ -3818,25 +4859,21 @@ if echo "$QS" | $BB grep -q "action=anti_tether_set"; then
     HBR="${HOTSPOT_BR:-$(read_lmehspt_var HOTSPOT_BR)}"
     HBR="${HBR:-br1}"
     AT_CHAIN="HOTSPOT_AT"
+    _at_i=0
+    while [ "$_at_i" -lt 8 ] && iptables -t mangle -D FORWARD -i "$HBR" -j "$AT_CHAIN" 2>/dev/null; do
+        _at_i=$((_at_i + 1))
+    done
+    iptables -t mangle -F "$AT_CHAIN" 2>/dev/null
+    iptables -t mangle -X "$AT_CHAIN" 2>/dev/null
     if [ "$VAL" = "1" ]; then
-        # Build/refresh the chain
-        iptables -t mangle -N "$AT_CHAIN" 2>/dev/null
-        iptables -t mangle -F "$AT_CHAIN" 2>/dev/null
-        # Try xt_ttl; fall back to u32 matching of TTL byte (offset 0x8, top byte)
-        iptables -t mangle -A "$AT_CHAIN" -m ttl --ttl-lt 64 -j DROP 2>/dev/null || \
-            iptables -t mangle -A "$AT_CHAIN" -m u32 --u32 "0x8 >> 24 & 0xFF = 0:63" -j DROP 2>/dev/null
-        iptables -t mangle -D FORWARD -i "$HBR" -j "$AT_CHAIN" 2>/dev/null
-        iptables -t mangle -I FORWARD 1 -i "$HBR" -j "$AT_CHAIN" 2>/dev/null
         save_coin_env_var "ANTI_TETHER" "1"
         set_lmehspt_var   "ANTI_TETHER" "1"
+        set_globals_var   "ANTI_TETHER" "1"
         ok_json "{\"ok\":true,\"anti_tether\":true}"
     else
-        # Tear down the chain
-        iptables -t mangle -D FORWARD -i "$HBR" -j "$AT_CHAIN" 2>/dev/null
-        iptables -t mangle -F "$AT_CHAIN" 2>/dev/null
-        iptables -t mangle -X "$AT_CHAIN" 2>/dev/null
         save_coin_env_var "ANTI_TETHER" "0"
         set_lmehspt_var   "ANTI_TETHER" "0"
+        set_globals_var   "ANTI_TETHER" "0"
         ok_json "{\"ok\":true,\"anti_tether\":false}"
     fi
 fi

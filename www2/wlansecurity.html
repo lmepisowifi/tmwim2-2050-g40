@@ -526,14 +526,14 @@ function saveSecurity(idx) {
         else if (raw.length === 5)  { hex = asciiToHex(raw); wepKeyType = 0; }
         else if (raw.length === 13) { hex = asciiToHex(raw); wepKeyType = 1; }
         else {
-            alert('WEP key must be 5 or 13 ASCII characters, or 10 or 26 hex characters.');
+            lmeAlert('WEP key must be 5 or 13 ASCII characters, or 10 or 26 hex characters.');
             return;
         }
         body = 'encrypt=0&wep=1&wepKeyType=' + wepKeyType + '&wepKeyIdx=0&wepKey=' + hex;
     } else {
         // Client-side validation
         if (enc !== 0 && (psk.length < 8 || psk.length > 63)) {
-            alert('Password must be 8–63 characters.'); return;
+            lmeAlert('Password must be 8–63 characters.'); return;
         }
         body = 'encrypt='           + enc
              + '&wep=0'

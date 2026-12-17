@@ -335,6 +335,11 @@ USERS_FILE="$HDATA/users.txt"
 # intentionally leave a customer's existing expiring bucket, if any,
 # untouched).
 [ -f /lmepisowifi/hotspot/ratevalidity.sh ] && . /lmepisowifi/hotspot/ratevalidity.sh
+# Data-based rates (spec DATA_RATES_SPEC.md 8.7, A-38): ratevalidity.sh loads datalib.sh when it is installed (data_pause_mac, _fmt_bytes). The bot has
+# no coin_config.env, so the library's own defaults give the paths; these only matter if the library is missing. The library is read ONCE, at bot
+# start: lmehspt.sh restarts a bot whose code changed (R4, /tmp/telegram_bot.sum).
+DATA_FILE="${DATA_FILE:-$HDATA/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
 _hs_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
 _hs_lock() {
@@ -516,6 +521,12 @@ cmd_hotspot_stats() {
         sessions=$(grep -c '.' /tmp/active_sessions.txt 2>/dev/null)
         [ -n "$sessions" ] || sessions=0
     fi
+    # running data sessions are sessions too (8.7 rule 6); no data session, no extra fork
+    if [ -s "$DATA_ACTIVE_FILE" ]; then
+        local _ds
+        _ds=$(grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
+        case "$_ds" in ''|*[!0-9]*) ;; *) sessions=$(( sessions + _ds )) ;; esac
+    fi
 
     local income_json daily monthly yearly total
     income_json=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
@@ -551,6 +562,16 @@ cmd_active_users() {
             out="${out}$(printf '%-17s %s' "$mac" "$(_hs_fmt_secs "$rem")")
 "
         done < "$SESSION_DATA"
+    fi
+    # running data sessions: one row each, the balance in bytes (8.7 rule 5, 2.7)
+    if [ -s "$DATA_ACTIVE_FILE" ] && type _fmt_bytes >/dev/null 2>&1; then
+        local _dm _dc _du _dd _dr _dx
+        while read -r _dm _dc _du _dd _dr _dx; do
+            [ -n "$_dm" ] || continue
+            count=$(( count + 1 ))
+            out="${out}$(printf '%-17s %s' "$_dm" "$(_fmt_bytes "${_dr:-0}")")
+"
+        done < "$DATA_ACTIVE_FILE"
     fi
 
     if [ "$count" -eq 0 ]; then
@@ -595,6 +616,27 @@ cmd_users() {
 "
         done < "$USERS_FILE"
     fi
+    # data: running sessions as active, balances in DATA_FILE that are not running as paused, one line per balance (a MAC with both shows twice)
+    if type _fmt_bytes >/dev/null 2>&1; then
+        local _dm _dc _du _dd _dr _dx _dt _dl
+        if [ -s "$DATA_ACTIVE_FILE" ]; then
+            while read -r _dm _dc _du _dd _dr _dx; do
+                [ -n "$_dm" ] || continue
+                count=$(( count + 1 ))
+                out="${out}$(printf '%-17s %-7s %s' "$_dm" "active" "$(_fmt_bytes "${_dr:-0}")")
+"
+            done < "$DATA_ACTIVE_FILE"
+        fi
+        if [ -f "$DATA_FILE" ]; then
+            while read -r _dm _dr _dt _dl; do
+                [ -n "$_dm" ] || continue
+                [ -s "$DATA_ACTIVE_FILE" ] && bb grep -q "^$_dm " "$DATA_ACTIVE_FILE" 2>/dev/null && continue
+                count=$(( count + 1 ))
+                out="${out}$(printf '%-17s %-7s %s' "$_dm" "paused" "$(_fmt_bytes "${_dr:-0}")")
+"
+            done < "$DATA_FILE"
+        fi
+    fi
 
     if [ "$count" -eq 0 ]; then
         RESPONSE=$(tpl_render "$TPL_CMD_USERS_EMPTY")
@@ -628,7 +670,7 @@ cmd_kick() {
     fi
 
     local ACTIVITY_FILE="/tmp/hotspot_activity.txt"
-    local UPTIME PAUSED="false" REM=0 TOT=0
+    local UPTIME PAUSED="false" REM=0 TOT=0 _KD=0 _KREM=0 _KTOT=0 _KSAVE _KHAD=0
     UPTIME=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null); [ -n "$UPTIME" ] || UPTIME=0
 
     _hs_lock
@@ -654,12 +696,36 @@ cmd_kick() {
         fi
         PAUSED="true"
     fi
+    # A MAC running DATA is not in SESSION_DATA. Without this branch it answered "nothing to kick" and the two iptables -D below still cut its access,
+    # destroying the unsnapshotted upload counter and leaving a live DATA_ACTIVE_FILE row with no rule (spec 8.7 hazard 1, rule 2). data_pause_mac
+    # (datalib.sh, under DATA_LOCK, which waits at most 5 s here): exact snapshot first (A-28), the balance back to DATA_FILE, the expiring bucket frozen,
+    # the rules and the active row removed. _KD: 0 no data session, 1 kicked, 2 could not (the session keeps running and keeps its rules).
+    if [ "$PAUSED" != "true" ] && [ -s "$DATA_ACTIVE_FILE" ] && bb grep -q "^$MAC " "$DATA_ACTIVE_FILE" 2>/dev/null; then
+        # The bot is one long-lived process: set the bound for this call only and put it back (datalib.sh does the same around its own use), or every
+        # later data_lock without an argument in the bot would stay limited to 5 s instead of waiting for the meter.
+        [ -n "${DATA_LOCK_POLLS+x}" ] && _KHAD=1
+        _KSAVE="$DATA_LOCK_POLLS"
+        DATA_LOCK_POLLS=50
+        if type data_pause_mac >/dev/null 2>&1 && data_pause_mac "$MAC"; then
+            _KD=1
+            _KREM="${DATA_PAUSED_REMAIN:-0}"
+            case "$_KREM" in ''|*[!0-9]*) _KREM=0 ;; esac
+            _KTOT=0
+            [ -f "$DATA_FILE" ] && _KTOT=$(bb awk -v m="$MAC" '$1 == m { printf "%.0f", $3; exit }' "$DATA_FILE" 2>/dev/null)
+            case "$_KTOT" in ''|*[!0-9]*) _KTOT=0 ;; esac
+        else
+            _KD=2
+        fi
+        # put it back exactly as it was: its old value, or unset again if it had none
+        if [ "$_KHAD" = 1 ]; then DATA_LOCK_POLLS="$_KSAVE"; else unset DATA_LOCK_POLLS; fi
+    fi
     _hs_unlock
 
-    iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
-    iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
-    [ -f "$ACTIVITY_FILE" ] && { bb grep -v "^$MAC " "$ACTIVITY_FILE" > /tmp/tgkick_a.tmp 2>/dev/null; bb mv /tmp/tgkick_a.tmp "$ACTIVITY_FILE"; }
-    [ -f /tmp/hotspot_ip_map.txt ] && { bb grep -v "^$MAC " /tmp/hotspot_ip_map.txt > /tmp/tgkick_i.tmp; bb mv /tmp/tgkick_i.tmp /tmp/hotspot_ip_map.txt; }
+    # Time path unchanged (_KD=0). A data kick already removed its rules; a data kick that failed must leave the running session and its rules alone.
+    [ "$_KD" = 0 ] && iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
+    [ "$_KD" = 0 ] && iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
+    [ "$_KD" != 2 ] && [ -f "$ACTIVITY_FILE" ] && { bb grep -v "^$MAC " "$ACTIVITY_FILE" > /tmp/tgkick_a.tmp 2>/dev/null; bb mv /tmp/tgkick_a.tmp "$ACTIVITY_FILE"; }
+    [ "$_KD" != 2 ] && [ -f /tmp/hotspot_ip_map.txt ] && { bb grep -v "^$MAC " /tmp/hotspot_ip_map.txt > /tmp/tgkick_i.tmp; bb mv /tmp/tgkick_i.tmp /tmp/hotspot_ip_map.txt; }
 
     if [ "$PAUSED" = "true" ]; then
         RESPONSE=$(tpl_render "$TPL_CMD_KICK_OK" mac "$MAC" remainingtime "$(_hs_fmt_secs "$REM")")
@@ -676,6 +742,25 @@ cmd_kick() {
                 activeusrcount "${_P_ACTIVE:-0}")
             /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$MAC" >/dev/null 2>&1 </dev/null
         ) &
+    elif [ "$_KD" = 1 ]; then
+        RESPONSE=$(tpl_render "$TPL_CMD_KICK_OK" mac "$MAC" remainingtime "$(_fmt_bytes "$_KREM")")
+        # the same session_paused event, the data text (8.7 rule 9); activeusrcount adds the data sessions. Nothing kept, nothing to say.
+        if [ "$_KREM" != 0 ]; then
+            (
+                . /lmepisowifi/hotspot/notify_templates.sh
+                _PA=$(bb grep -c '.' "$SESSION_DATA" 2>/dev/null); _PB=$(bb grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
+                _P_MSG=$(tpl_render "$TPL_DATA_SESSION_PAUSED" \
+                    reason "Manually (Telegram)" \
+                    remainingdata "$(_fmt_bytes "$_KREM")" \
+                    totaldata "$(_fmt_bytes "$_KTOT")" \
+                    mac "$MAC" \
+                    activeusrcount "$(( ${_PA:-0} + ${_PB:-0} ))")
+                /lmepisowifi/hotspot/notify.sh "$_P_MSG" "" session_paused "$MAC" >/dev/null 2>&1 </dev/null
+            ) &
+        fi
+    elif [ "$_KD" = 2 ]; then
+        # The meter's lock was busy for 5 s: nothing was cut. A literal text, not a template (a new template name would need the hotspot.cgi bot-template handlers).
+        RESPONSE="Could not kick $MAC right now: the data meter is busy. Try again in a moment."
     else
         RESPONSE=$(tpl_render "$TPL_CMD_KICK_NONE" mac "$MAC")
     fi
@@ -746,6 +831,18 @@ cmd_add_time() {
         N_TOT=$(( P_TOT + ADD ))
         if _hs_stage_excl_paused "$MAC"; then
             echo "$MAC paused $REM $N_TOT $(_hs_fmt_secs "$REM")" >> "${USERS_FILE}.tmp"
+            _hs_commit
+        fi
+        FOUND=1
+    fi
+
+    # A MAC running DATA with no time row: balance-only (A-35, spec 8.7 rule 3). Creating a live time session here would run both modes at once.
+    # A paused time row is extended by the branch above, which is already balance-only; this creates the paused row. No rules, no live row.
+    if [ "$FOUND" -eq 0 ] && [ -s "$DATA_ACTIVE_FILE" ] && bb grep -q "^$MAC " "$DATA_ACTIVE_FILE" 2>/dev/null; then
+        mkdir -p "$HDATA"; touch "$USERS_FILE"
+        REM=$ADD
+        if _hs_stage_excl "$MAC"; then
+            echo "$MAC paused $REM $ADD $(_hs_fmt_secs "$REM")" >> "${USERS_FILE}.tmp"
             _hs_commit
         fi
         FOUND=1
@@ -873,8 +970,26 @@ _bot_send_reply() {
         "$BOT_API_URL/sendMessage" 2>/dev/null
 }
 
+# Who may command the bot (the --bot loop below). $1 = the ALLOWED_USER_IDS value of telegram_bot.env, which may be empty.
+# No id is built in. A list in telegram_bot.env wins; with none, the private Chat ID saved for Telegram alerts (TG_CHAT_ID in
+# notify.env) is used when it is a plain Telegram user id (digits only: a group or channel id starts with "-" or "@" and is not
+# one); with neither, nobody may command the bot. Prints the comma separated list with the spaces removed, or nothing.
+# notify.env is read in a subshell so that nothing in it changes this shell.
+_bot_allowed_ids() {
+    local ids chat
+    ids=$(printf '%s' "$1" | tr -d ' \t\r')
+    if [ -z "$ids" ] && [ -f "$NOTIFY_ENV" ]; then
+        chat=$( TG_CHAT_ID=""; . "$NOTIFY_ENV" 2>/dev/null; printf '%s' "$TG_CHAT_ID" | tr -d ' \t\r' )
+        case "$chat" in ''|*[!0-9]*) ;; *) ids=$chat ;; esac
+    fi
+    printf '%s' "$ids"
+}
+
 run_bot() {
     local BOT_OFFSET=0
+    # R4 (spec 7.8 item 3, A-38): record which code this bot process loaded. lmehspt.sh compares this file with the checksum of the same three files at
+    # its start and restarts a bot that was started before an update. Written here, so a bot started by any launcher is covered.
+    sha256sum /lmepisowifi/hotspot/notify.sh /lmepisowifi/hotspot/ratevalidity.sh /lmepisowifi/hotspot/datalib.sh > /tmp/telegram_bot.sum 2>/dev/null
     BOTTAB="$(printf '\t')"
 
     # Command-response templates ($TPL_CMD_*) — same customizable-message
@@ -893,7 +1008,7 @@ run_bot() {
     # exists it is the source of truth; edit that file, not this script.
     # REMEMBER: Revoke and regenerate your token in @BotFather!
     local BOT_TOKEN_SEED="YOUR_BOT_TOKEN_HERE"
-    local ALLOWED_USER_IDS="6664530859"
+    local ALLOWED_USER_IDS=""
 
     if [ ! -f "$BOT_ENV" ]; then
         mkdir -p "$(dirname "$BOT_ENV")" 2>/dev/null
@@ -906,6 +1021,11 @@ run_bot() {
 # Telegram alerts in notify.env (one bot for alerts + commands). Set it
 # here only if the interactive bot should use a different token.
 BOT_TOKEN=""
+
+# Telegram user ids (comma separated) that may command the bot. No id is
+# built in. Leave empty to allow only the private Chat ID saved for Telegram
+# alerts (Hotspot > Income) when it is a plain user id; with neither set,
+# nobody can command the bot and every sender gets "Unauthorized".
 ALLOWED_USER_IDS="$ALLOWED_USER_IDS"
 
 # Start the router bot automatically on every boot. Kept in sync with the
@@ -935,7 +1055,10 @@ EOF
     [ -f "$BOT_ENV" ] && . "$BOT_ENV" 2>/dev/null
     local TOKEN="$BOT_TOKEN_SEED"
     [ -n "$BOT_TOKEN" ] && TOKEN="$BOT_TOKEN"
-    [ -n "$ALLOWED_USER_IDS" ] || ALLOWED_USER_IDS="6664530859"
+    ALLOWED_USER_IDS=$(_bot_allowed_ids "$ALLOWED_USER_IDS")
+    if [ -z "$ALLOWED_USER_IDS" ]; then
+        echo "Router Bot: no Telegram id may command it. Set ALLOWED_USER_IDS in $BOT_ENV, or save a private Chat ID for alerts. Every sender is refused until then."
+    fi
 
     # Merge with the existing notification bot: only falls back to it when
     # this bot's own token was never set (still the placeholder), so an
@@ -990,8 +1113,9 @@ EOF
 
                 # --- SECURITY CHECK ---
                 # We wrap both the list and the user's ID in commas to ensure exact matches
+                # An update without a sender id (a channel post, say) must not match an empty list (",,"), so the id defaults to "-".
                 case ",$ALLOWED_USER_IDS," in
-                    *",${USER_ID},"*)
+                    *",${USER_ID:--},"*)
                         RESPONSE=""
                         RESPONSE_MODE=""
                         POST_ACTION=""
@@ -1029,7 +1153,7 @@ EOF
                         _bot_send_reply "$CHAT_ID" "$RESPONSE" "$RESPONSE_MODE"
 
                         # Execute delayed commands (set by the handler) after sending
-                        [ "$POST_ACTION" = "reboot" ] && reboot
+                        [ "$POST_ACTION" = "reboot" ] && { [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot; }
                         ;;
                     *)
                         # Reject unauthorized users

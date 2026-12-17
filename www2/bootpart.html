@@ -264,17 +264,17 @@
         if (j.ok) toastr.success(j.message || '', okTitle); else toastr.error(j.error || 'Failed', 'Error');
         return refresh();
     }
-    function doSetDefault(id) {
-        if (!confirm('Make slot ' + id + ' the default boot slot? It takes effect on the next reboot.')) return;
+    async function doSetDefault(id) {
+        if (!(await lmeConfirm('Make slot ' + id + ' the default boot slot? It takes effect on the next reboot.', {title:'Default boot slot', okText:'Make default'}))) return;
         post('action=setdefault&slot=' + id).then(function(j){ result(j, 'Default updated'); });
     }
-    function doBootOnce(id, keep) {
-        if (!confirm('Trial-boot slot ' + id + ' on the next reboot' + (keep ? ' and keep it if it comes up cleanly?' : ' (one time only)?'))) return;
+    async function doBootOnce(id, keep) {
+        if (!(await lmeConfirm('Trial-boot slot ' + id + ' on the next reboot' + (keep ? ' and keep it if it comes up cleanly?' : ' (one time only)?'), {title:'Trial boot', okText:'Boot trial'}))) return;
         post('action=bootonce&slot=' + id + '&keep=' + keep).then(function(j){ result(j, 'Trial boot set'); });
     }
     function doCancel() { post('action=cancel').then(function(j){ result(j, 'Cancelled'); }); }
-    function doReboot() {
-        if (!confirm('Reboot the device now? Everyone connected will be disconnected for a minute or two.')) return;
+    async function doReboot() {
+        if (!(await lmeConfirm('Reboot the device now? Everyone connected will be disconnected for a minute or two.', {title:'Reboot device', okText:'Reboot', danger:true}))) return;
         post('action=reboot').then(function(j){ if (j.ok) toastr.info('Rebooting…'); });
     }
     function doFetch() {
@@ -285,10 +285,10 @@
             refresh().then(poll);
         });
     }
-    function doFlash() {
+    async function doFlash() {
         var slot = document.getElementById('flash-slot').value;
-        if (!confirm('Overwrite slot ' + slot + ' with the staged firmware? Its current contents will be erased. ' +
-                     'The slot you are running and the default slot are not touched.')) return;
+        if (!(await lmeConfirm('Overwrite slot ' + slot + ' with the staged firmware? Its current contents will be erased. ' +
+                     'The slot you are running and the default slot are not touched.', {title:'Overwrite slot', okText:'Overwrite', danger:true}))) return;
         post('action=flash&slot=' + slot).then(function(j) {
             if (!j.ok) { toastr.error(j.error, 'Error'); return; }
             refresh().then(poll);

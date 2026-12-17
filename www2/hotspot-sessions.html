@@ -19,16 +19,6 @@
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
-        .session-table { width:100%; border-collapse:collapse; font-size:13px; }
-        .session-table th {
-            color:var(--text-secondary); font-size:11px; text-transform:uppercase;
-            letter-spacing:.06em; padding:6px 12px; border-bottom:1px solid var(--border-color); text-align:left;
-        }
-        .session-table td { padding:8px 12px; border-bottom:1px solid var(--lme-tint-1, rgba(255,255,255,.04)); vertical-align:middle; }
-        .session-table tr:last-child td { border-bottom:none; }
-        .session-table tr:hover td { background:var(--bg-surface-hover); }
-        .time-bar-wrap { height:4px; background:var(--lme-tint-2, rgba(255,255,255,.08)); border-radius:2px; min-width:80px; }
-        .time-bar      { height:100%; border-radius:2px; background:var(--accent-color, #fff); transition:width 1s linear; }
         .empty-state   { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 0; }
         code { color:var(--text-soft, #ccc); font-size:12px; }
         .status-pill {
@@ -37,22 +27,60 @@
         .status-pill.active { background:rgba(76,175,80,.2); color:var(--lme-ok, #81c784); }
         .status-pill.paused { background:rgba(255,152,0,.2); color:var(--lme-warn, #ffb74d); }
         .status-pill.coins-only { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
-        .coins-badge { display:inline-block; padding:2px 8px; border-radius:3px; font-size:11px; font-weight:700; background:rgba(245,158,11,.15); color:var(--lme-warn, #fbbf24); }
 
-        /* Kick all button */
-        .kick-all-wrap { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
-        .kick-all-wrap .btn { white-space:nowrap; }
-
-        /* Mobile: the 5-button toolbar (Add User/Export/Import/Refresh/Kick All)
-           doesn't fit one row on a narrow screen. Flex-shrink was squeezing each
-           button down until its own label wrapped onto 2-3 lines, which is what
-           made "+ Add User" and "Kick All" balloon in height. Switch to a
-           2-column grid instead so each button keeps its label on one line and
-           the set just wraps as whole buttons, with the count on its own row. */
-        @media (max-width:576px) {
-            .kick-all-wrap { display:grid; grid-template-columns:1fr 1fr; justify-content:stretch; }
-            .kick-all-wrap #session-count { grid-column:1 / -1; text-align:left; }
-            .kick-all-wrap .btn { width:100%; overflow:hidden; text-overflow:ellipsis; }
+        /* Phone-first card list (issue #30; the user's mockup): one block per session instead of a 7-column table whose Status, Coins and actions
+           were off-screen on a 390 px phone. Colours come from the shared --* theme variables, so light and dark both work. The "..." buttons are 32 px to look at; their tap area is 44 px (issue #33). */
+        .sess-search { margin-bottom:12px; }
+        .sess-search .form-control { min-height:44px; }
+        /* style.css gives every .card-header height:38px and padding 10px 14px !important: fine for a text title, but this header holds a 32 px select and a 32 px "..." button, so it sizes to
+           its content (height:auto, at least 38 px) with its own, smaller, vertical padding. The title takes the size and weight of every other card title (13px, 600) from .card-header
+           (issue #33). No wrapping: the filter never moves to its own row. */
+        .sess-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; height:auto !important; min-height:38px; padding:3px 14px 2px !important; }
+        .sess-title { display:flex; align-items:center; gap:8px; flex:1 1 auto; min-width:0; }
+        .sess-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }   /* if the title is ever too long it is cut; the filter never moves to its own row */
+        .sess-round {
+            position:relative; flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--border-color); background:transparent;
+            color:var(--text-primary); display:inline-flex; align-items:center; justify-content:center; font-size:18px; line-height:1; cursor:pointer;
+        }
+        .sess-round::after { content:""; position:absolute; top:-7px; right:-7px; bottom:-7px; left:-7px; }   /* the button is 32 px to look at, its tap area is still 44 px (-7px: the 1px border is outside the padding box this is measured from) */
+        .sess-round:hover { background:var(--bg-surface-hover); }
+        .sess-round:focus-visible, .sess-menu-item:focus-visible { outline:2px solid var(--focus-ring-color, var(--accent-color, #fff)); outline-offset:2px; }
+        .sess-filter { flex:none; display:flex; align-items:center; gap:6px; font-size:13px; margin:0; font-weight:400; white-space:nowrap; }
+        /* style.css gives every .form-select padding:0 10px !important, which removes the room Bootstrap keeps for the arrow, so the text ran into it: 30px on the right restores it */
+        /* 32 px high like the "..." button, so the header is 38 px like every other card header (user decision 2026-12-03 19:51: shrink it to match). style.css gives .form-select
+           height:34px !important, which would make the header 40 px, so this needs !important too. */
+        .sess-filter select { height:32px !important; min-height:0; width:auto; max-width:55vw; padding:0 30px 0 10px !important; }
+        /* Phones: the label and the select have to fit next to the title, so the header's side padding is 10 px (14 px elsewhere) and the gaps are 6 px and 4 px.
+           Below 348 px there is no room even then ("Sessions (0 of 12)" is cut from there down), so the label is hidden there; the select still shows the chosen filter and keeps its aria-label. */
+        @media (max-width:480px) { .sess-head { padding-left:10px !important; padding-right:10px !important; gap:6px; } .sess-filter { gap:4px; } }
+        @media (max-width:347px) { .sess-filter-lbl { display:none; } }
+        .sess-card { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .sess-card:last-child { border-bottom:none; }
+        .sess-card[hidden], .sess-menu[hidden] { display:none; }   /* bootstrap.min.css already has [hidden]{display:none!important}; this keeps the filter and the menu working even if that rule is not loaded */
+        .sc-info { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+        .sc-info code { font-size:13px; }          /* 17 characters must fit the info column at 360 px next to the pill and the 32 px button */
+        .sc-v { white-space:nowrap; }              /* a value (a MAC, 6d 18h 51m, 2.3 GB) is never broken in the middle; the line wraps before it instead */
+        .sc-lbl, .sc-ip { color:var(--text-secondary); }
+        .sc-ip { font-size:11px; line-height:1.3; }
+        .sc-warn { color:var(--lme-warn, #ffb74d); font-size:12px; }
+        .sc-side { flex:none; display:flex; align-items:center; gap:8px; }
+        .sess-card .status-pill { padding:6px 14px; font-size:13px; border-radius:999px; border:1px solid currentColor; white-space:nowrap; }
+        .sess-menu {
+            position:fixed; z-index:1060; min-width:180px; max-width:calc(100vw - 16px); background:var(--bg-surface); border:1px solid var(--border-color);
+            border-radius:8px; box-shadow:var(--shadow-lg, 0 8px 24px rgba(0,0,0,.4)); padding:4px;
+        }
+        .sess-menu-item {
+            display:block; width:100%; min-height:44px; padding:10px 14px; border:0; border-radius:6px; background:transparent; text-align:left;
+            color:var(--text-primary); font-size:14px; cursor:pointer;
+        }
+        .sess-menu-item:hover { background:var(--bg-surface-hover); }
+        .sess-menu-item.danger { color:var(--lme-danger, #dc3545); }
+        @media (max-width:400px) {                 /* the user's phone is about 360 px wide: give the text column every pixel that is not the pill and the button */
+            .sess-card { padding:10px; gap:6px; }
+            .sc-side { gap:6px; }
+            .sc-info { font-size:13px; }
+            .sc-info code { font-size:12px; }
+            .sess-card .status-pill { padding:4px 8px; font-size:11px; }
         }
     </style>
 </head>
@@ -67,41 +95,40 @@
 </div>
 
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:960px;">
 
-    <div class="kick-all-wrap">
-        <span id="session-count" style="font-size:13px;color:var(--text-secondary);"></span>
-        <button class="btn btn-sm btn-outline-primary" onclick="openCreateModal()">+ Add User</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="exportUsers()">Export</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('import-file-input').click()">Import</button>
-        <input type="file" id="import-file-input" accept=".txt" style="display:none;" onchange="handleImportFile(this)">
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadSessions()">Refresh</button>
-        <button class="btn btn-sm btn-outline-danger" onclick="kickAll()" id="kick-all-btn" style="display:none;">Kick All</button>
+    <div class="sess-search">
+        <input type="search" id="sess-search" class="form-control" placeholder="MAC/IP Search..." aria-label="Search sessions by MAC or IP address"
+               autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" oninput="applyView()">
     </div>
+    <input type="file" id="import-file-input" accept=".txt" style="display:none;" onchange="handleImportFile(this)">
 
     <div class="card">
-        <div class="card-header">Active &amp; Paused Sessions</div>
+        <div class="card-header sess-head">
+            <div class="sess-title">
+                <span class="sess-title-text">Sessions<span id="session-count"></span></span>
+                <button type="button" class="sess-round" id="hdr-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="sess-menu"
+                        aria-label="Sessions actions" onclick="toggleMenu('header', this)">&hellip;</button>
+            </div>
+            <label class="sess-filter"><span class="sess-filter-lbl">Filter:</span>
+                <select id="sess-filter" class="form-select form-select-sm" aria-label="Filter sessions" onchange="applyView()">
+                    <option value="all">All</option><option value="active">Active</option><option value="paused">Paused</option><option value="coins">Coins only</option>
+                </select>
+            </label>
+        </div>
         <div class="card-body p-0">
-            <div style="overflow-x:auto; min-height:80px;" id="sessions-wrap">
+            <div style="min-height:80px;" id="sessions-wrap">
                 <div class="empty-state" id="sessions-empty">Loading…</div>
-                <table class="session-table" id="sessions-table" style="display:none;">
-                    <thead>
-                        <tr>
-                            <th>MAC</th>
-                            <th>IP</th>
-                            <th>Remaining</th>
-                            <th>Progress</th>
-                            <th>Status</th>
-                            <th>Coins</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody id="sessions-tbody"></tbody>
-                </table>
+                <div id="sessions-list" role="list" style="display:none;"></div>
             </div>
         </div>
     </div>
+
+    <div class="sess-menu" id="sess-menu" role="menu" hidden></div>
 
 </div>
 
@@ -152,6 +179,41 @@
     </div>
 </div>
 
+<!-- ── Data Modal (+Data / −Data), spec 2.6 add_data / remove_data ── -->
+<div class="modal fade" id="dataModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width:320px;margin-left:auto;margin-right:auto;">
+        <div class="modal-content" style="border:1px solid var(--border-color);">
+            <div class="modal-header py-2 px-3">
+                <div>
+                    <div class="fw-semibold" id="dm-title" style="font-size:14px;"></div>
+                    <code id="dm-mac" style="font-size:11px;color:var(--text-secondary);"></code>
+                </div>
+                <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" style="font-size:12px;"></button>
+            </div>
+            <div class="modal-body px-3 pb-2 pt-3">
+                <div class="d-flex gap-2 justify-content-center align-items-end mb-3">
+                    <div class="text-center">
+                        <label for="dm-amount" style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px;">Amount</label>
+                        <input id="dm-amount" type="number" min="1" step="1" value="500"
+                               class="form-control form-control-sm text-center fw-semibold"
+                               style="width:110px;font-size:18px;padding:6px 4px;"
+                               oninput="_dmUpdatePreview()">
+                    </div>
+                    <select id="dm-unit" class="form-select form-select-sm" style="width:72px;" onchange="_dmUpdatePreview()">
+                        <option value="MB">MB</option>
+                        <option value="GB">GB</option>
+                    </select>
+                </div>
+                <p id="dm-preview" style="font-size:12px;color:var(--text-secondary);text-align:center;margin:0;min-height:18px;"></p>
+            </div>
+            <div class="modal-footer py-2 px-3" style="border-top:1px solid var(--border-color);">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm btn-primary" id="dm-confirm" onclick="confirmDataModal()">Confirm</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- ── Create Session Modal ── -->
 <div class="modal fade" id="createModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered" style="max-width:320px;margin-left:auto;margin-right:auto;">
@@ -165,7 +227,29 @@
                 <input id="cs-mac" type="text" placeholder="aa:bb:cc:dd:ee:ff" autocomplete="off"
                        class="form-control form-control-sm mb-3" style="font-size:13px;"
                        oninput="_csUpdatePreview()">
-                <div class="d-flex gap-2 justify-content-center align-items-end mb-3">
+                <!-- Type: offered only when data can be sold (a data rate exists, or a row already carries data) -->
+                <div id="cs-type-wrap" style="display:none;" class="mb-3">
+                    <label for="cs-type" style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px;">Type</label>
+                    <select id="cs-type" class="form-select form-select-sm" onchange="_csTypeChanged()">
+                        <option value="time">Time</option>
+                        <option value="data">Data</option>
+                    </select>
+                </div>
+                <!-- inline flex, NOT the d-flex class: Bootstrap's d-flex is display:flex !important and would defeat the show/hide -->
+                <div id="cs-data-wrap" style="display:none;gap:.5rem;justify-content:center;align-items:flex-end;" class="mb-3">
+                    <div class="text-center">
+                        <label for="cs-amount" style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px;">Amount</label>
+                        <input id="cs-amount" type="number" min="1" step="1" value="500"
+                               class="form-control form-control-sm text-center fw-semibold"
+                               style="width:110px;font-size:18px;padding:6px 4px;"
+                               oninput="_csUpdatePreview()">
+                    </div>
+                    <select id="cs-unit" class="form-select form-select-sm" style="width:72px;" onchange="_csUpdatePreview()">
+                        <option value="MB">MB</option>
+                        <option value="GB">GB</option>
+                    </select>
+                </div>
+                <div id="cs-time-wrap" style="display:flex;gap:.5rem;justify-content:center;align-items:flex-end;" class="mb-3">
                     <div class="text-center">
                         <label for="cs-days" style="font-size:11px;color:var(--text-secondary);display:block;margin-bottom:4px;">Days</label>
                         <input id="cs-days" type="number" min="0" max="365" value="0"
@@ -235,6 +319,24 @@
 <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
+/* Currency symbol (www2 > Hotspot > Portal > Branding), the peso sign unless changed. The last value is
+   kept for the tab so the page paints right at once; the router's value arrives a moment later. */
+var LME_CUR = '₱';
+try { LME_CUR = (sessionStorage.getItem('lme_cur') || '').replace(/[<>&"']/g, '') || '₱'; } catch (e) {}
+function lmeCurPaint() {
+    var n = document.querySelectorAll('.lme-cur');
+    for (var i = 0; i < n.length; i++) n[i].textContent = LME_CUR;
+}
+function lmeCurSet(c) {
+    LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
+    try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
+    lmeCurPaint();
+}
+lmeCurPaint();
+fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .catch(function () {});
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
@@ -248,108 +350,262 @@ function fmtTime(s){
 }
 
 var _sessions = [];
-var _sessionRows = {}; // mac -> <tr>, reused across polls so in-place updates don't touch the DOM tree of unrelated rows
+var _sessionRows = {}; // mac -> its card element, reused across polls so in-place updates don't touch the DOM tree of unrelated cards
+var _cardHtml = {};    // mac -> the info / pill html last written, so a card whose text did not change is not touched at all
 
-function renderSessionRow(tr, s){
-    var pct = s.total>0 ? Math.max(0,Math.min(100,Math.round((s.remaining/s.total)*100))) : 0;
+/* One byte-text rule for the portal, the admin pages and the Telegram text (spec 4.1.3, D-7): decimal
+   units, always rounded DOWN. */
+function fmtBytes(n){
+    n=Number(n)||0;
+    if(n<=0) return '0 MB';
+    if(n<1000) return '<1 KB';
+    if(n<1000000) return Math.floor(n/1000)+' KB';
+    if(n<1000000000) return Math.floor(n/1000000)+' MB';
+    var g=Math.floor(n/100000000)/10;
+    return (g===Math.floor(g)?String(g):g.toFixed(1))+' GB';
+}
+/* The server adds mode / data_* to EVERY row once data is relevant (spec 2.6); a row without "mode" is
+   from a box that has no data and is drawn exactly as before. */
+var D_ENABLED = false;   // config_get says a data rate exists
+function rowHasData(s){ return s.mode !== undefined; }
+function findSession(mac){ for (var i=0;i<_sessions.length;i++) if (_sessions[i].mac===mac) return _sessions[i]; return null; }
+
+/* ───────────── Sessions as a card list (issue #30) ───────────── */
+function esc(v){ return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+/* The text of one card. A balance is shown only while something is left in it (remaining above 0, so a used-up one is hidden too, and on a box with no
+   data rate as well: user's answers on #30); the line of the mode that is RUNNING stays even in its last second, so a card does not flip to "Empty" just before
+   it expires. Coins are shown when any are banked; a card with no coins and no balance says "Empty", so a Paused pill is not left unexplained. The progress bars
+   are gone; the used/total text is the tooltip. */
+function cardParts(s){
+    var hasD = rowHasData(s);
+    var timeRun = !s.coins_only && !s.paused && (!hasD || s.mode==='time');   // a time session is running (a box with no data rate has only time)
+    var dataRun = hasD && !s.coins_only && !s.paused && s.mode==='data';
+    var hasTime = !s.coins_only && (s.remaining>0 || timeRun);
+    var hasBal  = hasD && !s.coins_only && (s.data_remaining>0 || dataRun);
     var pill = s.coins_only
         ? '<span class="status-pill coins-only">Coins Only</span>'
         : (s.paused
             ? '<span class="status-pill paused">Paused</span>'
-            : '<span class="status-pill active">Active</span>');
-    var coinsCell = (s.available_coins > 0)
-        ? '<span class="coins-badge">&#8369;'+s.available_coins+'</span>'
-        : '<span style="color:var(--text-secondary);">—</span>';
-    // coins_only rows have no session to show a progress bar or
-    // kick/±time — below the minimum tier, remaining/total/used
-    // are always 0.
-    var progressCell = s.coins_only
-        ? '<span style="font-size:11px;color:var(--text-secondary);">No session</span>'
-        : ('<div class="time-bar-wrap"><div class="time-bar" style="width:'+pct+'%;"></div></div>'+
-           '<div style="font-size:10px;color:var(--text-secondary);margin-top:2px;">'+fmtTime(s.used)+' used / '+fmtTime(s.total)+' total</div>');
-    var actionsCell = s.coins_only
-        ? '<button class="btn btn-sm btn-outline-danger" style="min-width:108px;" onclick="removeUser(\''+s.mac+'\',this)">Remove</button>'
-        : ('<div style="display:flex;flex-direction:column;gap:3px;min-width:108px;">'+
-                '<div style="display:flex;gap:3px;">'+
-                    '<button class="btn btn-sm btn-outline-primary flex-fill" onclick="openTimeModal(\'add\',\''+s.mac+'\',this)">+Time</button>'+
-                    '<button class="btn btn-sm btn-outline-warning flex-fill" onclick="openTimeModal(\'remove\',\''+s.mac+'\',this)">−Time</button>'+
-                '</div>'+
-                '<div style="display:flex;gap:3px;">'+
-                    '<button class="btn btn-sm btn-outline-secondary flex-fill" onclick="kickUser(\''+s.mac+'\',this)">Kick</button>'+
-                    '<button class="btn btn-sm btn-outline-danger flex-fill" onclick="removeUser(\''+s.mac+'\',this)">Remove</button>'+
-                '</div>'+
-           '</div>');
-    tr.innerHTML=
-        '<td><code>'+s.mac+'</code></td>'+
-        '<td><code>'+s.ip+'</code></td>'+
-        '<td style="white-space:nowrap;">'+(s.coins_only ? '—' : fmtTime(s.remaining))+'</td>'+
-        '<td>'+progressCell+'</td>'+
-        '<td>'+pill+'</td>'+
-        '<td>'+coinsCell+'</td>'+
-        '<td>'+actionsCell+'</td>';
+            : '<span class="status-pill active">Active'+((hasD && s.mode!=='none') ? ' · '+(s.mode==='data'?'Data':'Time') : '')+'</span>');
+    var info = '<div><span class="sc-lbl">MAC:</span> <span class="sc-v"><code>'+esc(s.mac)+'</code></span></div>';
+    if (s.ip && s.ip!=='?') info += '<div class="sc-ip">'+esc(s.ip)+'</div>';
+    if (s.available_coins > 0) info += '<div><span class="sc-lbl">Coins:</span> <span class="sc-v"><span class="lme-cur">'+LME_CUR+'</span>'+esc(s.available_coins)+'</span></div>';
+    if (hasTime) info += '<div title="'+esc(fmtTime(s.used)+' used / '+fmtTime(s.total)+' total')+'"><span class="sc-lbl">Remaining Time:</span> <span class="sc-v">'+fmtTime(s.remaining)+'</span></div>';
+    if (hasBal)  info += '<div title="'+esc(fmtBytes(s.data_used)+' used / '+fmtBytes(s.data_total)+' total')+'"><span class="sc-lbl">Remaining Data:</span> <span class="sc-v">'+fmtBytes(s.data_remaining)+'</span></div>';
+    if (!(s.available_coins > 0) && !hasTime && !hasBal) info += '<div class="sc-lbl sc-empty">Empty</div>';
+    if (s.data_conflict) info += '<div class="sc-warn" title="The MAC-randomisation fix refused to merge this device\'s data balance with another MAC\'s: check both before merging them by hand">⚠ conflict</div>';
+    return { info:info, pill:pill };
 }
+
+function makeCard(mac){
+    var el = document.createElement('div');
+    el.className = 'sess-card'; el.setAttribute('role','listitem'); el.setAttribute('data-mac', mac);
+    el.innerHTML = '<div class="sc-info"></div><div class="sc-side"><span class="sc-pill"></span>'+
+                   '<button type="button" class="sess-round sc-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="sess-menu">&hellip;</button></div>';
+    var btn = el.querySelector('.sc-menu');
+    btn.setAttribute('aria-label', 'Actions for '+mac);
+    btn.addEventListener('click', function(){ toggleMenu('row', btn, mac); });
+    return el;
+}
+function renderCard(el, s){
+    var p = cardParts(s), c = _cardHtml[s.mac] || (_cardHtml[s.mac] = {});
+    if (c.info !== p.info) { el.querySelector('.sc-info').innerHTML = p.info; c.info = p.info; }
+    if (c.pill !== p.pill) { el.querySelector('.sc-pill').innerHTML = p.pill; c.pill = p.pill; }
+}
+
+/* ── search and filter: client side, over the rows the last poll returned ── */
+function sessionMatches(s, q, f){
+    if (f==='active' && (s.coins_only || s.paused)) return false;
+    if (f==='paused' && (s.coins_only || !s.paused)) return false;
+    if (f==='coins'  && !s.coins_only) return false;
+    if (f==='time'   && s.mode!=='time') return false;
+    if (f==='data'   && s.mode!=='data') return false;
+    q = (q||'').trim().toLowerCase();
+    if (!q) return true;
+    var mac = String(s.mac).toLowerCase(), ip = String(s.ip||'').toLowerCase();
+    if (mac.indexOf(q) >= 0) return true;
+    if (ip !== '?' && ip.indexOf(q) >= 0) return true;
+    var q2 = q.replace(/[:\-\s]/g,'');                              // a MAC typed without colons, or with dashes or spaces
+    return q2.length > 0 && mac.replace(/:/g,'').indexOf(q2) >= 0;
+}
+var _filterHasModes = false;
+function syncFilterOptions(){                                        // Using time / Using data exist only when the rows carry a mode (data is in play)
+    var want = _sessions.some(rowHasData);
+    if (want === _filterHasModes) return;
+    _filterHasModes = want;
+    var sel = document.getElementById('sess-filter'), cur = sel.value;
+    var opts = [['all','All'],['active','Active'],['paused','Paused'],['coins','Coins only']];
+    if (want) opts.push(['time','Using time'],['data','Using data']);
+    sel.innerHTML = opts.map(function(o){ return '<option value="'+o[0]+'">'+o[1]+'</option>'; }).join('');
+    sel.value = opts.some(function(o){ return o[0]===cur; }) ? cur : 'all';
+}
+/* Hides what the search and the filter exclude, writes the header count and the empty text. Called on every keystroke, filter change and poll;
+   it only toggles `hidden` and text, so nothing is rebuilt and nothing the admin is doing (typing, an open menu) is disturbed. */
+function applyView(){
+    syncFilterOptions();
+    var q = document.getElementById('sess-search').value, f = document.getElementById('sess-filter').value;
+    var total = _sessions.length, shown = 0;
+    _sessions.forEach(function(s){
+        var el = _sessionRows[s.mac]; if (!el) return;
+        var vis = sessionMatches(s, q, f);
+        if (el.hidden === vis) el.hidden = !vis;
+        if (vis) shown++;
+    });
+    document.getElementById('session-count').textContent = total ? ' ('+(shown===total ? total : shown+' of '+total)+')' : '';
+    var empty = document.getElementById('sessions-empty'), list = document.getElementById('sessions-list');
+    if (!total) { empty.textContent = 'No sessions'; empty.style.display = 'block'; list.style.display = 'none'; }
+    else if (!shown) {
+        var qt = q.trim();
+        empty.textContent = qt ? 'No match for "'+qt+'"' : 'No match';
+        empty.style.display = 'block'; list.style.display = 'block';
+    } else { empty.style.display = 'none'; list.style.display = 'block'; }
+    syncMenu();
+}
+
+/* ── the "..." menus: one floating menu, rebuilt on open, never inside a card, so a poll cannot close or move it ── */
+var _menu = { open:false, kind:'', mac:'', trigger:null, sig:'' };
+function menuItems(kind, mac){
+    var items = [];
+    if (kind === 'header') {
+        items.push({k:'add',    t:'+ Add User', run:function(){ openCreateModal(); }});
+        items.push({k:'export', t:'Export',     run:function(){ exportUsers(); }});
+        items.push({k:'import', t:'Import',     run:function(){ document.getElementById('import-file-input').click(); }});
+        items.push({k:'refresh',t:'Refresh',    run:function(){ loadSessions(); }});
+        if (_sessions.length) items.push({k:'kickall', t:'Kick All', danger:true, run:function(){ kickAll(); }});
+        return items;
+    }
+    var s = findSession(mac); if (!s) return items;
+    if (s.coins_only) { items.push({k:'remove', t:'Remove', danger:true, run:function(b){ removeUser(mac, b); }}); return items; }
+    items.push({k:'addtime', t:'+Time', run:function(b){ openTimeModal('add', mac, b); }});
+    if (s.remaining > 0) items.push({k:'subtime', t:'\u2212Time', run:function(b){ openTimeModal('remove', mac, b); }});   // nothing to remove at 0
+    if (rowHasData(s)) {
+        items.push({k:'adddata', t:'+Data', run:function(b){ openDataModal('add', mac, b); }});
+        if (s.data_remaining > 0) items.push({k:'subdata', t:'\u2212Data', run:function(b){ openDataModal('remove', mac, b); }});
+    }
+    if (!s.paused) items.push({k:'kick',   t:'Kick',   run:function(b){ kickUser(mac, b); }});   // only while something is running (the user's answer on #30); a paused customer can still be removed
+    items.push({k:'remove', t:'Remove', danger:true, run:function(b){ removeUser(mac, b); }});
+    return items;
+}
+function buildMenu(){
+    var items = menuItems(_menu.kind, _menu.mac);
+    var sig = items.map(function(i){ return i.k+':'+i.t; }).join('|');
+    if (sig === _menu.sig) return;                                    // unchanged: leave the nodes (and the focus) alone
+    var menu = document.getElementById('sess-menu'), keep = document.activeElement && document.activeElement.getAttribute && document.activeElement.getAttribute('data-k');
+    menu.innerHTML = '';
+    items.forEach(function(it){
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'sess-menu-item'+(it.danger ? ' danger' : ''); b.setAttribute('role','menuitem'); b.setAttribute('data-k', it.k); b.textContent = it.t;
+        b.addEventListener('click', function(){ closeMenu(false); it.run(b); });
+        menu.appendChild(b);
+    });
+    _menu.sig = sig;
+    if (keep) { var again = menu.querySelector('[data-k="'+keep+'"]'); if (again) again.focus(); }
+}
+function positionMenu(){
+    var menu = document.getElementById('sess-menu'), t = _menu.trigger; if (!t) return;
+    var r = t.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight, vw = window.innerWidth, vh = window.innerHeight;
+    var left = Math.min(Math.max(8, r.right - mw), Math.max(8, vw - mw - 8));
+    var top = r.bottom + 4; if (top + mh > vh - 8) top = Math.max(8, r.top - mh - 4);
+    menu.style.left = left+'px'; menu.style.top = top+'px';
+}
+function openMenu(kind, trigger, mac){
+    _menu = { open:true, kind:kind, mac:mac||'', trigger:trigger, sig:'' };
+    var menu = document.getElementById('sess-menu');
+    buildMenu();
+    if (!menu.children.length) { _menu.open = false; return; }
+    menu.hidden = false; trigger.setAttribute('aria-expanded','true'); positionMenu();
+    menu.firstChild.focus();
+}
+function closeMenu(refocus){
+    if (!_menu.open) return;
+    var t = _menu.trigger; _menu.open = false; _menu.sig = '';
+    document.getElementById('sess-menu').hidden = true;
+    if (t) { t.setAttribute('aria-expanded','false'); if (refocus) t.focus(); }
+}
+function toggleMenu(kind, trigger, mac){
+    if (_menu.open && _menu.trigger === trigger) { closeMenu(true); return; }
+    closeMenu(false); openMenu(kind, trigger, mac);
+}
+/* After a poll or a filter change: keep an open menu if its card is still there and visible (rebuilt only if its items changed), else close it. */
+function syncMenu(){
+    if (!_menu.open) return;
+    if (_menu.kind === 'row') {
+        var el = _sessionRows[_menu.mac];
+        if (!el || el.hidden) { closeMenu(false); return; }
+        _menu.trigger = el.querySelector('.sc-menu');
+    }
+    buildMenu(); positionMenu();
+}
+document.addEventListener('click', function(e){
+    if (!_menu.open) return;
+    var menu = document.getElementById('sess-menu');
+    if (menu.contains(e.target) || (_menu.trigger && _menu.trigger.contains(e.target))) return;
+    closeMenu(false);
+}, true);
+document.addEventListener('keydown', function(e){
+    if (!_menu.open) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+        var its = Array.prototype.slice.call(document.getElementById('sess-menu').children), i = its.indexOf(document.activeElement);
+        var n = e.key==='Home' ? 0 : e.key==='End' ? its.length-1 : (i + (e.key==='ArrowDown' ? 1 : -1) + its.length) % its.length;
+        e.preventDefault(); if (its[n]) its[n].focus();
+    }
+});
+window.addEventListener('resize', function(){ if (_menu.open) positionMenu(); });
+window.addEventListener('scroll', function(){ if (_menu.open) positionMenu(); }, true);
 
 function loadSessions(){
     var empty = document.getElementById('sessions-empty');
-    var tbl   = document.getElementById('sessions-table');
-    var tbody = document.getElementById('sessions-tbody');
-    var cnt   = document.getElementById('session-count');
-    var kab   = document.getElementById('kick-all-btn');
+    var list  = document.getElementById('sessions-list');
 
-    // Only show the "Loading…" skeleton (which hides the table) before the
+    // Only show the "Loading…" skeleton (which hides the list) before the
     // very first render. The 10s auto-refresh used to run this same
-    // hide-then-rebuild path on every tick, which collapsed the table's
+    // hide-then-rebuild path on every tick, which collapsed the list's
     // height for a moment — resetting anyone's scroll position who was
     // partway down the page — and tore down/recreated every row even when
     // nothing changed, causing the flicker. Background polls now update
-    // rows in place instead.
-    var firstLoad = !tbody.children.length;
-    if (firstLoad) { empty.textContent='Loading…'; empty.style.display='block'; tbl.style.display='none'; }
+    // cards in place instead, and never touch the search text, the filter
+    // or an open menu.
+    var firstLoad = !list.children.length;
+    if (firstLoad) { empty.textContent='Loading…'; empty.style.display='block'; list.style.display='none'; }
 
     fetch('/cgi-bin/hotspot.cgi?action=sessions', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(arr){
             _sessions = arr;
-            cnt.textContent = arr.length ? arr.length + ' session' + (arr.length>1?'s':'') : '';
-            kab.style.display = arr.length ? '' : 'none';
-            if (!arr.length){
-                _sessionRows = {};
-                tbody.innerHTML='';
-                empty.textContent='No active sessions'; empty.style.display='block'; tbl.style.display='none'; return;
-            }
-
-            var seen = {}, prevRow = null;
+            if (arr.some(rowHasData)) D_ENABLED = true;   // rows already carry data: offer the data controls
+            var seen = {}, prevCard = null;
             arr.forEach(function(s){
-                var tr = _sessionRows[s.mac];
-                if (!tr) { tr = document.createElement('tr'); _sessionRows[s.mac] = tr; }
-                renderSessionRow(tr, s);
+                var el = _sessionRows[s.mac];
+                if (!el) { el = makeCard(s.mac); _sessionRows[s.mac] = el; }
+                renderCard(el, s);
                 // Keep DOM order matching the server's array order without
                 // discarding/recreating nodes that are already positioned correctly.
-                var wantNext = prevRow ? prevRow.nextSibling : tbody.firstChild;
-                if (wantNext !== tr) tbody.insertBefore(tr, wantNext);
-                prevRow = tr;
+                var wantNext = prevCard ? prevCard.nextSibling : list.firstChild;
+                if (wantNext !== el) list.insertBefore(el, wantNext);
+                prevCard = el;
                 seen[s.mac] = true;
             });
-            // Drop rows for sessions that ended since the last poll.
+            // Drop cards for sessions that ended since the last poll.
             Object.keys(_sessionRows).forEach(function(mac){
-                if (!seen[mac]) { _sessionRows[mac].remove(); delete _sessionRows[mac]; }
+                if (!seen[mac]) { _sessionRows[mac].remove(); delete _sessionRows[mac]; delete _cardHtml[mac]; }
             });
-
-            empty.style.display='none'; tbl.style.display='table';
+            applyView();
         })
         .catch(function(){
-            if (firstLoad) { empty.textContent='Failed to load sessions'; empty.style.display='block'; tbl.style.display='none'; }
+            if (firstLoad) { empty.textContent='Failed to load sessions'; empty.style.display='block'; list.style.display='none'; }
         });
 }
 
-function kickUser(mac, btn){
-    if (!confirm('Kick '+mac+'?')) return;
+async function kickUser(mac, btn){
+    if (!(await lmeConfirm('Kick '+mac+'?', {title:'Kick session', okText:'Kick', danger:true}))) return;
     btn.disabled=true; btn.textContent='…';
     fetch('/cgi-bin/hotspot.cgi?action=kick',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'mac='+encodeURIComponent(mac)})
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Kicked '+mac); loadSessions(); }
-        else { toastr.error('Kick failed: '+(d.error||'')); btn.disabled=false; btn.textContent='Kick'; }
+        if (d.ok){ toastr.success('Kicked '+mac+(d.mode==='data' ? ' (data paused)' : '')); loadSessions(); }
+        else { toastr.error('Kick failed: '+(d.error==='try_again' ? 'the router is busy, nothing was paused: try again' : (d.error||''))); btn.disabled=false; btn.textContent='Kick'; }
     })
     .catch(function(){ toastr.error('Network error'); btn.disabled=false; btn.textContent='Kick'; });
 }
@@ -445,7 +701,7 @@ function confirmTimeModal() {
         if (d.ok) {
             var label = fmtDHM(total * 60);
             if (action === 'add') {
-                toastr.success('Added ' + label + ' to ' + mac + (d.created ? ' (new session)' : ''));
+                toastr.success('Added ' + label + ' to ' + mac + (d.balance_only ? ' (balance only: data is running)' : (d.created ? ' (new session)' : '')));
             } else {
                 toastr.success('Deducted ' + label + ' from ' + mac);
             }
@@ -468,6 +724,21 @@ function _csMacValid(mac) {
     return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac);
 }
 
+/* Amount + unit -> whole MB, or null (digits only, 1 to 999,999 MB; 1 GB = 1,000 MB). */
+function _mbFrom(amountId, unitId) {
+    var raw = document.getElementById(amountId).value.trim();
+    if (!/^\d{1,7}$/.test(raw)) return null;
+    var mb = parseInt(raw, 10) * (document.getElementById(unitId).value === 'GB' ? 1000 : 1);
+    return (mb >= 1 && mb <= 999999) ? mb : null;
+}
+function _csIsData() { return document.getElementById('cs-type-wrap').style.display !== 'none' && document.getElementById('cs-type').value === 'data'; }
+function _csTypeChanged() {
+    var data = _csIsData();
+    document.getElementById('cs-data-wrap').style.display = data ? 'flex' : 'none';
+    document.getElementById('cs-time-wrap').style.display = data ? 'none' : 'flex';
+    _csUpdatePreview();
+}
+
 function _csUpdatePreview() {
     var mac  = _csNormalizeMac(document.getElementById('cs-mac').value);
     var d    = parseInt(document.getElementById('cs-days').value,    10) || 0;
@@ -476,8 +747,12 @@ function _csUpdatePreview() {
     var total = d * 1440 + h * 60 + mins;
     var pre = document.getElementById('cs-preview');
     var btn = document.getElementById('cs-confirm');
+    var isData = _csIsData();
 
-    var macKnown = _sessions.some(function(s){ return s.mac === mac; });
+    // The server is the authority; this only saves a round trip. A time session is refused for any MAC
+    // that has a row; a data session for a MAC that already has a data balance or runs time.
+    var known = findSession(mac);
+    var macKnown = isData ? !!(known && (known.mode === 'time' || known.data_total > 0 || known.data_remaining > 0)) : !!known;
 
     if (!mac) {
         pre.textContent = 'Enter a MAC address';
@@ -488,9 +763,20 @@ function _csUpdatePreview() {
         pre.style.color = 'var(--bs-danger, #f87171)';
         btn.disabled = true;
     } else if (macKnown) {
-        pre.textContent = 'A session already exists for this MAC';
+        pre.textContent = isData ? 'This MAC already has data or is running time' : 'A session already exists for this MAC';
         pre.style.color = 'var(--bs-danger, #f87171)';
         btn.disabled = true;
+    } else if (isData) {
+        var mb = _mbFrom('cs-amount', 'cs-unit');
+        if (mb === null) {
+            pre.textContent = 'Enter a whole amount, 1 to 999,999 MB';
+            pre.style.color = 'var(--bs-danger, #f87171)';
+            btn.disabled = true;
+        } else {
+            pre.textContent = 'Grant ' + fmtBytes(mb * 1000000);
+            pre.style.color = 'var(--text-secondary)';
+            btn.disabled = false;
+        }
     } else if (total < 1) {
         pre.textContent = 'Enter at least 1 minute';
         pre.style.color = 'var(--bs-danger, #f87171)';
@@ -507,8 +793,11 @@ function openCreateModal() {
     document.getElementById('cs-days').value    = 0;
     document.getElementById('cs-hours').value   = 1;
     document.getElementById('cs-minutes').value = 0;
-
-    _csUpdatePreview();
+    document.getElementById('cs-amount').value  = 500;
+    document.getElementById('cs-unit').value    = 'MB';
+    document.getElementById('cs-type').value    = 'time';
+    document.getElementById('cs-type-wrap').style.display = D_ENABLED ? '' : 'none';
+    _csTypeChanged();
 
     if (!_csModal) _csModal = new bootstrap.Modal(document.getElementById('createModal'));
     _csModal.show();
@@ -518,39 +807,117 @@ function openCreateModal() {
     });
 }
 
+var CREATE_ERR = {
+    session_exists: 'A session already exists for this MAC',
+    bad_mac: 'Invalid MAC address',
+    bad_mb: 'The data amount must be a whole number, 1 to 999,999 MB',
+    bad_mode: 'Unknown session type',
+    no_class: 'No free speed class for this device (or its address is not known yet)',
+    whitelisted: 'This MAC is whitelisted: it has free access already',
+    data_unavailable: 'Data is not available on this router',
+    try_again: 'The router is busy: try again in a moment'
+};
+
 function confirmCreateModal() {
     var mac  = _csNormalizeMac(document.getElementById('cs-mac').value);
     var d    = parseInt(document.getElementById('cs-days').value,    10) || 0;
     var h    = parseInt(document.getElementById('cs-hours').value,   10) || 0;
     var mins = parseInt(document.getElementById('cs-minutes').value, 10) || 0;
     var total = d * 1440 + h * 60 + mins;
+    var isData = _csIsData();
+    var mb = isData ? _mbFrom('cs-amount', 'cs-unit') : null;
 
     if (!_csMacValid(mac)) { toastr.warning('Enter a valid MAC address.'); return; }
-    if (total < 1) { toastr.warning('Enter at least 1 minute.'); return; }
+    if (isData) { if (mb === null) { toastr.warning('Enter a whole amount, 1 to 999,999 MB.'); return; } }
+    else if (total < 1) { toastr.warning('Enter at least 1 minute.'); return; }
 
     var btn = document.getElementById('cs-confirm');
     btn.disabled = true;
     var orig = btn.textContent;
     btn.textContent = '…';
 
+    // A time session sends exactly what it always did (no mode field).
     fetch('/cgi-bin/hotspot.cgi?action=create_session', {
         method: 'POST',
         headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'mac=' + encodeURIComponent(mac) + '&minutes=' + total
+        body: isData ? ('mac=' + encodeURIComponent(mac) + '&mode=data&mb=' + mb)
+                     : ('mac=' + encodeURIComponent(mac) + '&minutes=' + total)
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
         btn.disabled = false; btn.textContent = orig;
         if (d.ok) {
             _csModal.hide();
-            toastr.success('Created session for ' + mac + ' (' + fmtDHM(total * 60) + ')');
+            toastr.success('Created session for ' + mac + ' (' + (isData ? fmtBytes(mb * 1000000) : fmtDHM(total * 60)) + ')');
             loadSessions();
+        } else if (isData && d.credited) {
+            // The balance IS credited and stays paused; only the start failed (no class, whitelisted, rules).
+            _csModal.hide();
+            toastr.warning(fmtBytes(mb * 1000000) + ' was credited to ' + mac + ' but could not start (' + (CREATE_ERR[d.error] || d.error) + '). It is paused.');
+            loadSessions();
+        } else if (isData && CREATE_ERR[d.error]) {
+            toastr.error(CREATE_ERR[d.error]);
         } else if (d.error === 'session_exists') {
             toastr.error('A session already exists for ' + mac);
         } else if (d.error === 'bad_mac') {
             toastr.error('Invalid MAC address');
         } else {
             toastr.error('Create failed: ' + (d.error || ''));
+        }
+    })
+    .catch(function(){ toastr.error('Network error'); btn.disabled = false; btn.textContent = orig; });
+}
+
+/* ── +Data / −Data modal ── */
+var _dmModal = null, _dmAction = 'add', _dmMac = '';
+function _dmUpdatePreview() {
+    var mb = _mbFrom('dm-amount', 'dm-unit');
+    var pre = document.getElementById('dm-preview'), btn = document.getElementById('dm-confirm');
+    if (mb === null) { pre.textContent = 'Enter a whole amount, 1 to 999,999 MB'; pre.style.color = 'var(--bs-danger, #f87171)'; btn.disabled = true; return; }
+    pre.textContent = (_dmAction === 'add' ? 'Add ' : 'Remove ') + fmtBytes(mb * 1000000);
+    pre.style.color = 'var(--text-secondary)'; btn.disabled = false;
+}
+function openDataModal(action, mac, btn) {
+    _dmAction = action; _dmMac = mac;
+    document.getElementById('dm-title').textContent = (action === 'add' ? 'Add data' : 'Remove data');
+    document.getElementById('dm-mac').textContent = mac;
+    document.getElementById('dm-amount').value = 500; document.getElementById('dm-unit').value = 'MB';
+    _dmUpdatePreview();
+    if (!_dmModal) _dmModal = new bootstrap.Modal(document.getElementById('dataModal'));
+    _dmModal.show();
+}
+var DATA_ERR = {
+    data_not_found: 'This device has no data balance',
+    bad_mb: 'The data amount must be a whole number, 1 to 999,999 MB',
+    missing_mb: 'Enter an amount',
+    bad_mac: 'Invalid MAC address',
+    data_unavailable: 'Data is not available on this router',
+    try_again: 'The router is busy: try again in a moment'
+};
+function confirmDataModal() {
+    var mb = _mbFrom('dm-amount', 'dm-unit');
+    if (mb === null) { toastr.warning('Enter a whole amount, 1 to 999,999 MB.'); return; }
+    var btn = document.getElementById('dm-confirm'), orig = btn.textContent, add = (_dmAction === 'add');
+    btn.disabled = true; btn.textContent = '…';
+    fetch('/cgi-bin/hotspot.cgi?action=' + (add ? 'add_data' : 'remove_data'), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: 'mac=' + encodeURIComponent(_dmMac) + '&mb=' + mb
+    })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+        btn.disabled = false; btn.textContent = orig;
+        if (d.ok) {
+            _dmModal.hide();
+            if (add) {
+                toastr.success('Added ' + fmtBytes(d.added_bytes) + ' to ' + _dmMac + (d.started ? ' (session started)' : (d.created ? ' (new balance)' : '')));
+            } else {
+                var kept = d.removed_bytes < mb * 1000000;
+                toastr.success('Removed ' + fmtBytes(d.removed_bytes) + ' from ' + _dmMac + (kept ? ' (1 MB is always kept)' : ''));
+            }
+            loadSessions();
+        } else {
+            toastr.error((add ? 'Add' : 'Remove') + ' data failed: ' + (DATA_ERR[d.error] || d.error || ''));
         }
     })
     .catch(function(){ toastr.error('Network error'); btn.disabled = false; btn.textContent = orig; });
@@ -628,8 +995,9 @@ function confirmImport(mode) {
     .catch(function(){ hideOverlay(); toastr.error('Network error'); _imFileText = null; _imFileName = null; });
 }
 
-function removeUser(mac, btn){
-    if (!confirm('Permanently delete '+mac+' and all their remaining time?\n\nThis cannot be undone.')) return;
+async function removeUser(mac, btn){
+    var _row = findSession(mac), _hasData = !!(_row && (_row.data_total > 0 || _row.data_remaining > 0));
+    if (!(await lmeConfirm('Permanently delete '+mac+' and all their remaining '+(_hasData ? 'time and data' : 'time')+'?\n\nThis cannot be undone.', {title:'Delete user', okText:'Delete', danger:true}))) return;
     btn.disabled=true; btn.textContent='…';
     fetch('/cgi-bin/hotspot.cgi?action=remove_user',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'mac='+encodeURIComponent(mac)})
     .then(function(r){ return r.json(); })
@@ -640,9 +1008,9 @@ function removeUser(mac, btn){
     .catch(function(){ toastr.error('Network error'); btn.disabled=false; btn.textContent='Remove'; });
 }
 
-function kickAll(){
+async function kickAll(){
     if (!_sessions.length) return;
-    if (!confirm('Kick all '+_sessions.length+' session(s)?')) return;
+    if (!(await lmeConfirm('Kick all '+_sessions.length+' session(s)?', {title:'Kick all sessions', okText:'Kick all', danger:true}))) return;
     showOverlay('Kicking all sessions…');
     var macs = _sessions.map(function(s){ return s.mac; });
     var chain = Promise.resolve();
@@ -655,7 +1023,15 @@ function kickAll(){
          .catch(function(){ hideOverlay(); toastr.error('Some kicks failed'); loadSessions(); });
 }
 
+/* Data controls are offered when a data rate exists (config_get) or when a row already carries data. */
+function loadDataFlag(){
+    fetch('/cgi-bin/hotspot.cgi?action=config_get',{cache:'no-store'})
+        .then(function(r){return r.json();})
+        .then(function(d){ if (d && d.ok && d.data_enabled) D_ENABLED = true; })
+        .catch(function(){});
+}
 window.addEventListener('DOMContentLoaded', function(){
+    loadDataFlag();
     loadSessions();
     setInterval(loadSessions, 10000);
 });

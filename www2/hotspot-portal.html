@@ -166,6 +166,9 @@
 <body>
 <div id="overlay"><div id="overlay-blur"></div><div id="overlay-msg"><div id="overlay-spinner"></div><span id="overlay-text"></span></div></div>
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:980px;">
 <div class="row g-3">
@@ -196,6 +199,12 @@
                               placeholder="Your device is identified by MAC address. Vouchers are single-use."
                               style="resize:vertical;font-size:13px;"></textarea>
                     <div class="field-hint">Shown below the login form · max 200 chars · leave blank to hide</div>
+                </div>
+                <div class="col-sm-4">
+                    <label class="form-label">Currency Symbol</label>
+                    <input type="text" class="form-control" id="r-currency" maxlength="4"
+                           placeholder="₱" autocomplete="off" spellcheck="false">
+                    <div class="field-hint">Shown before every amount (portal, admin pages, Telegram) · up to 4 characters · blank = ₱</div>
                 </div>
             </div>
             <hr class="my-3" style="border-color:var(--border-color);">
@@ -616,6 +625,7 @@ function loadConfig() {
             document.getElementById('r-title').value = d.title || '';
             document.getElementById('r-brand').value = d.brand || '';
             document.getElementById('r-footer').value = d.footer !== undefined ? d.footer : '';
+            document.getElementById('r-currency').value = (d.currency && d.currency !== '₱') ? d.currency : '';
 
             var logoPath = d.logo || '/img/favicon.ico';
             document.getElementById('cur-logo-path').textContent = logoPath;
@@ -642,12 +652,19 @@ function saveBranding() {
     var title  = document.getElementById('r-title').value.trim();
     var brand  = document.getElementById('r-brand').value.trim();
     var footer = document.getElementById('r-footer').value;   // allow empty
+    var cur    = document.getElementById('r-currency').value.trim();   // empty = back to ₱
     if (!title) { toastr.warning('Title cannot be empty.'); return; }
     fetch('/cgi-bin/hotspot.cgi?action=portal_set', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body:'title='+encodeURIComponent(title)+'&brand='+encodeURIComponent(brand)+'&footer='+encodeURIComponent(footer)
+        body:'title='+encodeURIComponent(title)+'&brand='+encodeURIComponent(brand)+'&footer='+encodeURIComponent(footer)+'&currency='+encodeURIComponent(cur)
     }).then(function(r){return r.json();}).then(function(d){
-        if (d.ok) toastr.success('Branding saved.'); else toastr.error('Save failed.');
+        if (d.ok) {
+            toastr.success('Branding saved.');
+            try { sessionStorage.setItem('lme_cur', d.currency || '₱'); } catch (e) {}
+        }
+        else if (d.error === 'bad_currency') toastr.error('The currency symbol cannot contain spaces or any of these: " \' \\ ` < > & | ; % * + =');
+        else if (d.error === 'currency_too_long') toastr.error('The currency symbol is too long (4 characters at most).');
+        else toastr.error('Save failed.');
     }).catch(function(){toastr.error('Network error.');});
 }
 
@@ -704,8 +721,8 @@ function uploadLogo() {
     reader.readAsDataURL(_pendingLogo);
 }
 
-function resetLogo() {
-    if (!confirm('Reset logo back to the default favicon.ico?')) return;
+async function resetLogo() {
+    if (!(await lmeConfirm('Reset logo back to the default favicon.ico?', {title:'Reset logo', okText:'Reset'}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=portal_set', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:'title='+encodeURIComponent(document.getElementById('r-title').value.trim()||'lmepisowifi')
@@ -811,8 +828,8 @@ function uploadPromo(slotId) {
     reader.readAsDataURL(file);
 }
 
-function clearPromo(slotId) {
-    if (!confirm('Remove Slide '+slotId.replace('promo','')+' from the portal?')) return;
+async function clearPromo(slotId) {
+    if (!(await lmeConfirm('Remove Slide '+slotId.replace('promo','')+' from the portal?', {title:'Remove slide', okText:'Remove', danger:true}))) return;
     var clearBtn = document.getElementById('slot-clear-btn-'+slotId);
     if (clearBtn) { clearBtn.disabled=true; clearBtn.textContent='Removing…'; }
     fetch('/cgi-bin/hotspot.cgi?action=portal_clear_promo', {
@@ -971,9 +988,9 @@ function uploadAudio(slot) {
     reader.readAsDataURL(file);
 }
 
-function clearAudio(slot) {
+async function clearAudio(slot) {
     var label = AUDIO_SLOT_META[slot].label;
-    if (!confirm('Remove ' + label + ' from the portal?')) return;
+    if (!(await lmeConfirm('Remove ' + label + ' from the portal?', {title:'Remove audio', okText:'Remove', danger:true}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=portal_audio_clear', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1548,8 +1565,8 @@ loadConfig();
         // phones would switch it off again, so say so before it goes live.
         new Promise(function (res) {
             setTimeout(function () { runAudit(function (bad) { res(bad || []); }); }, 600);
-        }).then(function (bad) {
-            if (bad.length && !window.confirm('Customers’ phones would switch this theme off on these screens:\n\n' + bad.join('\n') + '\n\nUse it anyway?')) { done(); return; }
+        }).then(async function (bad) {
+            if (bad.length && !(await lmeConfirm('Customers’ phones would switch this theme off on these screens:\n\n' + bad.join('\n') + '\n\nUse it anyway?', {title:'Theme may be hidden', okText:'Use anyway', danger:true}))) { done(); return; }
             return api('portal_theme_set', 'theme=' + encodeURIComponent(id)).then(function (r) {
                 if (r.ok) {
                     th.cur = id; renderThemes();
@@ -1597,8 +1614,8 @@ loadConfig();
             if (!d || !d.ok) { done(); return null; }
             return new Promise(function (res) {
                 setTimeout(function () { runAudit(function (bad) { res(bad || []); }); }, 500);
-            }).then(function (bad) {
-                if (bad.length && !window.confirm('Customers\u2019 phones would switch your CSS off on these screens:\n\n' + bad.join('\n') + '\n\nSave anyway?')) { done(); return; }
+            }).then(async function (bad) {
+                if (bad.length && !(await lmeConfirm('Customers\u2019 phones would switch your CSS off on these screens:\n\n' + bad.join('\n') + '\n\nSave anyway?', {title:'CSS may be hidden', okText:'Save anyway', danger:true}))) { done(); return; }
                 return api('portal_css_save', enc(text)).then(function (r) {
                     if (r.ok) {
                         saved = text; info.has_css = 1; info.enabled = 1; showErrors([]);
@@ -1620,8 +1637,8 @@ loadConfig();
             else toastr.error(errText(r.error));
         }).catch(function () { toastr.error('Network error.'); }).then(function () { busy = false; return loadAll(); });
     });
-    $('css-reset').addEventListener('click', function () {
-        if (!window.confirm('Go back to the built-in portal look? Your CSS is kept as the previous version, so you can bring it back with \u201cUndo last save\u201d.')) return;
+    $('css-reset').addEventListener('click', async function () {
+        if (!(await lmeConfirm('Go back to the built-in portal look? Your CSS is kept as the previous version, so you can bring it back with \u201cUndo last save\u201d.', {title:'Reset portal look', okText:'Go back'}))) return;
         busy = true; refresh();
         api('portal_css_reset', '').then(function (r) {
             if (r.ok) toastr.success('Portal is back to the stock look.'); else toastr.error(errText(r.error));

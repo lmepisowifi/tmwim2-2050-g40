@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+
+  Assistant settings: the on/off switch, the Google AI Studio API key, the model,
+  the thinking level and the custom instructions. The chat itself is js/ai.js
+  (opened from the Assistant button in the top bar); everything here is stored by
+  cgi-bin/ai.cgi.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .field-hint {
+            font-size: 11.5px;
+            color: var(--text-secondary);
+            margin-top: 3px;
+        }
+        .invalid-feedback { display: block; }
+        .form-control.is-invalid, .form-select.is-invalid { border-color: #dc3545; }
+        /* The theme gives every .form-control a one-line height with no padding: right for an input, wrong for a textarea. */
+        textarea.form-control { height: auto !important; padding: 8px 10px !important; line-height: 1.4; }
+        .form-select { padding-right: 32px !important; }
+        .as-state { font-size: 13px; }
+        /* ── Toggle switch (matches other pages) ── */
+        .wlan-toggle {
+            width: 50px; height: 28px; border-radius: 14px;
+            background: var(--lme-toggle-off, #555); position: relative; cursor: pointer;
+            transition: background 0.25s; flex-shrink: 0; user-select: none;
+        }
+        .wlan-toggle.on { background: var(--lme-toggle-on, #ffffff); }
+        .wlan-toggle.disabled-ui { opacity: 0.35; pointer-events: none; }
+        .wlan-toggle:focus-visible { outline: 2px solid var(--text-secondary); outline-offset: 2px; }
+        .wlan-toggle-knob {
+            position: absolute; width: 20px; height: 20px;
+            border-radius: 50%; background: var(--lme-toggle-knob, #fff);
+            top: 4px; left: 4px;
+            transition: left 0.25s, background 0.25s;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+        }
+        .wlan-toggle.on .wlan-toggle-knob { left: 26px; background: var(--lme-toggle-knob-on, #555); }
+    </style>
+</head>
+<body>
+
+    <script src="/js/nav.js?v=1.0.0"></script>
+
+    <div class="container mt-5 mb-5">
+        <div class="row justify-content-center">
+            <div class="col-lg-7 col-md-9">
+                <div class="card">
+                    <div class="card-header d-flex align-items-center justify-content-between">
+                        <span>Assistant</span>
+                        <div class="d-flex align-items-center gap-2">
+                            <span id="as-on-label" style="font-size:12px;color:var(--text-secondary);">Loading&hellip;</span>
+                            <div class="wlan-toggle disabled-ui" id="as-on" role="switch" aria-checked="false" aria-labelledby="as-on-label"
+                                 tabindex="0" title="Turn the Assistant on or off"><div class="wlan-toggle-knob"></div></div>
+                        </div>
+                    </div>
+                    <div class="card-body">
+
+                        <div class="field-hint as-state mb-3" id="as-state"></div>
+
+                        <div class="mb-3">
+                            <label for="as-key" class="form-label">Google AI Studio API key</label>
+                            <input type="password" class="form-control" id="as-key" autocomplete="off"
+                                   spellcheck="false" autocapitalize="off" disabled>
+                            <div class="field-hint" id="as-key-hint"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="as-model" class="form-label">Model</label>
+                            <div class="input-group">
+                                <input type="text" class="form-control" id="as-model" list="as-models"
+                                       autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="80" disabled>
+                                <button type="button" class="btn btn-outline-secondary" id="as-load" disabled>Load list</button>
+                            </div>
+                            <datalist id="as-models"></datalist>
+                            <div class="field-hint" id="as-model-hint">Type a model name or load the list from Google (needs the key).</div>
+                            <div class="invalid-feedback" id="as-model-err" style="display:none"></div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="as-think" class="form-label">Thinking level</label>
+                            <select class="form-select" id="as-think" disabled>
+                                <option value="minimal">Minimal (fastest)</option>
+                                <option value="low">Low</option>
+                                <option value="medium">Medium</option>
+                                <option value="high">High</option>
+                                <option value="default">Model default</option>
+                            </select>
+                            <div class="field-hint">Higher levels follow multi-step requests more reliably but answer more slowly.</div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="as-instr" class="form-label">Custom instructions</label>
+                            <textarea class="form-control" id="as-instr" rows="5" maxlength="4000" disabled
+                                      placeholder="For example: reply in Taglish and keep answers to two sentences."></textarea>
+                            <div class="field-hint">Added to every request. They cannot turn off the approval step for changes.</div>
+                        </div>
+
+                        <div class="d-flex flex-wrap gap-2 mt-4">
+                            <button type="button" class="btn btn-primary" id="as-save" disabled>Save settings</button>
+                            <button type="button" class="btn btn-outline-secondary" id="as-rmkey" style="display:none" disabled>Remove key</button>
+                        </div>
+
+                        <p class="field-hint mt-4 mb-0">
+                            Your messages and what the tools return (device counts, signal levels, short device
+                            references, session times, income totals) are sent to Google, and Google's terms apply to
+                            them. Get a key at
+                            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.
+                            It is stored on this router and is never shown again.
+                        </p>
+
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script>
+    var CGI = '/cgi-bin/ai.cgi';
+    var DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+    var MODELS_KEY = 'lmeAiModelNames';   // same cache js/ai.js reads for the drop-down under the chat box
+    var CHAT_KEY = 'lmeAiChat';           // the chat js/ai.js keeps in this tab
+    var cfg = null;
+    var busy = false;
+
+    // not named $: jquery.js, loaded after this script, takes that name over
+    function byId(id) { return document.getElementById(id); }
+
+    // ---------------------------------------------------------------
+    // Talking to ai.cgi. It answers {"ok":false,"error":{"status","message"}}
+    // (Google's own errors have the same shape). Anything that is not JSON is
+    // the login page: the session ended.
+    // ---------------------------------------------------------------
+    function call(url, body) {
+        var o = { cache: 'no-store', credentials: 'same-origin' };
+        if (body) {
+            o.method = 'POST';
+            o.headers = { 'Content-Type': 'application/json' };
+            o.body = JSON.stringify(body);
+        }
+        return fetch(url, o).then(function (r) {
+            return r.text().then(function (t) {
+                var j = null;
+                try { j = JSON.parse(t); } catch (e) { j = null; }
+                if (j === null) {
+                    throw new Error(r.status === 404 ? 'The Assistant backend is missing on this router.'
+                                                      : 'Your admin session ended. Log in again.');
+                }
+                if (j.error) throw new Error(friendly(j.error));
+                return j;
+            });
+        });
+    }
+    function friendly(e) {
+        var m = (e && e.message) ? String(e.message) : 'The request failed.';
+        if (/api key not valid|API_KEY_INVALID|API key expired/i.test(m)) return 'Google rejected the API key. Check it above.';
+        return m;
+    }
+    // Values are percent-encoded so a quote or backslash can never reach the router's plain-text parser.
+    function enc(o) {
+        var r = {};
+        Object.keys(o).forEach(function (k) { r[k] = encodeURIComponent(o[k]); });
+        return r;
+    }
+    function fail(e) { toastr['warning'](e.message || 'Request failed.', 'Error'); }
+
+    // ---------------------------------------------------------------
+    // Showing the saved state
+    // ---------------------------------------------------------------
+    function setLocked(locked) {
+        busy = locked;
+        ['as-key', 'as-model', 'as-load', 'as-think', 'as-instr', 'as-save', 'as-rmkey'].forEach(function (id) { byId(id).disabled = locked; });
+        byId('as-on').classList.toggle('disabled-ui', locked);
+        byId('as-on').setAttribute('aria-disabled', locked ? 'true' : 'false');
+    }
+    function showState() {
+        var on = cfg.enabled !== false;
+        byId('as-on').classList.toggle('on', on);
+        byId('as-on').setAttribute('aria-checked', on ? 'true' : 'false');
+        byId('as-on-label').textContent = on ? 'On' : 'Off';
+        byId('as-state').textContent = on
+            ? (cfg.key_set
+                ? 'The Assistant is on. Open it from the Assistant button in the top bar.'
+                : 'The Assistant is on, but it needs an API key before it can answer.')
+            : 'The Assistant is off: its button is hidden from the top bar and the router sends nothing to Google. Your settings below are kept.';
+    }
+    function fill() {
+        showState();
+        byId('as-key').value = '';
+        byId('as-key').placeholder = cfg.key_set ? 'Saved (ends in ' + cfg.key_hint + '). Type a new key to replace it.' : 'Paste your key';
+        byId('as-key-hint').textContent = cfg.key_set ? 'The key is stored on this router and is not shown again.' : 'No key saved yet.';
+        byId('as-rmkey').style.display = cfg.key_set ? '' : 'none';
+        byId('as-model').value = cfg.model || DEFAULT_MODEL;
+        byId('as-think').value = cfg.thinking || 'medium';
+        byId('as-instr').value = cfg.instructions || '';
+        byId('as-instr').maxLength = cfg.max_instructions || 4000;
+        setModelError(null);
+    }
+    function setModelError(msg) {
+        var inp = byId('as-model'), err = byId('as-model-err');
+        if (msg) { inp.classList.add('is-invalid'); err.textContent = msg; err.style.display = 'block'; }
+        else { inp.classList.remove('is-invalid'); err.style.display = 'none'; }
+    }
+    function loadCfg() {
+        return call(CGI + '?action=config_get').then(function (j) { cfg = j; return j; });
+    }
+
+    // ---------------------------------------------------------------
+    // Model list (asked from Google only when the button is pressed or a new key is saved)
+    // ---------------------------------------------------------------
+    function showModels(names) {
+        var dl = byId('as-models');
+        dl.textContent = '';
+        names.forEach(function (n) { var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+        byId('as-model-hint').textContent = names.length
+            ? names.length + ' models can be used with this key.'
+            : 'Type a model name or load the list from Google (needs the key).';
+    }
+    function readModelCache() {
+        try {
+            var a = JSON.parse(sessionStorage.getItem(MODELS_KEY));
+            if (Array.isArray(a)) return a.filter(function (n) { return /^[A-Za-z0-9._-]{1,80}$/.test(n); }).slice(0, 300);
+        } catch (e) { /* no storage or bad data */ }
+        return [];
+    }
+    function forgetModels() {
+        try { sessionStorage.removeItem(MODELS_KEY); } catch (e) { /* fine without */ }
+        if (window.lmeAI && window.lmeAI.forgetModels) window.lmeAI.forgetModels();
+        showModels([]);
+    }
+    function loadModels(quiet) {
+        byId('as-load').disabled = true;
+        byId('as-model-hint').textContent = 'Loading models…';
+        return call(CGI + '?action=models').then(function (j) {
+            var names = (j.models || []).filter(function (m) {
+                return /^models\/gemini/.test(m.name) && (m.supportedGenerationMethods || []).indexOf('generateContent') >= 0;
+            }).map(function (m) { return m.name.replace(/^models\//, ''); });
+            if (names.indexOf(DEFAULT_MODEL) < 0) names.unshift(DEFAULT_MODEL);
+            names.sort();
+            try { sessionStorage.setItem(MODELS_KEY, JSON.stringify(names)); } catch (e) { /* fine without */ }
+            showModels(names);
+        }).catch(function (e) {
+            showModels(readModelCache());
+            if (!quiet) fail(e);
+        }).then(function () { byId('as-load').disabled = busy; });
+    }
+
+    // ---------------------------------------------------------------
+    // On / off. Saved at once, on its own: it never touches the other settings.
+    // ---------------------------------------------------------------
+    function toggleOn() {
+        if (busy || !cfg) return;
+        var on = !byId('as-on').classList.contains('on');
+        setLocked(true);
+        call(CGI + '?action=config_set', enc({ enabled: on ? '1' : '0' })).then(loadCfg).then(function () {
+            showState();
+            if (window.lmeNavAI) window.lmeNavAI(cfg.enabled !== false);
+            if (cfg.enabled === false) {
+                // off also clears the chat kept in this tab
+                try { sessionStorage.removeItem(CHAT_KEY); } catch (e) { /* fine without */ }
+                if (window.lmeAI && window.lmeAI.clearChat) window.lmeAI.clearChat();
+            }
+            toastr['success'](cfg.enabled === false ? 'The Assistant is off.' : 'The Assistant is on.', 'Saved');
+        }).catch(function (e) {
+            if (cfg) showState();       // put the switch back to what the router says
+            fail(e);
+        }).then(function () { setLocked(false); });
+    }
+    byId('as-on').addEventListener('click', toggleOn);
+    byId('as-on').addEventListener('keydown', function (e) {        // it is a div: Space and Enter work like on a real switch
+        if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleOn(); }
+    });
+
+    // ---------------------------------------------------------------
+    // Save / remove key
+    // ---------------------------------------------------------------
+    byId('as-save').addEventListener('click', function () {
+        var model = byId('as-model').value.trim();
+        if (!/^[A-Za-z0-9._-]{1,80}$/.test(model)) {
+            setModelError('Use a model name such as ' + DEFAULT_MODEL + ' (letters, digits, dots, dashes, underscores).');
+            return;
+        }
+        setModelError(null);
+        var body = { model: model, thinking: byId('as-think').value, instructions: byId('as-instr').value };
+        var key = byId('as-key').value.trim();
+        if (key) body.api_key = key;
+        setLocked(true);
+        call(CGI + '?action=config_set', enc(body)).then(loadCfg).then(function () {
+            fill();
+            toastr['success']('Settings saved.', 'Saved');
+            if (key) { forgetModels(); return loadModels(true); }     // the model list depends on the key
+        }).catch(fail).then(function () { setLocked(false); });
+    });
+
+    byId('as-rmkey').addEventListener('click', function () {
+        lmeConfirm('Remove the saved API key from this router?', { title: 'Remove key', okText: 'Remove', danger: true }).then(function (yes) {
+            if (!yes) return;
+            setLocked(true);
+            call(CGI + '?action=config_set', enc({ clear_key: '1' })).then(loadCfg).then(function () {
+                fill();
+                forgetModels();
+                toastr['success']('Key removed.', 'Saved');
+            }).catch(fail).then(function () { setLocked(false); });
+        });
+    });
+
+    byId('as-load').addEventListener('click', function () { loadModels(false); });
+
+    // ---------------------------------------------------------------
+    // Init
+    // ---------------------------------------------------------------
+    setLocked(true);
+    showModels(readModelCache());
+    loadCfg().then(function () {
+        fill();
+        setLocked(false);
+    }).catch(function (e) {
+        byId('as-on-label').textContent = '';
+        byId('as-state').textContent = 'Could not load the Assistant settings.';
+        fail(e);
+    });
+</script>
+    <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+    <script src="/js/toastr.min.js?v=1.0.0"></script>
+</body>
+</html>

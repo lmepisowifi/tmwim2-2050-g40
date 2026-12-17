@@ -363,7 +363,7 @@ const BAND_40MAX_5   = new Set([8, 12]);      // 802.11n / 802.11a+n
 const CW_OPTS_24 = [
     { value: 0, label: '20 MHz' },
     { value: 1, label: '40 MHz' },
-    { value: 3, label: 'Auto'   },
+    { value: 3, label: '20/40 MHz (Auto)' },   // 40 MHz + coexistence: falls back to 20 MHz near neighbours
 ];
 const CW_OPTS_5 = [
     { value: 0, label: '20 MHz' },
@@ -548,7 +548,7 @@ function onEncChange(ctx) {
 // Channel helpers
 // ═══════════════════════════════════════════════════════════════
 function getChannelRange24(cw, cb) {
-    if (cw === 1) return cb === 1 ? { min: 1, max: 7 } : { min: 5, max: 11 };
+    if (cw === 1 || cw === 3) return cb === 1 ? { min: 1, max: 7 } : { min: 5, max: 11 };
     return { min: 1, max: 11 };
 }
 
@@ -585,7 +585,8 @@ function populateChannelDropdown(selId, channels, current, isAuto) {
 }
 
 function updateApSidebandVisibility() {
-    const is40 = parseInt(document.getElementById('ap-channelwidth').value) === 1;
+    const cwv  = parseInt(document.getElementById('ap-channelwidth').value);
+    const is40 = cwv === 1 || cwv === 3;               // 3 = 2.4 GHz "20/40 MHz (Auto)", which still uses a sideband
     const show  = is40 && currentBand === 24;          // sideband only meaningful on 2.4 GHz
     document.getElementById('ap-sideband-group').style.display = show ? '' : 'none';
 }
@@ -987,7 +988,7 @@ function sendLive(url, body) {
 
 function saveAp(live) {
     const ssid = document.getElementById('ap-ssid').value.trim();
-    if (!ssid) { alert('SSID is required.'); return; }
+    if (!ssid) { lmeAlert('SSID is required.'); return; }
 
     const disabled     = isToggleOn('ap') ? 0 : 1;
     const wlanMode     = document.getElementById('ap-wlanmode').value;
@@ -1212,7 +1213,7 @@ function saveMerge() {
     let iface5  = parseInt(document.getElementById('merge-iface5').value);
 
     if (enabled === 1 && (isNaN(iface24) || isNaN(iface5))) {
-        alert('Select one active 2.4 GHz interface and one active 5 GHz interface.');
+        lmeAlert('Select one active 2.4 GHz interface and one active 5 GHz interface.');
         return;
     }
     if (isNaN(iface24)) iface24 = 0;
@@ -1380,7 +1381,7 @@ function saveNodemcuUnit(id) {
     const band    = parseInt(document.getElementById('nodemcu-band-' + id).value) || 24;
     let   iface   = parseInt(document.getElementById('nodemcu-iface-' + id).value);
     if (enabled === 1 && isNaN(iface)) {
-        alert('Select the interface this NodeMCU connects to.');
+        lmeAlert('Select the interface this NodeMCU connects to.');
         return;
     }
     if (isNaN(iface)) iface = 0;

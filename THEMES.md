@@ -120,7 +120,7 @@ Useful hooks (all present in `hotspot/index.html`): `.portal-wrap`, `.portal-car
 `.view-title`, `.view-subtitle`, `#v-login`, `#v-status`, `.progress-wrap` / `.progress-fill`
 (its fill colour is an inline `background:` shorthand, so a stripe needs
 `background-image: ... !important`), `.session-info` / `.session-row` (`.sk` label, `.sv` value),
-`#btn-coin-login`, `#btn-resume`, `#btn-pause`, `.btn-rates`, `.input-group`, `.form-control`,
+`#btn-coin-login`, `#btn-resume`, `#btn-pause`, `.split-btn` (the Pause / Resume button together with the Time / Data dropdown at its right end, `.mode-wrap` > `.mode-select`; the group has the class `has-mode` while the dropdown is shown, which is only when the customer holds both balances), `.btn-rates`, `.input-group`, `.form-control`,
 `.rates-modal-overlay`, `.coin-modal-overlay` (both get `.open` while visible), `.coin-bar-fill`,
 `.portal-footer`.
 

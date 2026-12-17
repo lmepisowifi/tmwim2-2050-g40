@@ -19,6 +19,8 @@
 
 [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
 [ -f /lmepisowifi/hotspot/macfix.sh ] && . /lmepisowifi/hotspot/macfix.sh
+# mac_iface() - which bridge port a MAC is connected through (NODEMCU_AUTO_IFACE, see _node_list_json).
+[ -f /lmepisowifi/hotspot/ifacelib.sh ] && . /lmepisowifi/hotspot/ifacelib.sh
 # WiFi Rates expiry/validity bucket tracking - see ratevalidity.sh. Not
 # used directly by this script (coin_result.sh does the actual grant), but
 # sourced so mf_reconcile()'s MAC-migration below can also carry a
@@ -31,6 +33,140 @@
 # below-tier top-up gets from coin_result.sh, instead of that sale going
 # silently unreported just because it happened to bypass coin_result.sh.
 [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
+
+# ── Data-based rates (spec DATA_RATES_SPEC.md 8.2, 2.2; issue #24 T2) ────────────────────────────────────────
+# ratevalidity.sh loads datalib.sh (grant_data, data_lock) when it is installed. With no data rate (DATA_ON=0) every reply below is the one this
+# file always sent: each new key is added through a variable that is empty then, and no new command runs (A-17).
+SESSION_FILE="${SESSION_FILE:-/tmp/active_sessions.txt}"
+USERS_FILE="${USERS_FILE:-/lmepisowifi/hotspot_data/users.txt}"
+AUTO_PAUSED_FILE="/lmepisowifi/hotspot_data/auto_paused.txt"
+DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
+DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
+# Copied verbatim from coin_result.sh (each CGI keeps its own helpers); files/C/harness_t2_coin.sh checks that the copies are the same text.
+_rates_on() {
+    local _rt _rp
+    for _rt in $1; do
+        _rp=${_rt%%:*}
+        case "$_rp" in ''|*[!0-9.]*) continue ;; esac
+        case "$_rp" in *[1-9]*) return 0 ;; esac
+    done
+    return 1
+}
+_greedy() {
+    printf '%s %s\n' "$2" "$3" | $BB awk -v kind="$1" '
+    {
+        amt=$NF; n=NF-1
+        for(i=1;i<=n;i++){split($i,a,":");pesos[i]=a[1]+0;mins[i]=a[2]+0;vals[i]=a[3]+0}
+        for(i=1;i<n;i++) for(j=i+1;j<=n;j++)
+            if(pesos[j]>pesos[i]){
+                tp=pesos[i];pesos[i]=pesos[j];pesos[j]=tp
+                tm=mins[i]; mins[i]=mins[j]; mins[j]=tm
+                tv=vals[i]; vals[i]=vals[j]; vals[j]=tv
+            }
+        rem=amt+0; total=0; expmins=0; totval=0
+        if(kind=="data"){
+            for(i=1;i<=n;i++){
+                b=int(mins[i]*1000000+0.5)
+                if(pesos[i]>0 && b>0){
+                    c=int(rem/pesos[i])
+                    if(c>0){
+                        total+=c*b; rem-=c*pesos[i]
+                        if(vals[i]>0){ expmins+=c*b; totval+=c*vals[i] }
+                    }
+                }
+            }
+            printf "%.0f %.0f %.0f %.0f\n", total, rem, expmins, totval*60
+            exit
+        }
+        for(i=1;i<=n;i++) if(pesos[i]>0){
+            c=int(rem/pesos[i])
+            if(c>0){
+                total+=c*mins[i]; rem-=c*pesos[i]
+                if(vals[i]>0){
+                    expmins+=c*mins[i]
+                    totval+=c*vals[i]
+                }
+            }
+        }
+        print total, rem, expmins, totval
+    }'
+}
+_users_file_stage_excl() {
+    local mac="$1" existed=0 rc=0
+    [ -e "$USERS_FILE" ] && existed=1
+    grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
+    if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
+        rm -f "${USERS_FILE}.tmp" 2>/dev/null
+        logger -t lmehspt "users.txt: refused overwrite after read error (rc=$rc) - kept existing file" 2>/dev/null
+        return 1
+    fi
+    return 0
+}
+_users_file_commit() {
+    mv "${USERS_FILE}.tmp" "$USERS_FILE"
+    # Same reasoning as macfix.sh's MACFIX_MAP_FILE/MACFIX_LOG_FILE: this
+    # file links a real customer MAC to a balance/status, so it shouldn't
+    # be left world-readable by whatever the process umask happens to be.
+    # mv doesn't inherit the destination's old mode - it carries over
+    # whatever mode the just-written .tmp file had - so this has to be
+    # re-applied after every commit, not just once at creation.
+    chmod 600 "$USERS_FILE" 2>/dev/null
+    # Rename is atomic/crash-consistent on ubifs, but that only guarantees
+    # you never see a half-written file - it says nothing about whether
+    # this specific write has actually reached the NAND yet vs. still
+    # sitting dirty in the page cache. Force it out now so a power-cut
+    # moments after a coin grant can't silently roll this request back.
+    sync
+    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+}
+_fmt_secs() {
+    # Guard against blank or empty variables
+    local s="${1:-0}"
+
+    # Strip negative signs if present
+    s="${s#-}"
+
+    # Force to 0 if containing non-numeric characters
+    case "$s" in
+        ""|*[!0-9]*) s=0 ;;
+    esac
+
+    local d=$(( s / 86400 ))
+    local h=$(( (s % 86400) / 3600 ))
+    local m=$(( (s % 3600) / 60 ))
+
+    if [ "$d" -gt 0 ]; then printf '%dd %dh %dm' "$d" "$h" "$m"
+    elif [ "$h" -gt 0 ]; then printf '%dh %dm' "$h" "$m"
+    else printf '%dm' "$m"; fi
+}
+TIME_ON=0; DATA_ON=0
+_rates_on "$COIN_RATES" && TIME_ON=1
+_rates_on "$DATA_RATES" && DATA_ON=1
+DZ=""; DCFG=""; PSFX=""; RSFX=""
+[ "$DATA_ON" = 1 ] && DZ=',"data_bytes":0'
+# PSFX: the data preview of $1 pesos next to "minutes" (what the same coins would buy as data). RSFX: the data part of a finished session's reply,
+# from the .result marker "AMOUNT MINUTES BYTES MODE" ($1 = its path; an old two-field marker means 0 bytes, granted). No subshell, no fork.
+_prev_sfx() {
+    PSFX=""; [ "$DATA_ON" = 1 ] || return 0
+    local _pb _px
+    set -- $(_greedy data "$DATA_RATES" "${1:-0}")
+    PSFX=",\"data_bytes\":${1:-0}"
+}
+_res_sfx() {
+    RSFX=""; [ "$DATA_ON" = 1 ] || return 0
+    local _ra _rm _rb _rmode _pm _pb
+    { read -r _ra _rm _rb _rmode < "$1"; } 2>/dev/null
+    case "$_rb" in ''|*[!0-9]*) _rb=0 ;; esac
+    RSFX=",\"data_bytes\":${_rb}"
+    if [ "$_rmode" = choose ]; then
+        # Both types are on and nothing was granted: the page offers two buttons, and each shows what `convert` will grant for the banked total (the marker's
+        # AMOUNT, which is also the reply's "amount"). The SAME _greedy as convert, on the same pesos (spec 2.2, D-42 (2)); 0 disables that button.
+        case "$_ra" in ''|*[!0-9]*) _ra=0 ;; esac
+        set -- $(_greedy time "$COIN_RATES" "$_ra"); _pm=${1:-0}
+        set -- $(_greedy data "$DATA_RATES" "$_ra"); _pb=${1:-0}
+        RSFX="${RSFX},\"choose\":true,\"preview_minutes\":${_pm},\"preview_data_bytes\":${_pb}"
+    fi
+}
 # ── Debug Logging ─────────────────────────────────────────────────────────────
 DEBUG_LOG="/tmp/coinsh.log"
 _log() {
@@ -202,9 +338,42 @@ _node_label() {
 # show a picker. IP/MAC/PSK are never exposed to this unauthenticated CGI's
 # public callers.
 _node_list_json() {
-    _nlj_out="["; _nlj_sep=""
+    # In-service units, in display order.
+    _nlj_en=""
     for _nid in $(_node_ids); do
         [ "$(_node_field "$_nid" 7)" = "1" ] || continue
+        _nlj_en="$_nlj_en $_nid"
+    done
+    # Pick-by-interface (NODEMCU_AUTO_IFACE, www2 > Hotspot > NodeMCUs): a
+    # customer connected through the same interface as one or more units (or
+    # one named in a unit's interface group) gets ONLY those units in the list. The portal already skips its picker for a
+    # one-entry list, so a lone match becomes the usual one-tap flow, several
+    # matches still get a (shorter) picker, and no match - or an interface that
+    # can't be determined, or a missing ifacelib.sh - leaves the full list
+    # exactly as before. Never needed with fewer than two units.
+    _nlj_pick=""
+    set -- $_nlj_en
+    if [ "${NODEMCU_AUTO_IFACE:-0}" = "1" ] && [ $# -gt 1 ] && [ -n "$CLIENT_MAC" ] \
+       && type mac_iface >/dev/null 2>&1; then
+        _nlj_cif=$(mac_iface "$CLIENT_MAC")
+        if [ -n "$_nlj_cif" ]; then
+            for _nid in $_nlj_en; do
+                _nlj_mac=$(_node_field "$_nid" 4)
+                [ -n "$_nlj_mac" ] || continue
+                # A unit serves the interface it is connected through plus its
+                # admin-defined interface group (e.g. the 5GHz radio).
+                if iface_in_group "$(nm_ifgroup "$_nlj_mac")" "$_nlj_cif" \
+                   || [ "$(mac_iface "$_nlj_mac")" = "$_nlj_cif" ]; then
+                    _nlj_pick="$_nlj_pick $_nid"
+                fi
+            done
+        fi
+    fi
+    _nlj_out="["; _nlj_sep=""
+    for _nid in $_nlj_en; do
+        if [ -n "$_nlj_pick" ]; then
+            case " $_nlj_pick " in *" $_nid "*) ;; *) continue ;; esac
+        fi
         _nlj_out="${_nlj_out}${_nlj_sep}{\"id\":${_nid},\"title\":\"$(_esc_json "$(_node_field "$_nid" 2)")\"}"
         _nlj_sep=","
     done
@@ -340,6 +509,11 @@ if [ "$ACTION" = "config" ]; then
     # endpoint) since this is the config poll the portal already hits on
     # load and after every session-state change.
     VOUCHER_ON="true"; [ "${VOUCHER_ENABLED:-1}" = "0" ] && VOUCHER_ON="false"
+    # Only with a data rate (A-17): the data list and which types are enabled, in BOTH replies below (the rates stay visible with the acceptor off).
+    if [ "$DATA_ON" = 1 ]; then
+        _TE=false; [ "$TIME_ON" = 1 ] && _TE=true
+        DCFG=",\"data_rates\":\"${DATA_RATES}\",\"time_enabled\":${_TE},\"data_enabled\":true"
+    fi
 
     if [ -f /tmp/coin_enabled ] && [ "$NO_INET_BLOCK" != "true" ]; then
         SUSPENDED_FLAG="false"
@@ -361,13 +535,209 @@ if [ "$ACTION" = "config" ]; then
                 fi
             fi
         fi
-        _ok "{\"enabled\":true,\"timeout\":${COIN_TIMEOUT},\"rates\":\"${COIN_RATES}\",\"resume\":${RESUME_FLAG},\"resume_nodemcu\":${RESUME_NODE},\"pending\":${PENDING_FLAG},\"suspended\":${SUSPENDED_FLAG},\"cooldown_remaining\":${COOLDOWN_REMAINING},\"nodemcus\":$(_node_list_json),\"voucher_enabled\":${VOUCHER_ON}}"
+        _ok "{\"enabled\":true,\"timeout\":${COIN_TIMEOUT},\"rates\":\"${COIN_RATES}\",\"resume\":${RESUME_FLAG},\"resume_nodemcu\":${RESUME_NODE},\"pending\":${PENDING_FLAG},\"suspended\":${SUSPENDED_FLAG},\"cooldown_remaining\":${COOLDOWN_REMAINING},\"nodemcus\":$(_node_list_json),\"voucher_enabled\":${VOUCHER_ON}${DCFG}}"
     else
         # Coin acceptor toggled off. Still expose the configured rates so the
         # portal can keep showing the WiFi Rates button independently of the
         # coin toggle (nodemcus/resume/etc. are coin-only and stay omitted).
-        _ok "{\"enabled\":false,\"rates\":\"${COIN_RATES}\",\"voucher_enabled\":${VOUCHER_ON}}"
+        _ok "{\"enabled\":false,\"rates\":\"${COIN_RATES}\",\"voucher_enabled\":${VOUCHER_ON}${DCFG}}"
     fi
+fi
+
+# ── convert (spec 2.2, 8.2 rule 5): banked pesos -> a time or data balance ───────────────────────────────────────
+# GET ?action=convert&to=time|data. Placed BEFORE the coin_enabled gate below: the pesos are the customer's already, so it works with the acceptor
+# off (A-16). Errors: bad_type, type_disabled, no_coins, below_minimum, busy (a lock wait ran out), no_mac; try_again when nothing could be credited
+# for another reason (not in the spec's list: its caller can simply tap again). Revenue is NOT recorded here, it was at insertion (8.3 rule 8).
+
+# Same as _lock, but gives up after $1 polls of 0.1 s (a customer's tap must not queue behind a stuck holder). Same stale-holder rule, same trap.
+_lock_bounded() {
+    local i=0
+    while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
+        [ "$i" -ge "$1" ] && return 1
+        if [ "$((i % 10))" -eq 0 ] && [ "$i" -gt 0 ]; then
+            _HPID=$(cat /tmp/hotspot_session.lock/pid 2>/dev/null)
+            if [ -z "$_HPID" ] || ! kill -0 "$_HPID" 2>/dev/null; then
+                rm -f /tmp/hotspot_session.lock/pid 2>/dev/null
+                rmdir /tmp/hotspot_session.lock 2>/dev/null
+            fi
+        fi
+        sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    trap _unlock EXIT INT TERM
+}
+
+# REPLACES $1 (MAC)'s banked pesos with $2, dropping the row at 0 (coin_result.sh's _bank_set), with the exit-status guard that _bank_add lacks:
+# a grep read error (rc > 1) refuses to overwrite the bank. Call inside _lock. Returns 1 when nothing was written.
+_bank_set() {
+    local mac="$1" amt="${2:-0}" rc=0
+    case "$amt" in ''|*[!0-9]*) amt=0 ;; esac
+    $BB mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
+    if [ -e "$COIN_BANK_FILE" ]; then
+        $BB grep -v "^${mac} " "$COIN_BANK_FILE" > "${COIN_BANK_FILE}.tmp" 2>/dev/null || rc=$?
+        if [ "$rc" -gt 1 ]; then $BB rm -f "${COIN_BANK_FILE}.tmp" 2>/dev/null; return 1; fi
+    else
+        : > "${COIN_BANK_FILE}.tmp"
+    fi
+    [ "$amt" -gt 0 ] && printf '%s %s\n' "$mac" "$amt" >> "${COIN_BANK_FILE}.tmp"
+    $BB mv "${COIN_BANK_FILE}.tmp" "$COIN_BANK_FILE" || return 1
+    $BB chmod 600 "$COIN_BANK_FILE" 2>/dev/null
+    $BB sync
+    # the rewrite succeeded (the mv above): a sync that returns non-zero is not a failed write, and a caller treats a non-zero status as "the bank was not changed"
+    return 0
+}
+
+# Grants _CV_TOTAL minutes. $1 = EXTEND (the MAC runs time: add to the live session) | BALANCE_ONLY (add to the PAUSED row, or create one; no
+# SESSION_FILE row, no rules, the bucket frozen) | RESUME (no usable balance in either mode: a new session, rules and all). The same three outcomes
+# as coin_result.sh's inline grant, which this mirrors. Sets _CV_NREM for the alert. Call inside _lock.
+_cv_grant_time() {
+    local _gmode="$1" _secs _ex _oe _ot _pr=0 _pt=0 _ne _nt _rvm="" _pl
+    _secs=$(( _CV_TOTAL * 60 ))
+    _pl=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
+    if [ -n "$_pl" ]; then
+        _pr=$(printf '%s' "$_pl" | $BB awk '{print $3+0}'); _pt=$(printf '%s' "$_pl" | $BB awk '{print $4+0}')
+        [ "$_pt" -ge "$_pr" ] || _pt=$_pr
+    fi
+    case "$_gmode" in
+    EXTEND)
+        _ex=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
+        _oe=$(printf '%s' "$_ex" | $BB awk '{print $2}'); _ot=$(printf '%s' "$_ex" | $BB awk '{print $3}')
+        [ -z "$_ot" ] && _ot=$(( _oe - _CV_NOW ))
+        if [ "$_oe" -gt "$_CV_NOW" ]; then _ne=$(( _oe + _secs )); _nt=$(( _ot + _secs )); else _ne=$(( _CV_NOW + _secs )); _nt=$_secs; fi
+        $BB grep -v "^$CLIENT_MAC " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
+        printf '%s %s %s\n' "$CLIENT_MAC" "$_ne" "$_nt" >> "${SESSION_FILE}.tmp"
+        $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"; $BB chmod 600 "$SESSION_FILE" 2>/dev/null
+        ;;
+    RESUME)
+        _ne=$(( _CV_NOW + _secs + _pr )); _nt=$(( _pt + _secs ))
+        printf '%s %s %s\n' "$CLIENT_MAC" "$_ne" "$_nt" >> "$SESSION_FILE"; $BB chmod 600 "$SESSION_FILE" 2>/dev/null
+        iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+        ;;
+    *)  # BALANCE_ONLY
+        _CV_NREM=$(( _pr + _secs )); _nt=$(( _pt + _secs ))
+        if _users_file_stage_excl "$CLIENT_MAC"; then
+            printf '%s paused %s %s %s\n' "$CLIENT_MAC" "$_CV_NREM" "$_nt" "$(_fmt_secs "$_CV_NREM")" >> "${USERS_FILE}.tmp"
+            _users_file_commit
+        fi
+        # Nothing else changes in this mode (no session row, no rules), so a paused row that is not there now means NOTHING was granted: the caller gives
+        # the coins back. (_users_file_commit does not report a failed mv, so the row itself is checked.)
+        $BB grep -q "^$CLIENT_MAC paused $_CV_NREM " "$USERS_FILE" 2>/dev/null || return 1
+        type rv_grant >/dev/null 2>&1 && rv_grant "$CLIENT_MAC" "$(( _CV_EXP * 60 ))" "$(( _CV_VAL * 60 ))" "$_CV_NOW" frozen
+        return 0 ;;
+    esac
+    _CV_NREM=$(( _ne - _CV_NOW ))
+    if _users_file_stage_excl "$CLIENT_MAC"; then
+        printf '%s active %s %s %s\n' "$CLIENT_MAC" "$_CV_NREM" "$_nt" "$(_fmt_secs "$_CV_NREM")" >> "${USERS_FILE}.tmp"
+        _users_file_commit
+    fi
+    [ -f "$AUTO_PAUSED_FILE" ] && { $BB grep -vx "$CLIENT_MAC" "$AUTO_PAUSED_FILE" > /tmp/coin_ap.tmp 2>/dev/null; $BB mv /tmp/coin_ap.tmp "$AUTO_PAUSED_FILE"; }
+    type rv_grant >/dev/null 2>&1 && rv_grant "$CLIENT_MAC" "$(( _CV_EXP * 60 ))" "$(( _CV_VAL * 60 ))" "$_CV_NOW"
+    # EXTEND and RESUME have written the session by now: the grant happened whatever the line above returned (a missing ratevalidity.sh makes `type rv_grant`
+    # fail), and the caller treats a non-zero status as "nothing granted, give the coins back". BALANCE_ONLY returns its own status above.
+    return 0
+}
+
+# Only exists when a data rate does (A-17): a time-only install answers action=convert exactly as before ("Unknown action").
+if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
+    [ -n "$CLIENT_MAC" ] || _err "no_mac"
+    _CV_TO=$(get_qs "to")
+    case "$_CV_TO" in
+        time) [ "$TIME_ON" = 1 ] || _err "type_disabled" ;;
+        data) [ "$DATA_ON" = 1 ] || _err "type_disabled" ;;
+        *)    _err "bad_type" ;;
+    esac
+    _lock_bounded "${COIN_CONVERT_POLLS:-50}" || _err "busy"
+    BANKED=$(_bank_get "$CLIENT_MAC")           # read AGAIN inside the lock: two quick taps cannot spend the same coins twice
+    [ "$BANKED" -gt 0 ] || _err "no_coins"
+    if [ "$_CV_TO" = time ]; then _CV_RATES=$COIN_RATES; else _CV_RATES=$DATA_RATES; fi
+    set -- $(_greedy "$_CV_TO" "$_CV_RATES" "$BANKED")
+    _CV_TOTAL=${1:-0}; _CV_LEFT=${2:-$BANKED}; _CV_EXP=${3:-0}; _CV_VAL=${4:-0}
+    case "$_CV_TOTAL" in 0|'') _err "below_minimum" ;; esac
+
+    # What is the customer doing, and what do they hold? (GOAL.md 2, D-8)
+    read -r _cvu _cvx < /proc/uptime; _CV_NOW=${_cvu%%.*}
+    _CV_RT=0; _CV_RD=0; _CV_BT=0; _CV_BD=0
+    $BB grep -q "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null && _CV_RT=1
+    [ -s "$DATA_ACTIVE_FILE" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null && _CV_RD=1
+    _cvp=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1 | $BB awk '{print $3+0}')
+    case "${_cvp:-0}" in 0) ;; *) _CV_BT=1 ;; esac
+    [ -f "$DATA_FILE" ] && _cvd=$($BB awk -v m="$CLIENT_MAC" '$1==m{printf "%.0f",$2; exit}' "$DATA_FILE" 2>/dev/null)
+    case "${_cvd:-0}" in 0|*[!0-9]*) ;; *) _CV_BD=1 ;; esac
+    # Mode rule: running something, or holding a usable balance in either mode -> balance-only (the customer is never switched by a purchase).
+    # Only a customer with NOTHING usable is also started. The one exception is time bought while running time: that extends the live session.
+    _CV_GRANT=RESUME
+    if [ "$_CV_TO" = time ] && [ "$_CV_RT" = 1 ]; then _CV_GRANT=EXTEND
+    elif [ "$_CV_RT$_CV_RD$_CV_BT$_CV_BD" != 0000 ]; then _CV_GRANT=BALANCE_ONLY; fi
+
+    # SPEND FIRST (A's review, item 1): a bank row that cannot be rewritten is then a clean failure BEFORE anything is granted, instead of granting and leaving
+    # the coins in the bank to be converted a second time. coin_result.sh takes the same order. A grant that credits nothing puts the bank back (below).
+    _cv_restore_bank() { _bank_set "$CLIENT_MAC" "$BANKED" || _log "[convert] WARNING: bank restore failed for $CLIENT_MAC (should be $BANKED)"; }
+    _bank_set "$CLIENT_MAC" "$_CV_LEFT" || _err "try_again"
+
+    _CV_REASON=""; _CV_RESUMED=false; _CV_NREM=0
+    if [ "$_CV_TO" = time ]; then
+        if ! _cv_grant_time "$_CV_GRANT"; then
+            _cv_restore_bank
+            _err "try_again"
+        fi
+        [ "$_CV_GRANT" = RESUME ] && _CV_RESUMED=true
+    else
+        # DATA_LOCK held around grant_data with a bounded wait (datalib's contract: the rvd_* calls inside then do not wait for it)
+        _GOT=0; DATA_GRANT_REASON=""
+        if type grant_data >/dev/null 2>&1 && type data_lock >/dev/null 2>&1; then
+            if data_lock "${DATA_CGI_POLLS:-50}"; then
+                grant_data "$CLIENT_MAC" "$_CV_TOTAL" "$_CV_EXP" "$_CV_VAL" "$_CV_GRANT" && _GOT=1
+                data_unlock
+            else
+                DATA_GRANT_REASON=lock
+            fi
+        fi
+        if [ "$_GOT" = 1 ]; then
+            [ "$_CV_GRANT" = RESUME ] && _CV_RESUMED=true
+        else
+            case "${DATA_GRANT_REASON:-}" in
+                no_class|whitelisted|rules) _CV_REASON="$DATA_GRANT_REASON" ;;    # credited and paused (spec 2.2 step 5)
+                lock) _cv_restore_bank; _err "busy" ;;
+                *)    _cv_restore_bank; _err "try_again" ;;                       # nothing credited: the coins go back
+            esac
+        fi
+    fi
+    # (the leftover pesos were written to the bank before the grant, above)
+
+    _CV_MODE=none; [ "$_CV_RD" = 1 ] && _CV_MODE=data; [ "$_CV_RT" = 1 ] && _CV_MODE=time
+    [ "$_CV_RESUMED" = true ] && _CV_MODE=$_CV_TO
+    if [ "$_CV_TO" = time ]; then _CV_MIN=$_CV_TOTAL; _CV_BYT=0; else _CV_MIN=0; _CV_BYT=$_CV_TOTAL; fi
+
+    # Alert, once: TPL_NEW_SALE (time) or TPL_DATA_NEW_SALE (data). Revenue is not recorded again.
+    _cva=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _cvb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)     # a missing file prints nothing: default each to 0
+    _CV_ACTIVE=$(( ${_cva:-0} + ${_cvb:-0} ))
+    _unlock
+    if command -v tpl_render >/dev/null 2>&1; then
+        _INCOME=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
+        _I_D=$(printf '%s' "$_INCOME" | awk -F'"daily":'   '{split($2,a,"[,}]"); print a[1]+0}')
+        _I_M=$(printf '%s' "$_INCOME" | awk -F'"monthly":' '{split($2,a,"[,}]"); print a[1]+0}')
+        _I_Y=$(printf '%s' "$_INCOME" | awk -F'"yearly":'  '{split($2,a,"[,}]"); print a[1]+0}')
+        if [ "$_CV_TO" = time ] && [ -n "${TPL_NEW_SALE:-}" ]; then
+            _fdhm() { awk -v s="$1" 'BEGIN{s=int(s); if(s<0)s=0; d=int(s/86400); s=s%86400; h=int(s/3600); s=s%3600; m=int(s/60); o=""; sep=""; if(d>0){o=o sep d "d"; sep=" "} if(h>0||d>0){o=o sep h "h"; sep=" "} o=o sep m "m"; print o}'; }
+            _CV_MSG=$(tpl_render "$TPL_NEW_SALE" totaltime "$(_fdhm "$_CV_NREM")" addedtime "$(_fdhm $(( _CV_TOTAL * 60 )))" remainingtime "$(_fdhm "$_CV_NREM")" \
+                insertcoinamt "$(( BANKED - _CV_LEFT ))" mac "$CLIENT_MAC" nodemcu "Portal (convert)" activeusrcount "$_CV_ACTIVE" \
+                dailyamt "${_I_D:-0}" monthlyamt "${_I_M:-0}" yearlyamt "${_I_Y:-0}" date "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)")
+            ( /lmepisowifi/hotspot/notify.sh "$_CV_MSG" "" new_sale >/dev/null 2>&1 </dev/null & )
+        elif [ "$_CV_TO" = data ] && [ -n "${TPL_DATA_NEW_SALE:-}" ]; then
+            _cvA="$DATA_ACTIVE_FILE"; [ -f "$_cvA" ] || _cvA=/dev/null     # a missing file would stop awk (BusyBox: fatal), and the number would read 0
+            _cvF="$DATA_FILE"; [ -f "$_cvF" ] || _cvF=/dev/null
+            _cvr=$($BB awk -v m="$CLIENT_MAC" 'FILENAME == ARGV[1] { if ($1 == m) { r = $5; f = 1 } next } !f && $1 == m { r = $2 } END { printf "%.0f", r + 0 }' "$_cvA" "$_cvF" 2>/dev/null)
+            _cvt=$($BB awk -v m="$CLIENT_MAC" '$1 == m { printf "%.0f", $3; exit }' "$DATA_FILE" 2>/dev/null)
+            _CV_MSG=$(tpl_render "$TPL_DATA_NEW_SALE" addeddata "$(_fmt_bytes "$_CV_TOTAL")" totaldata "$(_fmt_bytes "${_cvt:-0}")" remainingdata "$(_fmt_bytes "${_cvr:-0}")" \
+                insertcoinamt "$(( BANKED - _CV_LEFT ))" mac "$CLIENT_MAC" nodemcu "Portal (convert)" activeusrcount "$_CV_ACTIVE" \
+                dailyamt "${_I_D:-0}" monthlyamt "${_I_M:-0}" yearlyamt "${_I_Y:-0}" date "$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null)")
+            ( /lmepisowifi/hotspot/notify.sh "$_CV_MSG" "" new_sale >/dev/null 2>&1 </dev/null & )
+        fi
+    fi
+    _CV_RSN=""; [ -n "$_CV_REASON" ] && _CV_RSN=",\"reason\":\"$_CV_REASON\""
+    _ok "{\"ok\":true,\"to\":\"$_CV_TO\",\"minutes\":$_CV_MIN,\"data_bytes\":$_CV_BYT,\"banked\":$_CV_LEFT,\"resumed\":$_CV_RESUMED,\"mode\":\"$_CV_MODE\"$_CV_RSN}"
 fi
 
 [ -f /tmp/coin_enabled ] || _err "Coin feature not available"
@@ -430,6 +800,27 @@ start)
     _N_PSK=$(_node_field "$NODE_ID" 6)
     _N_EN=$(_node_field "$NODE_ID" 7)
     { [ -n "$_N_IP" ] && [ "${_N_EN:-1}" = "1" ]; } || _err "Selected coin slot is unavailable"
+
+    # One live coin session per client across ALL units. The lock check below
+    # is per-node, so without this a client could open a session on slot 2
+    # while still holding one on slot 1; the config/resume path assumes a
+    # client holds at most one lock and would only ever resume the first. An
+    # orphaned or expired lock (no session file, or older than the same
+    # staleness window used below) is ignored so it can't block anyone.
+    for _xn in $(_node_ids); do
+        [ "$_xn" = "$NODE_ID" ] && continue
+        _xlf="/tmp/coin_lock_${_xn}"
+        [ -f "$_xlf" ] || continue
+        [ "$(awk '{print $3}' "$_xlf")" = "$CLIENT_MAC" ] || continue
+        _xl_sid=$(awk '{print $1}' "$_xlf")
+        [ -f "/tmp/coin_sessions/${_xl_sid}" ] || continue
+        _xl_time=$(awk '{print $2}' "$_xlf")
+        case "$_xl_time" in ''|*[!0-9]*) continue ;; esac
+        _xl_stale=$(( COIN_TIMEOUT + 15 ))
+        [ "$(awk '{print $4}' "$_xlf")" = "CANCELLING" ] && _xl_stale=10
+        [ $(( NOW - _xl_time )) -lt "$_xl_stale" ] || continue
+        _err "You already have a coin session open on another slot. Finish or cancel it first."
+    done
 
     LOCK_FILE="/tmp/coin_lock_${NODE_ID}"
     QFILE="/tmp/coin_queue_${NODE_ID}.txt"
@@ -512,7 +903,8 @@ start)
                         # next poll response a second later.
                         RESUME_TOTAL=$(( BANKED + RESUME_AMOUNT ))
                         RESUME_MINUTES=$(_calc_time "$RESUME_TOTAL")
-                        _ok "{\"sid\":\"$LOCK_SID\",\"timeout\":$COIN_TIMEOUT,\"remaining\":$RESUME_REMAINING,\"amount\":$RESUME_TOTAL,\"minutes\":$RESUME_MINUTES,\"resumed\":true}"
+                        _prev_sfx "$RESUME_TOTAL"
+                        _ok "{\"sid\":\"$LOCK_SID\",\"timeout\":$COIN_TIMEOUT,\"remaining\":$RESUME_REMAINING,\"amount\":$RESUME_TOTAL,\"minutes\":$RESUME_MINUTES,\"resumed\":true${PSFX}}"
                     fi
 
                     # Don't just drop this session's coins on the floor: the
@@ -710,7 +1102,8 @@ _log "[start] NodeMCU raw reply: '$RESP'"
         # money in play right now is whatever's already banked (BANKED,
         # above) — report it so the modal opens showing the customer's real
         # available balance instead of resetting to ₱0.
-        _ok "{\"sid\":\"$SID\",\"timeout\":$COIN_TIMEOUT,\"amount\":$BANKED,\"minutes\":$(_calc_time "$BANKED")}"
+        _prev_sfx "$BANKED"
+        _ok "{\"sid\":\"$SID\",\"timeout\":$COIN_TIMEOUT,\"amount\":$BANKED,\"minutes\":$(_calc_time "$BANKED")${PSFX}}"
     else
         _coin_alert "NODEMCU_OFFLINE" "SID=${SID} no response from NodeMCU (node ${NODE_ID}) at ${_N_IP}:${_N_PORT}/start"
         rm -f "/tmp/coin_sessions/${SID}" "$LOCK_FILE"
@@ -733,11 +1126,12 @@ poll)
     if [ -f "$RESULT_PATH" ]; then
         AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
         MINUTES=$(awk '{print $2}' "$RESULT_PATH")
-        _ok "{\"status\":\"complete\",\"amount\":${AMOUNT},\"minutes\":${MINUTES}}"
+        _res_sfx "$RESULT_PATH"
+        _ok "{\"status\":\"complete\",\"amount\":${AMOUNT},\"minutes\":${MINUTES}${RSFX}}"
     fi
 
     # Session file must exist and belong to this client
-    [ -f "$SESSION_PATH" ] || _ok '{"status":"expired","amount":0,"minutes":0}'
+    [ -f "$SESSION_PATH" ] || _ok "{\"status\":\"expired\",\"amount\":0,\"minutes\":0${DZ}}"
     SESSION_MAC=$(awk '{print $1}' "$SESSION_PATH")
     [ "$SESSION_MAC" = "$CLIENT_MAC" ] || _err "Session mismatch"
 
@@ -781,7 +1175,8 @@ poll)
             _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
             rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "$LOCK_FILE_FOR_NODE"
             _clear_pending "$SID"
-            _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}}"
+            _res_sfx "$RESULT_PATH"
+            _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}${RSFX}}"
         fi
         GIVEUP_AMT=$(cat "$AMT_PATH" 2>/dev/null); GIVEUP_AMT=${GIVEUP_AMT:-0}
         if [ "$GIVEUP_AMT" -gt 0 ]; then
@@ -792,7 +1187,8 @@ poll)
                 _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
                 rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "$LOCK_FILE_FOR_NODE"
                 _clear_pending "$SID"
-                _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}}"
+                _res_sfx "$RESULT_PATH"
+                _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}${RSFX}}"
             else
                 _bank_add "$SESSION_MAC" "$GIVEUP_AMT"
                 printf '%s 0\n' "$GIVEUP_AMT" > "$RESULT_PATH"
@@ -818,7 +1214,8 @@ poll)
         # "expired" is what the frontend's 'expired' branch (still present,
         # unchanged) is built for: an accurate "your money is safe" message
         # either way, and it correctly tears down that leftover UI state.
-        _ok "{\"status\":\"expired\",\"amount\":${GIVEUP_AMT},\"minutes\":$(_calc_time "$GIVEUP_AMT")}"
+        _prev_sfx "$GIVEUP_AMT"
+        _ok "{\"status\":\"expired\",\"amount\":${GIVEUP_AMT},\"minutes\":$(_calc_time "$GIVEUP_AMT")${PSFX}}"
     fi
 
     # Read cached amount BEFORE calling wget so a racing coin_result.sh
@@ -852,7 +1249,8 @@ poll)
                     _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
                     rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "/tmp/coin_lock_${SESSION_NODE}"
                     _clear_pending "$SID"
-                    _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}}"
+                    _res_sfx "$RESULT_PATH"
+                    _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}${RSFX}}"
                 fi
 
                 # 2. NodeMCU is done, but its POST hasn't arrived yet.
@@ -862,7 +1260,8 @@ poll)
                 _log "[poll] SID=$SID active=false grace_count=$GONE"
                 if [ "$GONE" -le "${COIN_RESULT_GRACE_POLLS:-4}" ]; then
                     PREVIEW=$(_calc_time "$(( BANKED + LIVE_AMOUNT ))")
-                    _ok "{\"status\":\"active\",\"amount\":$(( BANKED + LIVE_AMOUNT )),\"minutes\":${PREVIEW},\"remaining\":0}"
+                    _prev_sfx "$(( BANKED + LIVE_AMOUNT ))"
+                    _ok "{\"status\":\"active\",\"amount\":$(( BANKED + LIVE_AMOUNT )),\"minutes\":${PREVIEW},\"remaining\":0${PSFX}}"
                 fi
                 rm -f "$GONE_PATH" 2>/dev/null
 
@@ -875,7 +1274,8 @@ poll)
                         _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
                         rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "/tmp/coin_lock_${SESSION_NODE}"
                         _clear_pending "$SID"
-                        _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}}"
+                        _res_sfx "$RESULT_PATH"
+                        _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}${RSFX}}"
                     fi
                     _bank_add "$SESSION_MAC" "$LIVE_AMOUNT"
                     printf '%s 0\n' "$LIVE_AMOUNT" > "$RESULT_PATH"
@@ -891,7 +1291,8 @@ poll)
                 # gets _bank_add'd in this branch, never actually granted as
                 # session time, so this must stay "expired" (not "complete")
                 # with a real _calc_time() minutes value.
-                _ok "{\"status\":\"expired\",\"amount\":${LIVE_AMOUNT},\"minutes\":$(_calc_time "$LIVE_AMOUNT")}"
+                _prev_sfx "$LIVE_AMOUNT"
+                _ok "{\"status\":\"expired\",\"amount\":${LIVE_AMOUNT},\"minutes\":$(_calc_time "$LIVE_AMOUNT")${PSFX}}"
             fi
 
             PREV_AMOUNT=$LIVE_AMOUNT          # what we had before this poll
@@ -927,12 +1328,14 @@ poll)
         if [ "$MISSES" -ge 4 ]; then
             FROZEN_REM=$(cat "$REM_PATH" 2>/dev/null); FROZEN_REM=${FROZEN_REM:-$REMAINING}
             PREVIEW=$(_calc_time "$TOTAL_AMOUNT")
-            _ok "{\"status\":\"reconnecting\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${FROZEN_REM}}"
+            _prev_sfx "$TOTAL_AMOUNT"
+            _ok "{\"status\":\"reconnecting\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${FROZEN_REM}${PSFX}}"
         fi
     fi
 
     PREVIEW=$(_calc_time "$TOTAL_AMOUNT")
-    _ok "{\"status\":\"active\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${REMAINING}}"
+    _prev_sfx "$TOTAL_AMOUNT"
+    _ok "{\"status\":\"active\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${REMAINING}${PSFX}}"
     ;;
 
 # ----------------------------------------------------------------

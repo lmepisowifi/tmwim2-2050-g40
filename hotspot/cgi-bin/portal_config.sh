@@ -35,6 +35,14 @@ if [ -f "$HDATA/portal_theme" ]; then
         && [ -f "/lmepisowifi/hotspot/themes/$_pt/theme.css" ] && PORTAL_THEME="$_pt"
 fi
 
+# Currency symbol shown next to amounts (coin window, rates table, toasts). One
+# UTF-8 line in hotspot_data/portal_currency, kept out of portal.env on purpose
+# (portal_set and the logo upload rewrite that file from scratch). Missing or
+# empty = the peso sign. Set on www2 > Hotspot > Portal > Branding.
+PORTAL_CURRENCY=""
+[ -f "$HDATA/portal_currency" ] && PORTAL_CURRENCY=$($BB head -n1 "$HDATA/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
+[ -n "$PORTAL_CURRENCY" ] || PORTAL_CURRENCY="₱"
+
 esc_j() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 # Cache-buster: append ?v=<mtime> to a URL so browsers refetch whenever the
@@ -91,7 +99,7 @@ for _e in mp3 ogg wav; do
 done
 
 printf "Content-Type: application/json\r\nCache-Control: no-cache, no-store\r\n\r\n"
-printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","coin_sound":"%s","insert_bg_music":"%s","footer":"%s","theme":"%s"}\n' \
+printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","coin_sound":"%s","insert_bg_music":"%s","footer":"%s","theme":"%s","currency":"%s"}\n' \
     "$(esc_j "$PORTAL_TITLE")" \
     "$(esc_j "$PORTAL_BRAND")" \
     "$(esc_j "$PORTAL_LOGO")" \
@@ -100,4 +108,5 @@ printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","co
     "$(esc_j "$COIN_SOUND")" \
     "$(esc_j "$INSERT_BG_MUSIC")" \
     "$(esc_j "$PORTAL_FOOTER")" \
-    "$PORTAL_THEME"
+    "$PORTAL_THEME" \
+    "$(esc_j "$PORTAL_CURRENCY")"

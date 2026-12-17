@@ -52,6 +52,9 @@
 <body>
 <div id="overlay"><div id="overlay-blur"></div><div id="overlay-msg"><div id="overlay-spinner"></div><span id="overlay-text"></span></div></div>
 <script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:820px;">
 
@@ -265,6 +268,18 @@
                         </div>
                     </div>
                     <div class="field-hint">Skip the Resume Time button — restore remaining time as soon as a paused device is back online</div>
+                </div>
+                <!-- Auto-switch time/data (spec 4.9). Shown only while BOTH a time and a data rate are
+                     configured (loadConfig); saved at once through its own action, like mf-toggle, and
+                     NOT part of Save & Apply. The stored value is kept while it is hidden. -->
+                <div class="col-sm-6" id="as-wrap" style="display:none;">
+                    <div class="d-flex align-items-center justify-content-between">
+                        <div style="font-weight:500;">Auto-Switch Time/Data</div>
+                        <div id="as-toggle" class="wlan-toggle" onclick="toggleAutoSwitchUI()" title="Switch a customer to their other balance automatically when this one runs out">
+                            <div class="wlan-toggle-knob"></div>
+                        </div>
+                    </div>
+                    <div class="field-hint">When a customer's time or data runs out, switch them to the other balance automatically if they have one. Off by default.</div>
                 </div>
                 <!-- Reload page after coin/resume success (device compatibility) -->
                 <div class="col-sm-6">
@@ -590,6 +605,8 @@ function loadConfig(){
             document.getElementById('r-inactivity').value = d.inactivity_timeout||'300';
             setAutoPauseUI(d.auto_pause_enabled===true||d.auto_pause_enabled==='1'||d.auto_pause_enabled===1);
             setAutoResumeUI(d.auto_resume_enabled===true||d.auto_resume_enabled==='1'||d.auto_resume_enabled===1);
+            setAutoSwitchUI(d.auto_switch===true||d.auto_switch==='1'||d.auto_switch===1);
+            document.getElementById('as-wrap').style.display=(d.time_enabled===true&&d.data_enabled===true)?'':'none';
             setReloadAfterSuccessUI(d.reload_after_time_added===true||d.reload_after_time_added==='1'||d.reload_after_time_added===1);
             setEqualShareUI(d.equal_sharing_enabled===true||d.equal_sharing_enabled==='1'||d.equal_sharing_enabled===1);
             setQdiscUI(d.qos_qdisc, d.qos_qdisc_active, d.qos_qdisc_note, true);
@@ -722,6 +739,27 @@ function setAutoResumeUI(on){
 function toggleAutoResumeUI(){
     var tog=document.getElementById('ar-toggle');
     setAutoResumeUI(!tog.classList.contains('on'));
+}
+
+/* ── Auto-switch time/data: saved AT ONCE (its own action), like the MAC-fix toggle ──
+   The switch only changes on the server's answer, so a refusal leaves it as it was and shows the error.
+   The busy flag has a safety release: postForm reports a network failure but never calls back. */
+function setAutoSwitchUI(on){
+    var tog=document.getElementById('as-toggle');
+    if(on) tog.classList.add('on'); else tog.classList.remove('on');
+}
+function toggleAutoSwitchUI(){
+    var tog=document.getElementById('as-toggle');
+    if(tog.classList.contains('busy')) return;
+    var newVal=tog.classList.contains('on')?0:1;
+    tog.classList.add('busy');
+    var release=setTimeout(function(){ tog.classList.remove('busy'); },15000);
+    postForm('auto_switch_set','enabled='+newVal,function(d){
+        clearTimeout(release);
+        tog.classList.remove('busy');
+        if(d.ok){ setAutoSwitchUI(d.auto_switch===true); toastr.success('Auto-switch '+(d.auto_switch===true?'enabled':'disabled')); }
+        else toastr.error('Failed: '+(d.error||'unknown'));
+    });
 }
 
 /* ── Reload-after-success switch (local UI state; persisted via Save & Apply) ── */
@@ -1081,8 +1119,8 @@ function saveFreeWifi(){
         else toastr.error(freeWifiErr(d.error));
     });
 }
-function resetFreeWifiClaims(){
-    if(!confirm('Let every device claim Free WiFi again? Sessions already running are not affected.')) return;
+async function resetFreeWifiClaims(){
+    if(!(await lmeConfirm('Let every device claim Free WiFi again? Sessions already running are not affected.', {title:'Reset Free WiFi claims', okText:'Reset'}))) return;
     postForm('free_wifi_reset','',function(d){
         if(d.ok){ document.getElementById('fw-claims').textContent='0'; toastr.success('Cleared '+d.cleared+' claim'+(d.cleared===1?'':'s')); }
         else toastr.error(freeWifiErr(d.error));

@@ -62,6 +62,18 @@
 # Toggle: MAC_RANDOMIZATION_FIX ("1"/"0", default "1" — see defaults.env,
 # www2 > Hotspot).
 #
+# Data-based rates: when hotspot/datalib.sh is loaded (the four callers source
+# ratevalidity.sh, which loads it), a customer's data balance moves with them
+# too: the DATA_FILE row, its validity row and, for a running data session, the
+# DATA_ACTIVE_FILE row, with new rules and fresh counter baselines for the new
+# MAC (see _mf_data_move). Refused, with both rows left as they are and a line
+# in /tmp/data_conflicts.txt, when both MACs have a data balance (D-11), when
+# the old MAC has a data balance (paused or running) and the new one runs time
+# (D-41, spec 1.2 rule 11), and, skipping the time move too,
+# when the old MAC runs time and the new one data (a MAC is never in
+# SESSION_FILE and DATA_ACTIVE_FILE at once). Without the library nothing here
+# runs and the behaviour is as before.
+#
 # Sourced (not executed) by login.sh / logout.sh / status.sh / coin.sh.
 # Requires the sourcing script to already define: BB, CLIENT_MAC, _lock,
 # _unlock — all already present at the top of each. SESSION_FILE and
@@ -99,7 +111,36 @@ MACFIX_COOKIE_MAXAGE=2678400   # ~31 days — was 1 year, but MACFIX_MAP_MAX_AGE
 # traffic instead of the device's whole operational history.
 MACFIX_MAP_MAX_AGE=${MACFIX_MAP_MAX_AGE:-2592000}
 
+# D-44 (spec 0.2). status.sh calls mf_reconcile on every request, and a data page polls it every 5 s, but every call used to rewrite
+# MACFIX_MAP_FILE on the persistent volume (grep -v, append, prune, two mv, chmod). Now a call whose row ALREADY holds this MAC and is
+# younger than MACFIX_MAP_REFRESH seconds (default 3600) writes nothing; anything else writes exactly as before. A row is pruned only after
+# MACFIX_MAP_MAX_AGE (30 days), so an hour of staleness loses nothing. 0 writes on every call (the old behaviour). A value that is not a
+# number counts as the default. Only a client that sends its cookie back can skip: a call without a valid cookie mints a new fingerprint
+# and so always writes.
+MACFIX_MAP_REFRESH=${MACFIX_MAP_REFRESH:-3600}
+
 _mf_now() { $BB awk '{print int($1)}' /proc/uptime 2>/dev/null || date +%s; }
+
+# D-44. $1 = the timestamp stored in the fingerprint's row. Returns 0 when the row is recent enough to leave the file alone: 0 <= now - $1 <
+# MACFIX_MAP_REFRESH. Anything doubtful returns 1 (write): a stored value that is not a plain number (or has a leading zero, which $(( )) would read
+# as octal), one in the future (the clock was unset after a boot, or a real clock came earlier), or one too old. Same clock as the write below.
+_mf_map_fresh() {
+    local _t="$1" _r="${MACFIX_MAP_REFRESH:-3600}" _n _d
+    case "$_t" in ''|*[!0-9]*|0?*) return 1 ;; esac
+    [ "${#_t}" -le 10 ] || return 1
+    case "$_r" in ''|*[!0-9]*|0?*) _r=3600 ;; esac
+    [ "${#_r}" -le 9 ] || _r=3600
+    _n=$(date +%s 2>/dev/null || _mf_now)
+    case "$_n" in ''|*[!0-9]*|0?*) return 1 ;; esac
+    [ "${#_n}" -le 10 ] || return 1
+    _d=$(( _n - _t ))
+    [ "$_d" -ge 0 ] && [ "$_d" -lt "$_r" ]
+}
+
+# The Set-Cookie header, built on every call (also when the map file is left alone).
+_mf_set_cookie() {
+    MF_COOKIE_HEADER="Set-Cookie: ${MACFIX_COOKIE_NAME}=${MF_FP_ID}.$(_mf_sign "$MF_FP_ID"); Path=/; Max-Age=${MACFIX_COOKIE_MAXAGE}; HttpOnly; SameSite=Lax"
+}
 
 # Loads the private signing key, generating it once on first use. Lives on
 # the non-volatile data partition (same as users.txt/income.env) so it
@@ -360,6 +401,94 @@ _mf_reconcile_row() {
     return 0
 }
 
+# ---- data-based rates: moving a customer's data balance to the new MAC (spec 1.2 rule 11, D-11) ----
+# Callers hold _lock. Everything below needs datalib.sh (and rvd_* from ratevalidity.sh): when they are not loaded, or no data row and no
+# running data session exists, each function returns at once and mf_reconcile behaves exactly as before.
+_mf_data_loaded() { command -v data_lock >/dev/null 2>&1 && command -v _data_file_stage_excl >/dev/null 2>&1; }
+_mf_data_has() { [ -s "$1" ] && $BB grep -q "^$2 " "$1" 2>/dev/null; }      # $1 = file, $2 = MAC: the file has a row for it
+# Every refusal is flagged (D-11): one syslog line, and one line "OLD NEW UPTIME" in the tmpfs file the admin Sessions page reads.
+_mf_data_flag() {   # $1 = old, $2 = new, $3 = why
+    local _up _rest
+    read -r _up _rest < /proc/uptime 2>/dev/null; _up=${_up%%.*}
+    printf '%s %s %s\n' "$1" "$2" "${_up:-0}" >> "${DATA_CONFLICTS:-/tmp/data_conflicts.txt}" 2>/dev/null
+    logger -t macfix "data: left $1 and $2 as they are: $3" 2>/dev/null
+}
+# Sets MF_DATA_VERDICT:
+#   ok            move the data row if the old MAC has one
+#   refuse_data   leave both data rows where they are; the time rows are reconciled as usual. Chosen when both MACs have a data row, or the
+#                 old MAC has a data balance (paused or running) and the new one runs time (D-41)
+#   refuse_all    the old MAC runs TIME and the new one runs DATA: moving the time session would leave the new MAC in SESSION_FILE and
+#                 DATA_ACTIVE_FILE at once (I-2, A-30), so the session and users moves are skipped too
+_mf_data_check() {   # $1 = old, $2 = new
+    MF_DATA_VERDICT=ok
+    _mf_data_loaded || return 0
+    local _o_act=0 _n_act=0 _o_row=0 _n_row=0 _o_ses=0 _n_ses=0
+    _mf_data_has "$DATA_ACTIVE_FILE" "$1" && _o_act=1
+    _mf_data_has "$DATA_ACTIVE_FILE" "$2" && _n_act=1
+    _mf_data_has "$DATA_FILE" "$1" && _o_row=1
+    _mf_data_has "$DATA_FILE" "$2" && _n_row=1
+    [ -n "$SESSION_FILE" ] && _mf_data_has "$SESSION_FILE" "$1" && _o_ses=1
+    [ -n "$SESSION_FILE" ] && _mf_data_has "$SESSION_FILE" "$2" && _n_ses=1
+    if [ "$_o_ses" = 1 ] && [ "$_n_act" = 1 ]; then
+        MF_DATA_VERDICT=refuse_all; _mf_data_flag "$1" "$2" "the old MAC runs time and the new one runs data"
+    elif { [ "$_o_row" = 1 ] || [ "$_o_act" = 1 ]; } && [ "$_n_ses" = 1 ]; then
+        MF_DATA_VERDICT=refuse_data; _mf_data_flag "$1" "$2" "the old MAC has a data balance (paused or running) and the new one runs time"
+    elif [ "$_o_row" = 1 ] && [ "$_n_row" = 1 ]; then
+        MF_DATA_VERDICT=refuse_data; _mf_data_flag "$1" "$2" "both have a data balance"
+    fi
+    return 0
+}
+# Rename the DATA_FILE row old -> new (every other field untouched). The caller holds DATA_LOCK. Returns 1 and changes nothing on a read error.
+_mf_data_rename_row() {
+    local _row
+    _row=$($BB grep "^$1 " "$DATA_FILE" 2>/dev/null | $BB head -1)
+    [ -n "$_row" ] || return 1
+    _data_file_stage_excl "$1" || return 1
+    printf '%s\n' "${2}${_row#"$1"}" >> "${DATA_FILE}.tmp" && _data_file_commit && return 0
+    $BB rm -f "${DATA_FILE}.tmp" 2>/dev/null; return 1
+}
+# Move the old MAC's data balance (and its running session) to the new MAC. Only after _mf_data_check said ok. Under DATA_LOCK, bounded (5 s), else
+# nothing is changed. A PAUSED balance is just renamed (plus its validity row, rvd_reconcile_mac). A RUNNING session keeps running on the new MAC:
+# exact snapshot and flush first, then the new rules and baselines are read, the rows renamed, the old rules removed (a new MAC means new rules and a new
+# class, spec 3). When the new MAC has no usable class id, or is whitelisted, the session is PAUSED on the new MAC instead (balance kept, customer resumes).
+_mf_data_move() {   # $1 = old, $2 = new
+    local _old="$1" _new="$2" _tk=0 _cid="" _row _rest _rc=0
+    _mf_data_loaded || return 0
+    _mf_data_has "$DATA_FILE" "$_old" || return 0
+    _data_lock_held || { data_lock 50 || { logger -t macfix "data: DATA_LOCK busy, balance of $_old not moved" 2>/dev/null; return 1; }; _tk=1; }
+    if _mf_data_has "$DATA_ACTIVE_FILE" "$_old"; then
+        data_snapshot_mac "$_old"
+        data_flush_all || { _data_unlock_if "$_tk"; return 1; }
+        data_is_whitelisted "$_new" || _cid=$(_data_ip_to_cid "$_new")
+        if [ -z "$_cid" ]; then
+            data_pause_mac "$_old" || { _data_unlock_if "$_tk"; return 1; }        # paused: rules gone, row dropped, balance flushed
+        else
+            if ! _data_rules_add "$_new"; then _data_unlock_if "$_tk"; return 1; fi
+            if ! _data_read_base "$_new" "$_cid"; then
+                [ "$_DATA_NAT_NEW" = 1 ] && iptables -t nat -D HOTSPOT -m mac --mac-source "$_new" -j RETURN 2>/dev/null
+                [ "$_DATA_FWD_NEW" = 1 ] && iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$_new" -j ACCEPT 2>/dev/null
+                _data_unlock_if "$_tk"; return 1
+            fi
+            _row=$($BB grep "^${_old} " "$DATA_ACTIVE_FILE" 2>/dev/null | $BB head -1)
+            _rest=$(printf '%s' "$_row" | $BB awk '{ printf "%s %s %s %s", $5, $6, $7, $8 }')
+            if ! _mf_data_rename_row "$_old" "$_new"; then
+                [ "$_DATA_NAT_NEW" = 1 ] && iptables -t nat -D HOTSPOT -m mac --mac-source "$_new" -j RETURN 2>/dev/null
+                [ "$_DATA_FWD_NEW" = 1 ] && iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$_new" -j ACCEPT 2>/dev/null
+                _data_unlock_if "$_tk"; return 1
+            fi
+            _data_active_drop "$_old"
+            _data_active_put "$_new $_cid $DATA_UL_BASE $DATA_DL_BASE $_rest" || _rc=1
+            _data_rules_del "$_old"
+            command -v rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
+            _data_unlock_if "$_tk"; return $_rc
+        fi
+    fi
+    _mf_data_rename_row "$_old" "$_new" || _rc=1
+    command -v rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
+    _data_unlock_if "$_tk"
+    return $_rc
+}
+
 mf_reconcile() {
     MF_COOKIE_HEADER=""
     # Shape-check CLIENT_MAC first and UNCONDITIONALLY - ahead of the
@@ -392,7 +521,9 @@ mf_reconcile() {
 
     # Unlocked read: Read PREV_MAC and perform the liveness probe before
     # taking _lock so the ARP timeout (~1s) doesn't stall other clients.
-    PREV_MAC=$($BB grep "^${MF_FP_ID} " "$MACFIX_MAP_FILE" 2>/dev/null | $BB tail -1 | $BB awk '{print $2}')
+    # The same read keeps the row's timestamp (D-44): one awk, still one pass.
+    _mf_row=$($BB grep "^${MF_FP_ID} " "$MACFIX_MAP_FILE" 2>/dev/null | $BB tail -1 | $BB awk '{print $2, $3}')
+    PREV_MAC=${_mf_row%% *}; _mf_prev_ts=${_mf_row#* }
 
     if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" != "$CLIENT_MAC" ]; then
         _mf_last_refusal=$($BB grep " verdict=refused fp=${MF_FP_ID} " "$MACFIX_LOG_FILE" 2>/dev/null \
@@ -454,11 +585,22 @@ mf_reconcile() {
         fi
     fi
 
+    # D-44: the row already holds THIS MAC and is recent: there is nothing to migrate and nothing to write, so leave the file alone. Checked here,
+    # BEFORE _lock, on purpose: the check is read-only (the same unlocked read as PREV_MAC above, and the writers replace the file with one atomic
+    # mv, so it sees the old or the new file, never a torn one), and _lock is the session lock every CGI shares, so taking it only to find there is
+    # nothing to do would make every 5-second poll queue behind a login or a coin sale. If a migration by another request lands between this read and
+    # now, the worst case is that this call does not write the old MAC back over it. The cookie is still built.
+    if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" = "$CLIENT_MAC" ] && _mf_map_fresh "$_mf_prev_ts"; then
+        _mf_set_cookie
+        return 0
+    fi
+
     # Lock is only acquired when mutating files and iptables
     _lock
 
     if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" != "$CLIENT_MAC" ]; then
-        if _mf_reconcile_row "$SESSION_FILE" "$PREV_MAC" "$CLIENT_MAC" session; then
+        _mf_data_check "$PREV_MAC" "$CLIENT_MAC"      # data-based rates: MF_DATA_VERDICT (always "ok" when no data is in play)
+        if [ "$MF_DATA_VERDICT" != "refuse_all" ] && _mf_reconcile_row "$SESSION_FILE" "$PREV_MAC" "$CLIENT_MAC" session; then
             iptables -t nat -D HOTSPOT -m mac --mac-source "$PREV_MAC" -j RETURN 2>/dev/null
             iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$PREV_MAC" -j ACCEPT 2>/dev/null
             iptables -t nat -D HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
@@ -466,10 +608,11 @@ mf_reconcile() {
             iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
             iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
         fi
-        _mf_reconcile_row "$USERS_FILE" "$PREV_MAC" "$CLIENT_MAC" users
+        [ "$MF_DATA_VERDICT" = "refuse_all" ] || _mf_reconcile_row "$USERS_FILE" "$PREV_MAC" "$CLIENT_MAC" users
         _mf_reconcile_row "$MACFIX_BANK_FILE" "$PREV_MAC" "$CLIENT_MAC" bank
         _mf_reconcile_row "$MACFIX_FREE_FILE" "$PREV_MAC" "$CLIENT_MAC" free
         command -v rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
+        [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
         _mf_log_migration "applied" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
     fi
 
@@ -486,5 +629,5 @@ mf_reconcile() {
     $BB chmod 600 "$MACFIX_MAP_FILE" 2>/dev/null
     _unlock
 
-    MF_COOKIE_HEADER="Set-Cookie: ${MACFIX_COOKIE_NAME}=${MF_FP_ID}.$(_mf_sign "$MF_FP_ID"); Path=/; Max-Age=${MACFIX_COOKIE_MAXAGE}; HttpOnly; SameSite=Lax"
+    _mf_set_cookie
 }

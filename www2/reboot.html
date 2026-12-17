@@ -408,8 +408,8 @@ function uptimeStringToSecs(s) {
 // ===================================================================
 // Manual reboot
 // ===================================================================
-function confirmReboot() {
-    if (!confirm('Reboot the device now?\n\nYou will lose connectivity for ~60 seconds.')) return;
+async function confirmReboot() {
+    if (!(await lmeConfirm('Reboot the device now?\n\nYou will lose connectivity for ~60 seconds.', {title:'Reboot device', okText:'Reboot', danger:true}))) return;
     doReboot();
 }
 
@@ -640,8 +640,8 @@ function saveSchedule() {
 // ===================================================================
 // Schedule: clear
 // ===================================================================
-function clearSchedule() {
-    if (!confirm('Disable the auto-reboot schedule?')) return;
+async function clearSchedule() {
+    if (!(await lmeConfirm('Disable the auto-reboot schedule?', {title:'Auto-reboot schedule', okText:'Disable'}))) return;
 
     showOverlay('Clearing schedule\u2026');
     setFormLocked(true);
