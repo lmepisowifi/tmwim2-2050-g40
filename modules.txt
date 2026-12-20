@@ -2,14 +2,16 @@
 # A module's version only advances when its files changed.
 id=hotspot
 name=Hotspot / Piso-Wifi
-version=1.5.75
-url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.5.75/lmepisowifi-hotspot-1.5.75.tar.gz
-sha256=94ca50982c977b5a81f67c4064feb11858ee774751eff32c6a31f84198e5cdfa
+version=1.6.0
+url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.0/lmepisowifi-hotspot-1.6.0.tar.gz
+sha256=4ef1cd8e1c1eabbbac482f290d1b86297fb6e4115e2891cf4277e2789807bee1
+size=1356368
 description=Captive portal, coin acceptor (NodeMCU), vouchers, WiFi rates, DHCP settings and QoS.
 
 id=tailscale
 name=Tailscale VPN
-version=1.5.75
-url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.5.75/lmepisowifi-tailscale-1.5.75.tar.gz
-sha256=a75bf05128efbf0bbe431e9a8142d90d7b05ad986b0b5ad87b420672bec19956
+version=1.6.0
+url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.0/lmepisowifi-tailscale-1.6.0.tar.gz
+sha256=afbb29d586589335284817ae782df50c617ca96bab30372e78da7c3f62f3a0f5
+size=11795042
 description=Tailscale VPN (kernel TUN when available, otherwise userspace mode) — advertise subnet routes and Tailscale SSH; configure on the www2 Tailscale page.
