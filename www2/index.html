@@ -432,6 +432,11 @@
                     '<span class="load-badge '+loadClass(d.load5) +'">'+ esc(d.load5) +'</span>'+
                     '<span class="load-badge '+loadClass(d.load15)+'">'+ esc(d.load15)+'</span>'+
                     '<span style="font-size:10px;color:var(--text-secondary);margin-left:6px">1m · 5m · 15m</span>');
+                // Kernel threads that always sleep (D state) are taken off the load by the router; say so on hover.
+                var ldEl = document.getElementById('s-load');
+                if (ldEl) ldEl.title = (d.load_ignored > 0)
+                    ? 'Load average without '+d.load_ignored+' kernel threads that always sleep and use no CPU. Raw: '+d.load_raw
+                    : '';
                 var cpuPct = d.cpu_pct||0;
                 set('s-cpu-text', cpuPct+'%');
                 var cpuBar = document.getElementById('s-cpu-bar');

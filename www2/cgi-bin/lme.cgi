@@ -63,6 +63,44 @@ qs_has() {
 }
 # _trim: strip leading/trailing spaces from $1 into $_T (replaces `sed 's/^ *//;s/ *$//'`).
 _trim() { _T=${1#"${1%%[! ]*}"}; _T=${_T%"${_T##*[! ]}"}; }
+# kthread_d_count [PROCDIR]: how many kernel threads are in the D state (uninterruptible sleep) right now,
+# into $KT_D. A task in D counts towards the load average although it uses no CPU, and on the M2 about
+# eight kernel threads sleep in D for good, so an idle router showed a load of about 8 in red. A kernel
+# thread is told by PF_KTHREAD (0x00200000) in the "flags" field (7th field after the state) of /proc/PID/stat.
+# The state is read after the LAST ") " of the line, because the command name in front may hold spaces
+# and brackets. One grep process finds the lines in D, the shell reads only those; PROCDIR is /proc unless a test passes another folder.
+kthread_d_count() {
+    _kr=${1:-/proc}; KT_D=0
+    # one grep over all the stat files (a pass in shell reads every process; this reads only the few lines in D)
+    _kd=$(busybox grep -h ') D ' "$_kr"/[0-9]*/stat 2>/dev/null)
+    [ -n "$_kd" ] || return 0
+    while read -r _kl; do
+        _kl=${_kl##*) }
+        set -- $_kl
+        [ "$1" = D ] || continue
+        case "$7" in ''|*[!0-9]*) continue ;; esac
+        [ $(($7 & 2097152)) -ne 0 ] && KT_D=$((KT_D + 1))
+    done <<EOF_KD
+$_kd
+EOF_KD
+    return 0
+}
+# load_minus LOAD N: LOAD (a figure like "8.12" from uptime) minus N whole units, not below 0, in two
+# decimals, into $LM. A figure that is not digits.digits is passed through unchanged. Leading zeros are
+# removed before the arithmetic ("08" is not a number to the shell's arithmetic).
+load_minus() {
+    LM=$1
+    case "$1" in ''|*[!0-9.]*|*.*.*|.*) return 0 ;; esac
+    _lw=${1%%.*}; _lf=00
+    case "$1" in *.*) _lf=${1#*.}00; _lf=${_lf%"${_lf#??}"} ;; esac
+    [ -n "$_lw" ] || return 0
+    while [ "${_lw#0}" != "$_lw" ] && [ "${#_lw}" -gt 1 ]; do _lw=${_lw#0}; done
+    [ "${_lf#0}" != "$_lf" ] && _lf=${_lf#0}
+    _lt=$((_lw * 100 + _lf - $2 * 100))
+    [ "$_lt" -lt 0 ] && _lt=0
+    _lc=$((_lt % 100)); [ "$_lc" -lt 10 ] && _lc=0$_lc
+    LM=$((_lt / 100)).$_lc
+}
 
 # ---- LAN helper ----
 LAN_SH=/lmepisowifi/www2/sh/lan.sh
@@ -1011,6 +1049,15 @@ EOF_OMCI_FIELDS
         _trim "${LOAD_STR%%,*}"; LOAD1=$_T
         _r=${LOAD_STR#*,}; _trim "${_r%%,*}"; LOAD5=$_T
         _r=${_r#*,};       _trim "${_r%%,*}"; LOAD15=$_T
+        # Kernel threads that always sleep in D are not load: take them off (the raw figures go to the
+        # page as load_raw, for its tooltip). Nothing changes on a router that has none.
+        LOAD_RAW="$LOAD1 $LOAD5 $LOAD15"
+        kthread_d_count
+        if [ "$KT_D" -gt 0 ]; then
+            load_minus "$LOAD1" "$KT_D";  LOAD1=$LM
+            load_minus "$LOAD5" "$KT_D";  LOAD5=$LM
+            load_minus "$LOAD15" "$KT_D"; LOAD15=$LM
+        fi
         FREE_OUT=$(busybox free 2>/dev/null)
         MEM_TOTAL_KB=; MEM_USED_KB=
         while read -r _l _t _u _f _sh _bc _av _rest; do
@@ -1093,11 +1140,11 @@ EOF
         DISK_PCT=$((DISK_USED_KB * 100 / DISK_TOTAL_KB))
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        printf '{"date":"%s","uptime":"%s","load1":"%s","load5":"%s","load15":"%s","cpu_pct":%d,"mem_used_mb":%d,"mem_total_mb":%d,"mem_pct":%d,"disk_used_mb":%d,"disk_avail_mb":%d,"disk_total_mb":%d,"disk_pct":%d,"ct_count":%d,"ct_max":%d,"ct_pct":%d}' \
+        printf '{"date":"%s","uptime":"%s","load1":"%s","load5":"%s","load15":"%s","cpu_pct":%d,"mem_used_mb":%d,"mem_total_mb":%d,"mem_pct":%d,"disk_used_mb":%d,"disk_avail_mb":%d,"disk_total_mb":%d,"disk_pct":%d,"ct_count":%d,"ct_max":%d,"ct_pct":%d,"load_ignored":%d,"load_raw":"%s"}' \
             "$DATE_STR" "$UPTIME_STR" "$LOAD1" "$LOAD5" "$LOAD15" "$CPU_PCT" \
             "$MEM_USED_MB" "$MEM_TOTAL_MB" "$MEM_PCT" \
             "$DISK_USED_MB" "$DISK_AVAIL_MB" "$DISK_TOTAL_MB" "$DISK_PCT" \
-            "$CT_COUNT" "$CT_MAX" "$CT_PCT"
+            "$CT_COUNT" "$CT_MAX" "$CT_PCT" "$KT_D" "$LOAD_RAW"
         exit 0
     fi
 
