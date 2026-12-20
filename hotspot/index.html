@@ -1625,6 +1625,7 @@ var _coinPendingWait  = false;
 var _cachedRates      = '';      
 var _coinSuspended    = false;
 var _autoResuming     = false;   // guards against firing doResume(true) twice while one is in flight
+var _autoResumeFailedAt = 0;     // Date.now() of the last silent resume that did not work: no new silent try for a while, so the paused screen (and its manual Resume button) can be drawn
 var _reloadAfterTimeAdded = false; // admin-configured (status.sh); see checkStatus()
 var _coinCooldownRemaining = 0;
 var _coinNodemcus     = [];      // [{id,title}, ...] from coin.sh's config action — only >1 entry shows the picker
@@ -2252,8 +2253,11 @@ function checkStatus() {
         // Auto-Resume switch (admin-configured): skip the paused screen
         // entirely and fire the same resume=1 request the button below
         // sends. Guarded by _autoResuming so an overlapping poll (e.g. a
-        // visibilitychange firing mid-request) can't double-submit.
-        if (d.has_paused && d.remaining > 0 && d.auto_resume && !_autoResuming) {
+        // visibilitychange firing mid-request) can't double-submit. After a
+        // silent resume that did not work, skip it for 30 s so this poll draws
+        // the paused screen with the manual Resume button instead.
+        if (d.has_paused && d.remaining > 0 && d.auto_resume && !_autoResuming &&
+            Date.now() - _autoResumeFailedAt > 30000) {
           _autoResuming = true;
           doResume(true);
           return;
@@ -2466,8 +2470,13 @@ function doResume(auto) {
       // Silent by design — the admin turned this on so the customer never
       // sees a resume prompt. A miss here (e.g. a benign race with the
       // paused record) just falls back to the normal paused/disconnected
-      // screen, where the manual button still works.
-      checkStatus();
+      // screen, where the manual button still works. "cooldown" only means
+      // another request from this device landed in the same second, so look
+      // again shortly; any other miss is not retried silently (that looped
+      // checkStatus -> doResume(true) forever and never drew the paused
+      // screen, so the Resume button never appeared).
+      if (d.error === 'cooldown') retryStatusSoon();
+      else { _autoResumeFailedAt = Date.now(); checkStatus(); }
     } else {
       var msgs = {
         no_mac: "Can't detect your device MAC.",
@@ -2481,7 +2490,11 @@ function doResume(auto) {
   })
   .catch(function() {
     _autoResuming = false;
-    if (!auto) toastr.error('Connection error.');
+    if (!auto) { toastr.error('Connection error.'); return; }
+    // The silent resume never got an answer: draw the paused screen instead
+    // of leaving the page on whatever it showed before.
+    _autoResumeFailedAt = Date.now();
+    retryStatusSoon();
   });
 }
 
