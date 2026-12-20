@@ -1,0 +1,132 @@
+From 3564893d9285a1c2f7086018803eb7380885c04c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 20 Dec 2026 19:19:07 +0800
+Subject: [PATCH] Dashboard: leave kernel threads that always sleep in D out of
+ the load average
+
+On the M2 about eight kernel threads sit in the D state for good. They use no CPU
+but count towards the load average, so an idle router showed a load of about 8, in
+red. lme.cgi?action=dynamic now counts the kernel threads (PF_KTHREAD in
+/proc/PID/stat) that are in D and takes that many whole units off the three load
+figures (not below 0.00); the raw figures and the count come back as load_raw and
+load_ignored and the Load Average row shows them as a tooltip.
+
+Tested on a PC with a stand-in /proc (dash and BusyBox 1.22.1 ash). Not run on a router yet.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JjFU4iKTGnwxiKYaFKqKGQ
+---
+ CHANGELOG.md         |  1 +
+ www2/cgi-bin/lme.cgi | 51 ++++++++++++++++++++++++++++++++++++++++++--
+ www2/index.html      |  5 +++++
+ 3 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ce4ffc3..13f13bb 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,5 +1,6 @@
+ # Changelog
+ ## Unreleased
++- **Dashboard: the load average no longer counts kernel threads that sleep for good.** On the M2 about eight kernel threads always sit in the D state (uninterruptible sleep). They use no CPU but count towards the load average, so an idle router showed a load of about 8, in red. The Dashboard's status request (`lme.cgi?action=dynamic`) now counts the kernel threads that are in D at that moment (the `PF_KTHREAD` flag in `/proc/PID/stat`) and takes that many whole units off the three load figures, never below 0.00. A router with none shows the figures as before, and a user process waiting in D (a stuck `wget`, say) is still counted. The raw figures and the count come back as `load_raw` and `load_ignored`, and the Load Average row shows them as a tooltip. **Not run on a router yet:** tested on a PC with a stand-in `/proc` (51 checks under dash and BusyBox 1.22.1 ash, twelve deliberately broken versions caught); that the eight threads on the M2 carry `PF_KTHREAD` is expected from their `[name]` entries in `ps`, but not yet seen.
+ - **Hotspot: the `hotspot_data` folder is created at start.** On a new install (an empty `lmepisowifi` volume) nothing made `/lmepisowifi/hotspot_data` before the hotspot's first write, so the log showed `can't create /lmepisowifi/hotspot_data/users.txt.tmp: nonexistent directory` and the user list could not be saved until another script happened to create the folder (a coin, a voucher, a device fingerprint). `startup.sh` and the hotspot's own start now run `mkdir -p` on it first. Nothing changes where the folder already exists. Not run on a router yet; the PC test shows the failing write before and the working one after.
+ - **Hotspot QoS: Queue Discipline "Auto" uses cake again.** Auto is back to cake first, then fq_codel, then sfq (the `QOS_AUTO_CAKE` switch that kept auto off cake is gone). A forced cake, fq_codel or sfq is unchanged. **Not run on a router yet.**
+ - **WLAN Interfaces card (dashboard): channel width and connected stations.** A band tile shows the number of stations connected to it on its corner (only while it is above 0); the opened band's title line reads e.g. `5 GHz interfaces · Ch 36 (auto) · 80 MHz · 4 clients`; the detail panel of an AP or VAP has **Bandwidth** and **Clients** rows, and the repeater's has **Bandwidth**. The width is what the driver runs right now (`currBW(op)` in `/proc/<if>/mib_11n`, which `wlanbasic.cgi?action=status` already returned as `curBw` but the card did not show); the stations are counted from each interface's `/proc/<if>/sta_info` (the file the Active Clients page and the MAC filter read), and `action=status` now returns them as a `stas` list (AP, VAP 1 to 4; `-1` = that interface has no `sta_info`). A router whose answer lacks these fields just shows the card as before. **Not run on a router yet:** tested on a PC with a stand-in `/proc` and a simulated browser; the `sta_info` text format is taken from what `wlansta.cgi` and `wlanmac.cgi` already parse.
+diff --git a/www2/cgi-bin/lme.cgi b/www2/cgi-bin/lme.cgi
+index a35fdbd..d4a5417 100755
+--- a/www2/cgi-bin/lme.cgi
++++ b/www2/cgi-bin/lme.cgi
+@@ -63,6 +63,44 @@ qs_has() {
+ }
+ # _trim: strip leading/trailing spaces from $1 into $_T (replaces `sed 's/^ *//;s/ *$//'`).
+ _trim() { _T=${1#"${1%%[! ]*}"}; _T=${_T%"${_T##*[! ]}"}; }
++# kthread_d_count [PROCDIR]: how many kernel threads are in the D state (uninterruptible sleep) right now,
++# into $KT_D. A task in D counts towards the load average although it uses no CPU, and on the M2 about
++# eight kernel threads sleep in D for good, so an idle router showed a load of about 8 in red. A kernel
++# thread is told by PF_KTHREAD (0x00200000) in the "flags" field (7th field after the state) of /proc/PID/stat.
++# The state is read after the LAST ") " of the line, because the command name in front may hold spaces
++# and brackets. One grep process finds the lines in D, the shell reads only those; PROCDIR is /proc unless a test passes another folder.
++kthread_d_count() {
++    _kr=${1:-/proc}; KT_D=0
++    # one grep over all the stat files (a pass in shell reads every process; this reads only the few lines in D)
++    _kd=$(busybox grep -h ') D ' "$_kr"/[0-9]*/stat 2>/dev/null)
++    [ -n "$_kd" ] || return 0
++    while read -r _kl; do
++        _kl=${_kl##*) }
++        set -- $_kl
++        [ "$1" = D ] || continue
++        case "$7" in ''|*[!0-9]*) continue ;; esac
++        [ $(($7 & 2097152)) -ne 0 ] && KT_D=$((KT_D + 1))
++    done <<EOF_KD
++$_kd
++EOF_KD
++    return 0
++}
++# load_minus LOAD N: LOAD (a figure like "8.12" from uptime) minus N whole units, not below 0, in two
++# decimals, into $LM. A figure that is not digits.digits is passed through unchanged. Leading zeros are
++# removed before the arithmetic ("08" is not a number to the shell's arithmetic).
++load_minus() {
++    LM=$1
++    case "$1" in ''|*[!0-9.]*|*.*.*|.*) return 0 ;; esac
++    _lw=${1%%.*}; _lf=00
++    case "$1" in *.*) _lf=${1#*.}00; _lf=${_lf%"${_lf#??}"} ;; esac
++    [ -n "$_lw" ] || return 0
++    while [ "${_lw#0}" != "$_lw" ] && [ "${#_lw}" -gt 1 ]; do _lw=${_lw#0}; done
++    [ "${_lf#0}" != "$_lf" ] && _lf=${_lf#0}
++    _lt=$((_lw * 100 + _lf - $2 * 100))
++    [ "$_lt" -lt 0 ] && _lt=0
++    _lc=$((_lt % 100)); [ "$_lc" -lt 10 ] && _lc=0$_lc
++    LM=$((_lt / 100)).$_lc
++}
+ 
+ # ---- LAN helper ----
+ LAN_SH=/lmepisowifi/www2/sh/lan.sh
+@@ -1011,6 +1049,15 @@ EOF_OMCI_FIELDS
+         _trim "${LOAD_STR%%,*}"; LOAD1=$_T
+         _r=${LOAD_STR#*,}; _trim "${_r%%,*}"; LOAD5=$_T
+         _r=${_r#*,};       _trim "${_r%%,*}"; LOAD15=$_T
++        # Kernel threads that always sleep in D are not load: take them off (the raw figures go to the
++        # page as load_raw, for its tooltip). Nothing changes on a router that has none.
++        LOAD_RAW="$LOAD1 $LOAD5 $LOAD15"
++        kthread_d_count
++        if [ "$KT_D" -gt 0 ]; then
++            load_minus "$LOAD1" "$KT_D";  LOAD1=$LM
++            load_minus "$LOAD5" "$KT_D";  LOAD5=$LM
++            load_minus "$LOAD15" "$KT_D"; LOAD15=$LM
++        fi
+         FREE_OUT=$(busybox free 2>/dev/null)
+         MEM_TOTAL_KB=; MEM_USED_KB=
+         while read -r _l _t _u _f _sh _bc _av _rest; do
+@@ -1093,11 +1140,11 @@ EOF
+         DISK_PCT=$((DISK_USED_KB * 100 / DISK_TOTAL_KB))
+         printf "Status: 200 OK\r\n"
+         printf "Content-Type: application/json\r\n\r\n"
+-        printf '{"date":"%s","uptime":"%s","load1":"%s","load5":"%s","load15":"%s","cpu_pct":%d,"mem_used_mb":%d,"mem_total_mb":%d,"mem_pct":%d,"disk_used_mb":%d,"disk_avail_mb":%d,"disk_total_mb":%d,"disk_pct":%d,"ct_count":%d,"ct_max":%d,"ct_pct":%d}' \
++        printf '{"date":"%s","uptime":"%s","load1":"%s","load5":"%s","load15":"%s","cpu_pct":%d,"mem_used_mb":%d,"mem_total_mb":%d,"mem_pct":%d,"disk_used_mb":%d,"disk_avail_mb":%d,"disk_total_mb":%d,"disk_pct":%d,"ct_count":%d,"ct_max":%d,"ct_pct":%d,"load_ignored":%d,"load_raw":"%s"}' \
+             "$DATE_STR" "$UPTIME_STR" "$LOAD1" "$LOAD5" "$LOAD15" "$CPU_PCT" \
+             "$MEM_USED_MB" "$MEM_TOTAL_MB" "$MEM_PCT" \
+             "$DISK_USED_MB" "$DISK_AVAIL_MB" "$DISK_TOTAL_MB" "$DISK_PCT" \
+-            "$CT_COUNT" "$CT_MAX" "$CT_PCT"
++            "$CT_COUNT" "$CT_MAX" "$CT_PCT" "$KT_D" "$LOAD_RAW"
+         exit 0
+     fi
+ 
+diff --git a/www2/index.html b/www2/index.html
+index c33036a..a757304 100644
+--- a/www2/index.html
++++ b/www2/index.html
+@@ -432,6 +432,11 @@
+                     '<span class="load-badge '+loadClass(d.load5) +'">'+ esc(d.load5) +'</span>'+
+                     '<span class="load-badge '+loadClass(d.load15)+'">'+ esc(d.load15)+'</span>'+
+                     '<span style="font-size:10px;color:var(--text-secondary);margin-left:6px">1m · 5m · 15m</span>');
++                // Kernel threads that always sleep (D state) are taken off the load by the router; say so on hover.
++                var ldEl = document.getElementById('s-load');
++                if (ldEl) ldEl.title = (d.load_ignored > 0)
++                    ? 'Load average without '+d.load_ignored+' kernel threads that always sleep and use no CPU. Raw: '+d.load_raw
++                    : '';
+                 var cpuPct = d.cpu_pct||0;
+                 set('s-cpu-text', cpuPct+'%');
+                 var cpuBar = document.getElementById('s-cpu-bar');
+-- 
+2.43.0
+
