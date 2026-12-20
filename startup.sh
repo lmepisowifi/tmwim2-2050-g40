@@ -167,7 +167,20 @@
             echo "# --- END_OTA_CRON ---"
         } >> /config/crontabs/root
     fi
-    busybox pidof crond >/dev/null || busybox crond -c /config/crontabs -l 8 &
+    # crond writes its pid to /var/run/crond.pid. The vendor firmware
+    # reads that file about 30 s into the boot and kills that pid (M2:
+    # crond alive at 33 s, gone at 38 s; alive when the file was deleted
+    # right after the start). So: start crond, wait for its pid file,
+    # delete it. pidof cannot see "busybox crond", so test with ps.
+    if ! busybox ps | busybox grep -q '[b]usybox crond -c'; then
+        busybox crond -c /config/crontabs -l 8
+        _n=0
+        while [ ! -f /var/run/crond.pid ] && [ "$_n" -lt 5 ]; do
+            sleep 1
+            _n=$((_n + 1))
+        done
+        rm -f /var/run/crond.pid
+    fi
     # SSH (dropbear) lifecycle is managed entirely by ipacl.sh, called via
     # www2/sh/startup.sh → apply_all at boot. It reads ACC_TBL.0.ssh (level)
     # and ACC_TBL.0.ssh_port from the mib and calls dropbear_start /
