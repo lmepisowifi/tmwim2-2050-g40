@@ -63,6 +63,10 @@
     # and this still defers to its actual answer below.
     if [ ! -x /lmepisowifi/module_ctl.sh ] || /lmepisowifi/module_ctl.sh is-active hotspot >/dev/null 2>&1; then
         chmod +x /lmepisowifi/lmehspt.sh 2>/dev/null
+        # hotspot_data holds the hotspot's own data (users.txt, income.env, vouchers, ...). A new volume has no such
+        # folder and the hotspot's first write there (users.txt.tmp) failed with "nonexistent directory" until some
+        # other script happened to create it.
+        mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
         [ -x /lmepisowifi/lmehspt.sh ] && /lmepisowifi/lmehspt.sh &
     fi
     chmod +x /lmepisowifi/www2/sh/startup.sh

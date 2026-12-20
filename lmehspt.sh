@@ -3512,6 +3512,10 @@ cleanup_old_hotspot
 hwnat_off          # D-17: keep hardware NAT off while the hotspot runs (silent if it already is)
 
 
+# The data folder must exist before anything below reads or writes it (a new volume has none; startup.sh makes it too,
+# this covers a hotspot started by hand, by ota.sh or by module_ctl.sh).
+$BB mkdir -p "${USERS_FILE%/*}" 2>/dev/null
+
 if [ ! -f "$BOOT_MARKER" ]; then
     touch "$SESSION_FILE" 2>/dev/null
     _lock
