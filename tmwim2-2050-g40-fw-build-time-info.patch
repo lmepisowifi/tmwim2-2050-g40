@@ -1,0 +1,98 @@
+From c0fd06eab4701b67320e873032bbd5e36ccddb9f Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Mon, 9 Nov 2026 15:23:44 +0000
+Subject: [PATCH] dashboard: info icon next to Firmware Version showing build
+ time from /proc/version
+
+---
+ www2/cgi-bin/lme.cgi |  9 +++++++--
+ www2/index.html      | 28 +++++++++++++++++++++++++++-
+ 2 files changed, 34 insertions(+), 3 deletions(-)
+
+diff --git a/www2/cgi-bin/lme.cgi b/www2/cgi-bin/lme.cgi
+index 40f0781..ff91b4c 100755
+--- a/www2/cgi-bin/lme.cgi
++++ b/www2/cgi-bin/lme.cgi
+@@ -931,6 +931,11 @@ EOF_OMCI_FIELDS
+             | busybox tr -d '\r\n')
+         KERNEL=$(busybox uname -r 2>/dev/null | busybox tr -d '\r\n')
+         ARCH=$(busybox uname -m 2>/dev/null   | busybox tr -d '\r\n')
++        # Build time = the date after "#<n> [SMP] [PREEMPT]" in /proc/version,
++        # e.g. "Wed Mar 15 18:34:07 CST 2023" (falls back to the whole line).
++        BUILD_TIME=$(busybox sed -n '1{s/^.*) #[0-9]* *//;s/^SMP *//;s/^PREEMPT_RT *//;s/^PREEMPT *//;p;}' /proc/version 2>/dev/null \
++            | busybox tr -d '\r\n')
++        ESC_BUILD_TIME=$(printf '%s' "$BUILD_TIME" | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
+         HOSTNAME=$(busybox hostname 2>/dev/null | busybox tr -d '\r\n')
+         GPON_SN=$(mib get GPON_SN 2>/dev/null \
+             | busybox grep "=" \
+@@ -950,8 +955,8 @@ EOF_OMCI_FIELDS
+         ESC_HW_SN=$(printf '%s' "$HW_SN" | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
+         printf "Status: 200 OK\r\n"
+         printf "Content-Type: application/json\r\n\r\n"
+-        printf '{"hostname":"%s","sw_version":"%s","kernel":"%s","arch":"%s","gpon_sn":"%s","mac":"%s","hw_serial_no":"%s"}' \
+-            "$HOSTNAME" "$SW_VERSION" "$KERNEL" "$ARCH" "$GPON_SN" "$MAC" "$ESC_HW_SN"
++        printf '{"hostname":"%s","sw_version":"%s","kernel":"%s","arch":"%s","gpon_sn":"%s","mac":"%s","hw_serial_no":"%s","build_time":"%s"}' \
++            "$HOSTNAME" "$SW_VERSION" "$KERNEL" "$ARCH" "$GPON_SN" "$MAC" "$ESC_HW_SN" "$ESC_BUILD_TIME"
+         exit 0
+     fi
+ 
+diff --git a/www2/index.html b/www2/index.html
+index f301a4d..d000138 100644
+--- a/www2/index.html
++++ b/www2/index.html
+@@ -31,6 +31,12 @@
+         .status-row:last-child { border-bottom: none; }
+         .status-label { font-size: 13px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+         .status-value { font-size: 13px; color: var(--text-primary); text-align: right; word-break: break-all; }
++        .info-btn { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; margin-left: 5px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-secondary); vertical-align: middle; line-height: 1; cursor: pointer; }
++        .info-btn:hover, .info-btn[aria-expanded="true"] { color: var(--text-primary); }
++        .info-btn:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 2px; }
++        .info-btn svg { width: 15px; height: 15px; display: block; }
++        .info-note { display: none; padding: 5px 0 7px; border-bottom: 1px solid var(--lme-tint-1, rgba(255,255,255,.05)); font-size: 12px; color: var(--text-secondary); text-align: right; word-break: break-word; }
++        .info-note.open { display: block; }
+         .load-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; background: var(--lme-tint-2, rgba(255,255,255,.07)); margin-left: 4px; }
+         .load-badge.warn { background: rgba(255,152,0,.18); color: var(--lme-warn, #ffb74d); }
+         .load-badge.high { background: rgba(244,67,54,.18); color: var(--lme-danger, #ef9a9a); }
+@@ -177,7 +183,8 @@
+             '<div class="status-row"><span class="status-label">Hardware S/N</span><span class="status-value" id="s-hwsn">'+sk('100px')+'</span></div>',
+             '<div class="status-row"><span class="status-label">Hostname</span><span class="status-value" id="s-hostname">'+sk()+'</span></div>',
+             '<div class="status-row"><span class="status-label">Architecture</span><span class="status-value" id="s-arch">'+sk('60px')+'</span></div>',
+-            '<div class="status-row"><span class="status-label">Firmware Version</span><span class="status-value" id="s-fw">'+sk()+'</span></div>',
++            '<div class="status-row"><span class="status-label">Firmware Version<button type="button" class="info-btn" id="fw-info-btn" title="Build time" aria-label="Show build time" aria-expanded="false" aria-controls="fw-build-note" onclick="toggleBuildTime()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="11" x2="12" y2="17"/><circle cx="12" cy="7.5" r="0.6" fill="currentColor"/></svg></button></span><span class="status-value" id="s-fw">'+sk()+'</span></div>',
++            '<div class="info-note" id="fw-build-note" role="status"></div>',
+             '<div class="status-row"><span class="status-label">Kernel Version</span><span class="status-value" id="s-kernel">'+sk('80px')+'</span></div>',
+             '<div class="status-row"><span class="status-label">Local Time</span><span class="status-value" id="s-date">'+sk('180px')+'</span></div>',
+             '<div class="status-row"><span class="status-label">Uptime</span><span class="status-value" id="s-uptime">'+sk('70px')+'</span></div>',
+@@ -332,10 +339,29 @@
+             .catch(function(){});
+     }
+ 
++    // Build time shown by the (i) button next to Firmware Version
++    // (taken from /proc/version by lme.cgi?action=static).
++    var fwBuildTime = '';
++    function toggleBuildTime(force) {
++        var btn  = document.getElementById('fw-info-btn');
++        var note = document.getElementById('fw-build-note');
++        if (!btn || !note) return;
++        var open = (typeof force === 'boolean') ? force : !note.classList.contains('open');
++        note.innerHTML = 'Build time: ' + (fwBuildTime ? esc(fwBuildTime) : 'unavailable');
++        note.classList.toggle('open', open);
++        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
++    }
++    document.addEventListener('keydown', function(e){
++        if (e.key === 'Escape') toggleBuildTime(false);
++    });
++
+     function fetchStatic() {
+         fetch('/cgi-bin/lme.cgi?action=static')
+             .then(function(r){return r.json();})
+             .then(function(d){
++                fwBuildTime = d.build_time || '';
++                var bn = document.getElementById('fw-build-note');
++                if (bn && bn.classList.contains('open')) toggleBuildTime(true);
+                 set('s-hostname', esc(d.hostname)||'—');
+                 set('s-arch',     esc(d.arch)||'—');
+                 set('s-fw',       esc(d.sw_version)||'—');
+-- 
+2.43.0
+

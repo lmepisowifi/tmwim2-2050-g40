@@ -1,0 +1,40 @@
+From 0d03bece8d4524369fae6638a5fff6fbb564dab5 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Mon, 9 Nov 2026 15:18:55 +0000
+Subject: [PATCH] banner-classic: put Insert Coin above Pause/Resume
+
+---
+ hotspot/themes/banner-classic/theme.css | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/hotspot/themes/banner-classic/theme.css b/hotspot/themes/banner-classic/theme.css
+index eec5e1f..356bb7b 100644
+--- a/hotspot/themes/banner-classic/theme.css
++++ b/hotspot/themes/banner-classic/theme.css
+@@ -401,7 +401,8 @@ html body .btn {
+ }
+ html body .btn:focus { box-shadow: var(--focus-shadow) !important; outline: none; }
+ 
+-/* the WiFi Rates / Pause (Resume) / Insert Coin stack: centred, rates on top */
++/* the WiFi Rates / Insert Coin / Pause (Resume) stack: centred, rates on top,
++   Insert Coin above Pause / Resume */
+ html body #v-login > .d-flex.flex-column.gap-2,
+ html body #v-status > .d-flex.flex-column.gap-2 {
+   align-items: center;
+@@ -409,10 +410,10 @@ html body #v-status > .d-flex.flex-column.gap-2 {
+ }
+ html body #btn-rates-login,
+ html body #btn-rates-status          { order: 1; }
+-html body #btn-pause,
+-html body #btn-resume                { order: 2; }
+ html body #btn-coin-login,
+-html body #btn-coin-status           { order: 3; }
++html body #btn-coin-status           { order: 2; }
++html body #btn-pause,
++html body #btn-resume                { order: 3; }
+ html body #v-login .d-flex .btn,
+ html body #v-status .d-flex .btn     { width: 280px; max-width: 100%; }
+ 
+-- 
+2.43.0
+
