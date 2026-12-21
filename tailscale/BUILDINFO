@@ -1,11 +1,11 @@
 upstream=https://github.com/tailscale/tailscale
-tag=v1.106.6
-commit=bd219a1824803eebe7d61aa7454d94c684f2d22d
+tag=v1.106.7
+commit=d2641f8fb86254fe12d145ff57e6846603ef0257
 go=go1.27.4
 target=linux/mips GOMIPS=softfloat CGO_ENABLED=0 -trimpath
 ldflags=-s -w
 daemon_tags=ts_omit_aws,ts_omit_bird,ts_omit_kube,ts_omit_tap,ts_omit_gcp
 upx=5.2.0 --best --lzma
 patches=none
-tailscaled-small.sha256=b51de76c8e46af402332f951f5d58212db4a6d500d2b0170c7f80337e5c691b2
-tailscale-small.sha256=b0a752bec0a76b91f8455bf27b06c6a24206b855c9c1c0949856eeaa9eb14259
+tailscaled-small.sha256=5019e183516eeeee817839c955d89e30b435ce03571b8da723570aab4ab3d538
+tailscale-small.sha256=53a877622eef6b29896ffdf632574d6095484698cbca1fd129ea58fc0048561c
