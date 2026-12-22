@@ -54,6 +54,18 @@ get_hhmm() {
     busybox date +%H:%M 2>/dev/null
 }
 
+# The time of day can be trusted: the clock was set since the start, and the start is a while ago.
+# Without a battery the clock begins at 1970 on every start, which is 08:00 in UTC+8: a schedule at 08:00 (or the minutes after it) rebooted
+# the router as soon as this script ran, again and again, before anything could set the clock. The 10 minutes also keep a router whose clock
+# starts at any other fixed date out of such a loop, and stop a second reboot within the scheduled minute.
+MIN_YEAR=2024
+MIN_UPTIME=600
+clock_ok() {
+    _CY=$(busybox date +%Y 2>/dev/null); case "$_CY" in ''|*[!0-9]*) return 1 ;; esac
+    _CU=$(get_uptime_secs); case "$_CU" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$_CY" -ge "$MIN_YEAR" ] && [ "$_CU" -ge "$MIN_UPTIME" ]
+}
+
 # Returns 0 if $1 (HH:MM string) matches $2 (HH:MM string)
 time_match() {
     [ "$1" = "$2" ]
@@ -144,7 +156,7 @@ while true; do
             TOD_M=$(busybox echo "$TOD" | busybox cut -d':' -f2 | busybox sed 's/^0*\([0-9]\)/\1/')
             case "$TOD_H$TOD_M" in ''|*[!0-9]*) TOD_H=4; TOD_M=0 ;; esac   # corrupt file: same default as the CGI
             TOD_NORM=$(printf '%02d:%02d' "$TOD_H" "$TOD_M")
-            if time_match "$NOW" "$TOD_NORM" && dow_match "$DAYS"; then
+            if time_match "$NOW" "$TOD_NORM" && dow_match "$DAYS" && clock_ok; then
                 # Guard: only fire once per minute even if loop is fast
                 FIRE_STAMP="${NOW}_$(busybox date +%Y%m%d)"
                 if [ ! -f "$LOCK_FILE" ] || [ "$(cat $LOCK_FILE)" != "$FIRE_STAMP" ]; then
