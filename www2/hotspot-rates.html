@@ -26,19 +26,21 @@
             font-size:12.5px; color:var(--lme-warn, #ffb74d);
             background:rgba(255,152,0,.1); border:1px solid rgba(255,152,0,.3);
         }
-        /* ── Coin rate entries ── */
+        /* ── Coin rate entries: columns, so the fields of all rates line up. Phone: price, days, hours, minutes, x, and
+              Valid in the same columns below. Computer: all on one line. ── */
         .coin-rate-entry{
-            position:relative;
-            display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px;
-            margin-bottom:8px; background:var(--bg-surface); border:1px solid var(--border-color);
-            border-radius:8px; padding:10px 34px 10px 12px;
-            transition:border-color .15s;
+            display:grid; grid-template-columns:68px repeat(3, minmax(0, 1fr)) 24px; align-items:center; gap:6px;
+            padding:10px 0; border-bottom:1px solid var(--border-color);
         }
-        .coin-rate-entry:hover{ border-color:var(--lme-border-strong, #444); }
+        .cr-duration{ display:contents; }
+        .cr-wide{ grid-column:span 3; }
+        @media (min-width:576px){
+            .coin-rate-entry{ grid-template-columns:84px repeat(3, minmax(0, 1fr)) 46px repeat(3, minmax(0, 1fr)) 24px; }
+        }
 
         /* Peso amount */
         .cr-peso-wrap{
-            display:flex; align-items:center; flex-shrink:0;
+            display:flex; align-items:center; min-width:0;
             background:var(--bg-input); border:1px solid var(--border-color); border-radius:6px;
             padding:0 9px; height:34px;
         }
@@ -46,46 +48,48 @@
         .cr-peso-sign{ color:var(--text-secondary); font-size:13px; font-weight:700; margin-right:4px; }
         .cr-peso{
             border:none !important; background:transparent !important; color:var(--text-primary) !important;
-            font-size:14px !important; font-weight:700; width:52px; padding:0 !important; height:32px !important;
+            font-size:14px !important; font-weight:700; width:100%; min-width:0; padding:0 !important; height:32px !important;
             -moz-appearance:textfield;
         }
         .cr-peso::-webkit-outer-spin-button, .cr-peso::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
         .cr-peso:focus{ outline:none !important; box-shadow:none !important; }
 
         /* Duration (d / h / m) */
-        .cr-duration{ display:flex; align-items:center; gap:6px; }
         .cr-dur-field{
-            display:flex; align-items:center; gap:4px;
+            display:flex; align-items:center; gap:3px; min-width:0;
             background:var(--bg-input); border:1px solid var(--border-color); border-radius:6px;
-            padding:0 8px; height:34px;
+            padding:0 8px 0 4px; height:34px;
         }
         .cr-dur-field:focus-within{ border-color:var(--accent-color); box-shadow:0 0 0 3px var(--lme-tint-2, rgba(255,255,255,.08)); }
         .cr-dur-field input{
             border:none !important; background:transparent !important; color:var(--text-primary) !important;
-            font-size:14px !important; font-weight:700; width:32px; text-align:center; padding:0 !important; height:32px !important;
+            font-size:14px !important; font-weight:700; flex:1 1 0; width:0; min-width:0; text-align:center; padding:0 !important; height:32px !important;
             -moz-appearance:textfield;
         }
         .cr-dur-field input::-webkit-outer-spin-button, .cr-dur-field input::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
         .cr-dur-field input:focus{ outline:none !important; box-shadow:none !important; }
         .cr-dur-field span{ font-size:11px; color:var(--text-secondary); }
 
-        .rate-summary{ font-size:11px; color:var(--text-secondary); flex-basis:100%; }
+        .rate-summary{ grid-column:1 / -1; font-size:11.5px; color:var(--lme-warn, #ffb74d); }
+        .rate-summary:empty{ display:none; }
 
-        /* Validity (expiry) — same field styling as the time duration, muted label */
-        .cr-valid-label{ font-size:11px; color:var(--text-secondary); margin-right:2px; }
+        /* Validity (expiry): same fields as the time, muted label */
+        .cr-valid-label{ font-size:12.5px; color:var(--text-secondary); padding-left:2px; }
+        @media (min-width:576px){ .cr-valid-label{ text-align:right; } }
 
         /* Remove button — small ghost icon, not a full bootstrap button */
         .cr-remove{
-            position:absolute; top:9px; right:8px;
-            width:22px; height:22px; border-radius:50%; flex-shrink:0;
+            position:relative; grid-column:-2 / -1; grid-row:1;
+            width:24px; height:24px; padding:0; border-radius:50%;
             border:none; background:transparent; color:var(--text-secondary);
             font-size:15px; line-height:1; cursor:pointer;
             display:flex; align-items:center; justify-content:center;
             transition:background .15s, color .15s;
         }
+        .cr-remove::after{ content:""; position:absolute; top:-9px; right:-10px; bottom:-9px; left:-5px; }   /* easier to tap */
         .cr-remove:hover{ background:rgba(255,107,107,.15); color:var(--lme-danger, #ff6b6b); }
 
-        .add-rate-btn{ background:none;border:1px dashed var(--border-color);color:var(--text-secondary);border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;width:100%;margin-top:4px;transition:border-color .18s,color .18s; }
+        .add-rate-btn{ background:none;border:1px dashed var(--border-color);color:var(--text-secondary);border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;width:100%;min-height:38px;margin-top:12px;transition:border-color .18s,color .18s; }
         .add-rate-btn:hover{ border-color:var(--lme-border-strong, #888);color:var(--text-primary); }
         .empty-state{ color:var(--text-secondary);font-size:13px;text-align:center;padding:14px 0; }
 
@@ -115,7 +119,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 
     <!-- Export / Import cover BOTH lists: one .txt with a "# time" block and a "# data" block -->
     <div class="d-flex align-items-center justify-content-end gap-2 mb-2">
-        <span class="field-hint me-auto" style="margin-top:0;">Export / Import include the time and the data rates.</span>
+        <span class="field-hint me-auto" style="margin-top:0;">Time and data rates in one file:</span>
         <button class="btn btn-sm btn-outline-secondary" onclick="exportRates()">Export</button>
         <button class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('rates-import-file-input').click()">Import</button>
         <input type="file" id="rates-import-file-input" accept=".txt" style="display:none;" onchange="handleImportRatesFile(this)">
@@ -134,16 +138,8 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
     <!-- ═══ Time rates ═══ -->
     <div class="rate-panel" id="panel-time" role="tabpanel" aria-labelledby="tab-time">
     <div class="card">
-        <div class="card-header">Time Rates</div>
         <div class="card-body">
-            <div class="field-hint mb-2">
-                Peso amounts and the time each one buys. Customers see these exact rates in the
-                WiFi Rates list on the login page once at least one rate is added below.
-                Each rate can also have a validity/expiry — leave it blank for no expiry.
-                If a customer pauses their time and doesn't come back before the validity
-                deadline, that rate's unused time is forfeited (any no-expiry time they still
-                have is never affected).
-            </div>
+            <div class="field-hint mt-0 mb-1">What each amount buys. <b>Valid</b> is how long a customer who paused can come back for the unused time. Empty means no limit.</div>
             <div id="coin-rate-rows"></div>
             <div id="coin-rate-empty" class="empty-state" style="display:none;">No time rates configured — add one below.</div>
             <button class="add-rate-btn" onclick="addRateRow()">+ Add Time Rate</button>
@@ -161,18 +157,8 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
     <!-- ═══ Data rates ═══ -->
     <div class="rate-panel" id="panel-data" role="tabpanel" aria-labelledby="tab-data" hidden>
     <div class="card">
-        <div class="card-header">Data Rates</div>
         <div class="card-body">
-            <div class="field-hint mb-2">
-                Peso amounts and the amount of data each one buys, in MB or GB (1 GB = 1,000 MB;
-                a GB amount may have up to three decimals). Customers can buy data once at least one
-                data rate is added below.
-                Each rate can also have a validity window — leave it blank for no limit. The window
-                applies to a <b>frozen</b> data balance (one that is not in use): it keeps running while
-                the customer is online on time, and data not yet used when the window lapses is
-                forfeited (any no-expiry data they still have is never affected). Time with the router
-                off does not count against the window.
-            </div>
+            <div class="field-hint mt-0 mb-1">What each amount buys (1 GB = 1,000 MB). <b>Valid</b> is how long data that is not in use is kept, also while the customer is online on time. Empty means no limit.</div>
             <div id="data-rate-rows"></div>
             <div id="data-rate-empty" class="empty-state" style="display:none;">No data rates configured — add one below.</div>
             <button class="add-rate-btn" onclick="addDataRow()">+ Add Data Rate</button>
@@ -214,28 +200,9 @@ toastr.options = {positionClass:'toast-bottom-right',timeOut:3000,progressBar:tr
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 
-/* ── Shared: minutes <-> d/h/m, byte text ── */
+/* ── Shared: minutes <-> d/h/m ── */
 function minsToDHM(t){ t=parseInt(t)||0; return{d:Math.floor(t/1440),h:Math.floor((t%1440)/60),m:t%60}; }
 function dhmToMins(d,h,m){ return(parseInt(d)||0)*1440+(parseInt(h)||0)*60+(parseInt(m)||0); }
-function fmtDuration(t){
-    if(!t||t<=0) return '';
-    var d=Math.floor(t/1440),h=Math.floor((t%1440)/60),m=t%60,parts=[];
-    if(d) parts.push(d+'d');
-    if(h) parts.push(h+'h');
-    if(m) parts.push(m+'m');
-    return parts.length?'= '+parts.join(' '):'';
-}
-/* One byte-text rule for the portal, the admin pages and the Telegram text (spec 4.1.3, D-7): decimal
-   units, always rounded DOWN, so a page never promises more than there is. */
-function fmtBytes(n){
-    n=Number(n)||0;
-    if(n<=0) return '0 MB';
-    if(n<1000) return '<1 KB';
-    if(n<1000000) return Math.floor(n/1000)+' KB';
-    if(n<1000000000) return Math.floor(n/1000000)+' MB';
-    var g=Math.floor(n/100000000)/10;
-    return (g===Math.floor(g)?String(g):g.toFixed(1))+' GB';
-}
 function toggleEmptyState(){
     document.getElementById('coin-rate-empty').style.display = document.getElementById('coin-rate-rows').children.length ? 'none' : 'block';
     document.getElementById('data-rate-empty').style.display = document.getElementById('data-rate-rows').children.length ? 'none' : 'block';
@@ -244,16 +211,16 @@ function dhmFields(cls,v,label,title){
     var x=minsToDHM(v), up='updateRateSummary(this.closest(\'.coin-rate-entry\'))';
     return '<div class="cr-duration">'
         +(label?'<span class="cr-valid-label" title="'+title+'">'+label+'</span>':'')
-        +'<div class="cr-dur-field"><input type="number" class="'+cls+'days" placeholder="0" value="'+(x.d||'')+'" min="0" oninput="'+up+'"><span>d</span></div>'
-        +'<div class="cr-dur-field"><input type="number" class="'+cls+'hours" placeholder="0" value="'+(x.h||'')+'" min="0" max="23" oninput="'+up+'"><span>h</span></div>'
-        +'<div class="cr-dur-field"><input type="number" class="'+cls+'mins" placeholder="0" value="'+(x.m||'')+'" min="0" max="59" oninput="'+up+'"><span>m</span></div>'
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'days" aria-label="'+(label?'Valid, ':'')+'days" placeholder="0" value="'+(x.d||'')+'" min="0" oninput="'+up+'"><span>d</span></div>'
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'hours" aria-label="'+(label?'Valid, ':'')+'hours" placeholder="0" value="'+(x.h||'')+'" min="0" max="23" oninput="'+up+'"><span>h</span></div>'
+        +'<div class="cr-dur-field"><input type="number" class="'+cls+'mins" aria-label="'+(label?'Valid, ':'')+'minutes" placeholder="0" value="'+(x.m||'')+'" min="0" max="59" oninput="'+up+'"><span>m</span></div>'
         +'</div>';
 }
 function pesoField(peso){
     return '<div class="cr-peso-wrap"><span class="cr-peso-sign lme-cur">'+LME_CUR+'</span>'
-        +'<input type="number" class="cr-peso" placeholder="0" value="'+(peso||'')+'" min="1"></div>';
+        +'<input type="number" class="cr-peso" aria-label="Price" placeholder="0" value="'+(peso||'')+'" min="1"></div>';
 }
-function removeBtn(){ return '<button type="button" class="cr-remove" title="Remove rate" onclick="this.closest(\'.coin-rate-entry\').remove();toggleEmptyState();">&times;</button>'; }
+function removeBtn(){ return '<button type="button" class="cr-remove" title="Remove rate" aria-label="Remove rate" onclick="this.closest(\'.coin-rate-entry\').remove();toggleEmptyState();">&times;</button>'; }
 function entryValidity(entry){
     return dhmToMins(entry.querySelector('.cr-vdays').value,entry.querySelector('.cr-vhours').value,entry.querySelector('.cr-vmins').value);
 }
@@ -273,25 +240,14 @@ function readDataAmount(entry){
 }
 
 /* ── Time rate rows (tokens "PESO:MINUTES:VALIDITY_MIN", 0 = no expiry) ── */
-function updateRateSummary(entry){
-    if(entry.classList.contains('data-rate-entry')){ updateDataSummary(entry); return; }
-    var total=dhmToMins(
-        entry.querySelector('.cr-days').value,
-        entry.querySelector('.cr-hours').value,
-        entry.querySelector('.cr-mins').value);
-    var validity=entryValidity(entry);
-    var parts=[];
-    var timeStr=fmtDuration(total);
-    if(timeStr) parts.push(timeStr);
-    parts.push(validity>0 ? ('valid '+fmtDuration(validity).replace(/^= /,'')) : 'no expiry');
-    entry.querySelector('.rate-summary').textContent=parts.join(' • ');
-}
+// The line under a rate is only there when something is wrong with its amount
+function updateRateSummary(entry){ if(entry.classList.contains('data-rate-entry')) updateDataSummary(entry); }
 function addRateRow(peso,mins,validity){
     var wrap=document.getElementById('coin-rate-rows');
     var entry=document.createElement('div');
     entry.className='coin-rate-entry';
     entry.innerHTML=removeBtn()+pesoField(peso)+dhmFields('cr-',mins,'','')
-        +dhmFields('cr-v',validity,'Valid:','Blank = never expires')
+        +dhmFields('cr-v',validity,'Valid','Blank = never expires')
         +'<div class="rate-summary"></div>';
     wrap.appendChild(entry);
     updateRateSummary(entry);
@@ -324,11 +280,7 @@ function collectRates(){
 
 /* ── Data rate rows: tokens "PESO:MB:VALIDITY_MIN" (whole MB; 0 = no window) ── */
 function updateDataSummary(entry){
-    var r=readDataAmount(entry), validity=entryValidity(entry), parts=[];
-    if(r.mb) parts.push('= '+fmtBytes(r.mb*1000000));
-    else if(r.err) parts.push(r.err);
-    parts.push(validity>0 ? ('valid '+fmtDuration(validity).replace(/^= /,'')) : 'no expiry');
-    entry.querySelector('.rate-summary').textContent=parts.join(' • ');
+    entry.querySelector('.rate-summary').textContent=readDataAmount(entry).err||'';
 }
 function addDataRow(peso,mb,validity){
     var wrap=document.getElementById('data-rate-rows');
@@ -337,12 +289,12 @@ function addDataRow(peso,mb,validity){
     var entry=document.createElement('div');
     entry.className='coin-rate-entry data-rate-entry';
     entry.innerHTML=removeBtn()+pesoField(peso)
-        +'<div class="cr-duration"><div class="cr-dur-field" style="min-width:88px;">'
-        +  '<input type="number" class="dr-amt" placeholder="0" value="'+shown+'" min="0" step="any" style="width:64px;" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
-        +  '<select class="dr-unit" style="background:transparent;border:none;color:var(--text-secondary);font-size:11px;" onchange="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
+        +'<div class="cr-duration"><div class="cr-dur-field cr-wide">'
+        +  '<input type="number" class="dr-amt" placeholder="0" value="'+shown+'" min="0" step="any" aria-label="Amount of data" oninput="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
+        +  '<select class="dr-unit" aria-label="Unit" style="background:transparent;border:none;color:var(--text-secondary);font-size:13px;height:32px;" onchange="updateRateSummary(this.closest(\'.coin-rate-entry\'))">'
         +    '<option value="MB"'+(unit==='MB'?' selected':'')+'>MB</option><option value="GB"'+(unit==='GB'?' selected':'')+'>GB</option></select>'
         +'</div></div>'
-        +dhmFields('cr-v',validity,'Valid:','Blank = no limit')
+        +dhmFields('cr-v',validity,'Valid','Blank = no limit')
         +'<div class="rate-summary"></div>';
     wrap.appendChild(entry);
     updateDataSummary(entry);
