@@ -36,11 +36,9 @@ fi
 LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n')
 NOW=$(date +%s)
 
-# Guard: empty file means a concurrent write is in progress or file is corrupt
-if [ -z "$LAST" ]; then
-    printf "anonymous"
-    exit 0
-fi
+# Empty file: another request is writing it right now, so the session is in use
+[ -z "$LAST" ] && LAST=$NOW
+[ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
 
 if [ $((NOW - LAST)) -le $SESSION_TIMEOUT ]; then
     # Atomic write — mv is a single rename() syscall, no truncation window

@@ -37,6 +37,7 @@ if [ -z "$LAST" ]; then
     LAST=$NOW
 fi
 
+[ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
 if [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ]; then
     rm -f "$SESSION_FILE"
     printf "Status: 302 Found\r\n"

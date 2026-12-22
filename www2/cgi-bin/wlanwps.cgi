@@ -29,13 +29,17 @@ fi
 
 LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n')
 NOW=$(date +%s)
+# empty: another request is writing the file right now
+[ -z "$LAST" ] && LAST=$NOW
+[ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
 if [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ]; then
     rm -f "$SESSION_FILE"
     printf "Status: 302 Found\r\n"
     printf "Location: /login.html\r\n\r\n"
     exit 0
 fi
-echo "$NOW" > "$SESSION_FILE"
+# in one step (mv): "> file" empties it first, and a login check that read it at that moment ended the session
+_STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX) && echo "$NOW" > "$_STMP" && busybox mv "$_STMP" "$SESSION_FILE"
 
 # wlanwps.cgi — WLAN > WPS page backend
 #

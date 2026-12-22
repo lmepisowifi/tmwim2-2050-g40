@@ -178,10 +178,13 @@
 (function () {
     // ----------------------------------------------------------------
     // Auth — runs on every page that loads this file
+    // Only the clear answer "anonymous" leads to the login page: a busy router can also give an empty answer or an error page.
+    // The CGIs check the login themselves, so the page shows nothing without one.
     // ----------------------------------------------------------------
     fetch('/cgi-bin/check_auth.cgi')
         .then(r => r.text())
-        .then(s => { if (s.trim() !== 'authenticated') window.location.href = '/login.html'; });
+        .then(s => { if (s.trim() === 'anonymous') window.location.href = '/login.html'; })
+        .catch(function () {});
 
     window.logout = function () { window.location.href = '/cgi-bin/logout.cgi'; };
 
@@ -189,7 +192,7 @@
 setInterval(function () {
     fetch('/cgi-bin/check_auth.cgi', { cache: 'no-store', keepalive: true })
         .then(r => r.text())
-        .then(s => { if (s.trim() !== 'authenticated') window.location.href = '/login.html'; })
+        .then(s => { if (s.trim() === 'anonymous') window.location.href = '/login.html'; })
         .catch(function () {}); // ignore network errors silently
 }, 1 * 60 * 1000); // 1 minute * 60 seconds * 1000 milliseconds
 

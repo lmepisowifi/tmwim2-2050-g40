@@ -91,6 +91,7 @@ if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$
         [ -f "$f" ] || continue
         LAST=$(cat "$f" 2>/dev/null | busybox tr -d '\r\n')
         [ -z "$LAST" ] && rm -f "$f" && continue
+        [ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
         [ $((NOW - LAST)) -gt 600 ] && rm -f "$f"
     done
 

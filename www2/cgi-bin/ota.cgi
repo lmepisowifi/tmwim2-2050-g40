@@ -29,6 +29,7 @@ _deny() { printf "Status: 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\nun
 [ -f "$SESSION_FILE" ] || _deny
 LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n'); NOW=$(date +%s)
 [ -z "$LAST" ] && LAST=$NOW
+[ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
 [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ] && { rm -f "$SESSION_FILE"; _deny; }
 # refresh session (atomic)
 _T=$(mktemp /tmp/sessions/.tmp.XXXXXX); echo "$NOW" > "$_T"; busybox mv "$_T" "$SESSION_FILE"

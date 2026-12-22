@@ -32,6 +32,9 @@ fi
 _LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n')
 _NOW=$(date +%s)
 case "$_LAST" in "") _LAST=$_NOW ;; *[!0-9]*) _LAST=0 ;; esac
+LAST=$_LAST; NOW=$_NOW
+[ "${LAST:-0}" -lt 1000000000 ] 2>/dev/null && [ -f /lmepisowifi/www2/sh/session_clock.sh ] && . /lmepisowifi/www2/sh/session_clock.sh
+_LAST=$LAST
 if [ $((_NOW - _LAST)) -gt $SESSION_TIMEOUT ]; then
     rm -f "$SESSION_FILE"
     printf "Status: 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nForbidden"
