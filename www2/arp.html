@@ -38,7 +38,17 @@
         .net-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
         .net-toolbar .btn { white-space:nowrap; }
         #count { font-size:13px; color:var(--text-secondary); }
-        @media (max-width:576px) { .net-toolbar #count { flex:1 1 100%; text-align:left; } }
+        #dev { width:auto; padding-right:34px !important; }    /* room for the arrow */
+        @media (max-width:576px) {
+            .net-toolbar #count { flex:1 1 100%; text-align:left; }
+            .card-body.p-0 { padding:0 0 6px !important; }
+            .net-table th, .net-table td { padding-left:7px; padding-right:7px; }
+            .net-table { font-size:12px; }
+            .net-table th { letter-spacing:.02em; }
+            .net-table code { font-size:11px; }
+            .net-table td:nth-child(3) { white-space:normal; }
+            .status-pill { padding:2px 6px; }
+        }
     </style>
 </head>
 <body>
@@ -48,7 +58,7 @@
 
     <div class="net-toolbar">
         <span id="count"></span>
-        <select id="dev" class="form-select form-select-sm" style="width:auto;" aria-label="Interface" onchange="render()"><option value="">All interfaces</option></select>
+        <select id="dev" class="form-select form-select-sm" aria-label="Interface" onchange="render()"><option value="">All interfaces</option></select>
         <button class="btn btn-sm btn-outline-secondary" onclick="refresh(true)">Refresh</button>
     </div>
 

@@ -38,7 +38,15 @@
         .net-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
         .net-toolbar .btn { white-space:nowrap; }
         #count { font-size:13px; color:var(--text-secondary); }
-        @media (max-width:576px) { .net-toolbar #count { flex:1 1 100%; text-align:left; } }
+        @media (max-width:576px) {
+            .net-toolbar #count { flex:1 1 100%; text-align:left; }
+            .card-body.p-0 { padding:0 0 6px !important; }
+            .net-table th, .net-table td { padding-left:7px; padding-right:7px; }
+            .net-table { font-size:12px; }
+            .net-table th { letter-spacing:.02em; }
+            .net-table code { font-size:11px; }
+            .status-pill { padding:2px 6px; }
+        }
     </style>
 </head>
 <body>
