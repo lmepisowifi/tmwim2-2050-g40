@@ -19,33 +19,45 @@
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
-        .net-table { width:100%; border-collapse:collapse; font-size:13px; }
-        .net-table th {
-            color:var(--text-secondary); font-size:11px; text-transform:uppercase; white-space:nowrap;
-            letter-spacing:.06em; padding:6px 12px; border-bottom:1px solid var(--border-color); text-align:left;
-        }
-        .net-table td { padding:8px 12px; border-bottom:1px solid var(--lme-tint-1, rgba(255,255,255,.04)); vertical-align:middle; white-space:nowrap; }
-        .net-table td.name { white-space:normal; overflow-wrap:anywhere; min-width:110px; }
-        .net-table tr:last-child td { border-bottom:none; }
-        .net-table tr:hover td { background:var(--bg-surface-hover); }
+        /* The card list of the hotspot's Sessions page: one block per device, so nothing is off-screen on a phone */
         .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
-        .intro { font-size:12px; color:var(--text-secondary); margin:10px 12px 0; }
         code { color:var(--text-soft, #ccc); font-size:12px; }
-        .status-pill { display:inline-block; padding:2px 9px; border-radius:3px; font-size:11px; font-weight:700; }
+        .status-pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
         .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
         .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
-        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.07)); color:var(--text-secondary); }
-        .net-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
-        .net-toolbar .btn { white-space:nowrap; }
-        #count { font-size:13px; color:var(--text-secondary); }
-        @media (max-width:576px) {
-            .net-toolbar #count { flex:1 1 100%; text-align:left; }
-            .card-body.p-0 { padding:0 0 6px !important; }
-            .net-table th, .net-table td { padding-left:7px; padding-right:7px; }
-            .net-table { font-size:12px; }
-            .net-table th { letter-spacing:.02em; }
-            .net-table code { font-size:11px; }
-            .status-pill { padding:2px 6px; }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+        .sess-search { margin-bottom:12px; }
+        .sess-search .form-control { min-height:44px; }
+        /* style.css gives .card-header a fixed height and .form-select its height and padding with !important, hence the !important here */
+        .sess-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; height:auto !important; min-height:38px; padding:3px 14px 2px !important; }
+        .sess-title { display:flex; align-items:center; gap:8px; flex:1 1 auto; min-width:0; }
+        .sess-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .sess-round {
+            position:relative; flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--border-color); background:transparent;
+            color:var(--text-primary); display:inline-flex; align-items:center; justify-content:center; cursor:pointer;
+        }
+        .sess-round::after { content:""; position:absolute; top:-7px; right:-7px; bottom:-7px; left:-7px; }   /* 32 px to look at, 44 px to tap */
+        .sess-round:hover { background:var(--bg-surface-hover); }
+        .sess-round:focus-visible { outline:2px solid var(--focus-ring-color, var(--accent-color, #fff)); outline-offset:2px; }
+        .sess-filter { flex:none; display:flex; align-items:center; gap:6px; font-size:13px; margin:0; font-weight:400; white-space:nowrap; }
+        .sess-filter select { height:32px !important; min-height:0; width:auto; max-width:46vw; padding:0 30px 0 10px !important; text-overflow:ellipsis; }
+        @media (max-width:480px) { .sess-head { padding-left:10px !important; padding-right:10px !important; gap:6px; } .sess-filter-lbl { display:none; } }
+        .sess-card { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .sess-card:last-child { border-bottom:none; }
+        .sess-card[hidden], .sc-info [hidden] { display:none; }
+        .sc-info { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+        .sc-info code { font-size:13px; }
+        .sc-v { white-space:nowrap; }
+        .sc-lbl, .sc-ip { color:var(--text-secondary); }
+        .sc-name { font-weight:700; }
+        .sc-ip { font-size:12px; line-height:1.4; }
+        .sc-side { flex:none; }
+        .intro { font-size:12px; color:var(--text-secondary); margin:10px 2px 0; }
+        @media (max-width:400px) {
+            .sess-card { padding:10px; gap:6px; }
+            .sc-info { font-size:13px; }
+            .sc-info code { font-size:12px; }
+            .status-pill { padding:4px 8px; font-size:11px; }
         }
     </style>
 </head>
@@ -54,25 +66,26 @@
 
 <div class="container mt-4" style="max-width:960px;">
 
-    <div class="net-toolbar">
-        <span id="count"></span>
-        <button class="btn btn-sm btn-outline-secondary" onclick="refresh(true)">Refresh</button>
+    <div class="sess-search">
+        <input type="search" id="search" class="form-control" placeholder="Name/MAC/IP Search..." aria-label="Name/MAC/IP Search" autocomplete="off" oninput="applyView()">
     </div>
 
     <div class="card">
-        <div class="card-header">DHCP Leases</div>
-        <div class="card-body p-0">
-            <p class="intro">Devices that got their address from this router's LAN. Hotspot customers are on Hotspot &rsaquo; DHCP Leases.
-                After a restart of the DHCP service, a device is listed again when it reconnects or renews its address.</p>
-            <div style="overflow-x:auto; min-height:80px;" id="wrap">
-                <div class="empty-state" id="empty">Loading…</div>
-                <table class="net-table" id="table" style="display:none;">
-                    <thead><tr><th>Device name</th><th>IP</th><th>MAC</th><th>Connection</th><th>Time left</th><th>Status</th></tr></thead>
-                    <tbody id="tbody"></tbody>
-                </table>
+        <div class="card-header sess-head">
+            <div class="sess-title">
+                <span class="sess-title-text">DHCP Leases<span id="count"></span></span>
+                <button type="button" class="sess-round" onclick="refresh(true)" aria-label="Refresh" title="Refresh">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 1.8v2.9h-2.9"/></svg>
+                </button>
             </div>
         </div>
+        <div class="card-body p-0">
+            <div class="empty-state" id="empty">Loading…</div>
+            <div id="list" hidden></div>
+        </div>
     </div>
+    <p class="intro">Devices that got their address from this router's LAN. Hotspot customers are on Hotspot &rsaquo; DHCP Leases.
+        After a restart of the DHCP service, a device is listed again when it reconnects or renews its address.</p>
 
 </div>
 
@@ -83,41 +96,51 @@
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
 
 function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
-function setPill(td, cls, text, title){
-    var p = td.firstElementChild;
-    if (!p){ p = document.createElement('span'); td.appendChild(p); }
+function setPill(p, cls, text, title){
     if (p.className !== 'status-pill ' + cls) p.className = 'status-pill ' + cls;
     setText(p, text);
     if (p.title !== (title || '')) p.title = title || '';
 }
-// Brings the rows in line with the list. Rows that stay are kept and only changed where something is different, so the
-// scroll position and a selected text stay as they are.
-function syncRows(list, key, cells, fill){
-    var tbody = document.getElementById('tbody'), at = tbody.firstElementChild, have = {}, keep = {};
+// Brings the cards in line with the list. Cards that stay are kept and only changed where something is different, so the scroll
+// position and a selected text stay as they are. fill() returns the text that the search looks in.
+function syncCards(list, key, inner, fill){
+    var box = document.getElementById('list'), at = box.firstElementChild, have = {}, keep = {};
     list.forEach(function(x){ keep[key(x)] = true; });
-    Array.prototype.slice.call(tbody.children).forEach(function(tr){
-        if (keep[tr.dataset.key]) { have[tr.dataset.key] = tr; return; }
-        if (tr === at) at = tr.nextElementSibling;
-        tbody.removeChild(tr);
+    Array.prototype.slice.call(box.children).forEach(function(c){
+        if (keep[c.dataset.key]) { have[c.dataset.key] = c; return; }
+        if (c === at) at = c.nextElementSibling;
+        box.removeChild(c);
     });
     list.forEach(function(x){
-        var tr = have[key(x)];
-        if (!tr){
-            tr = document.createElement('tr'); tr.dataset.key = key(x); tr.innerHTML = cells;
-            have[key(x)] = tr;
+        var c = have[key(x)];
+        if (!c){
+            c = document.createElement('div'); c.className = 'sess-card'; c.dataset.key = key(x);
+            c.innerHTML = '<div class="sc-info">' + inner + '</div><div class="sc-side"><span class="sc-pill"></span></div>';
+            c.pill = c.querySelector('.sc-pill'); have[key(x)] = c;
         }
-        if (tr === at) at = at.nextElementSibling;
-        else tbody.insertBefore(tr, at);
-        fill(tr, x);
+        if (c === at) at = at.nextElementSibling;
+        else box.insertBefore(c, at);
+        c.find = fill(c, x).toLowerCase();
     });
 }
 function ipNum(ip){ return ip.split('.').reduce(function(a, b){ return a * 256 + (+b); }, 0); }
-var _seq = 0, _loaded = false;
-function message(t){
-    document.getElementById('empty').textContent = t; document.getElementById('empty').style.display = 'block';
-    document.getElementById('table').style.display = 'none';
+var _seq = 0, _loaded = false, _note = 'Loading…';    // _note: what is shown when there is nothing to list
+// Search and filter: hides cards and sets the number in the title, "(3)" or "(1 of 3)"
+function applyView(){
+    var q = document.getElementById('search').value.trim().toLowerCase(), sel = document.getElementById('dev'), dev = sel ? sel.value : '';
+    var cards = document.getElementById('list').children, n = 0, i;
+    var plain = q.replace(/[^0-9a-f]/g, ''), mac = /^[0-9a-f]{2}([:-]?[0-9a-f]{1,2})+$/.test(q) ? plain : '';    // a MAC without colons is found too
+    for (i = 0; i < cards.length; i++){
+        var c = cards[i], show = (!dev || c.dataset.dev === dev) && (!q || c.find.indexOf(q) >= 0 || (mac !== '' && c.find.replace(/:/g, '').indexOf(mac) >= 0));
+        if (c.hidden === show) c.hidden = !show;
+        if (show) n++;
+    }
+    setText(document.getElementById('count'), !cards.length ? '' : n === cards.length ? ' (' + n + ')' : ' (' + n + ' of ' + cards.length + ')');
+    var empty = document.getElementById('empty');
+    setText(empty, cards.length ? 'No device matches' : _note);
+    empty.style.display = n ? 'none' : 'block';
+    document.getElementById('list').hidden = !n;
 }
-function showTable(){ document.getElementById('empty').style.display = 'none'; document.getElementById('table').style.display = 'table'; }
 // use(d) shows the answer. When a refresh fails, the last list stays.
 function load(action, manual, use){
     var seq = ++_seq;    // an older answer that arrives late must not overwrite a newer one
@@ -126,11 +149,11 @@ function load(action, manual, use){
         .then(function(d){
             if (seq !== _seq) return;
             if (!d.ok) throw new Error('not ok');
-            use(d); _loaded = true;
+            use(d); _loaded = true; applyView();
         })
         .catch(function(){
             if (seq !== _seq) return;
-            if (!_loaded) message('Failed to load the list');
+            if (!_loaded) { _note = 'Failed to load the list'; applyView(); }
             else if (manual === true) toastr.error('Failed to load the list');
         });
 }
@@ -150,34 +173,32 @@ function refresh(manual){
     load('lan_leases', manual, function(d){
         _leases = (d.leases || []).sort(function(a, b){ return ipNum(a.ip) - ipNum(b.ip); });
         _at = Date.now();
-        var n = _leases.length, off = { 0:'The DHCP service is disabled', 1:'DHCP Relay is on: another server gives the addresses',
+        var off = { 0:'The DHCP service is disabled', 1:'DHCP Relay is on: another server gives the addresses',
             3:'DHCP Client is on: your main router gives the addresses' }[d.mode];
-        setText(document.getElementById('count'), n ? n + ' lease' + (n > 1 ? 's' : '') : '');
-        syncRows(_leases, function(l){ return l.mac + ' ' + l.ip; },
-            '<td class="name"></td><td><code></code></td><td><code></code></td><td></td><td></td><td></td>',
-            function(tr, l){
-                setText(tr.cells[0], l.name || '—');
-                setText(tr.cells[1].firstElementChild, l.ip);
-                setText(tr.cells[2].firstElementChild, l.mac);
-                setText(tr.cells[3], l.wifi ? 'WiFi' : 'Cable');
+        _note = off ? off + '. You can change this on LAN \u203a LAN Settings.' : !d.running ? 'The DHCP server is not running'
+            : !d.supported ? "The lease list of this firmware's DHCP server has an unknown format" : 'No DHCP leases yet';
+        syncCards(_leases, function(l){ return l.mac + ' ' + l.ip; },
+            '<div class="sc-name"></div><div><span class="sc-lbl">MAC:</span> <code class="sc-v sc-mac"></code></div>' +
+            '<div class="sc-ip"></div><div><span class="sc-lbl">Time left:</span> <strong class="sc-v sc-time"></strong></div>',
+            function(c, l){
+                var name = c.querySelector('.sc-name');
+                setText(name, l.name); name.hidden = !l.name;
+                setText(c.querySelector('.sc-mac'), l.mac);
+                setText(c.querySelector('.sc-ip'), l.ip + ' \u00b7 ' + (l.wifi ? 'WiFi' : 'Cable'));
+                return l.name + ' ' + l.mac + ' ' + l.ip;
             });
         tick();
-        if (off) message(off + '. You can change this on LAN \u203a LAN Settings.');
-        else if (!d.running) message('The DHCP server is not running');
-        else if (!d.supported) message("The lease list of this firmware's DHCP server has an unknown format");
-        else if (!n) message('No DHCP leases yet');
-        else showTable();
     });
 }
 
 // Every second: count down from the last answer, without asking the router
 function tick(){
-    var gone = Math.floor((Date.now() - _at) / 1000), rows = document.getElementById('tbody').children;
+    var gone = Math.floor((Date.now() - _at) / 1000), cards = document.getElementById('list').children;
     _leases.forEach(function(l, i){
-        var tr = rows[i], left = l.remaining - gone, end = l.remaining >= 0 && left <= 0;
-        if (!tr) return;
-        setText(tr.cells[4], l.remaining < 0 ? 'No limit' : end ? '—' : fmtTime(left));
-        setPill(tr.cells[5], end ? 'bad' : 'ok', end ? 'Expired' : 'Active');
+        var c = cards[i], left = l.remaining - gone, end = l.remaining >= 0 && left <= 0;
+        if (!c) return;
+        setText(c.querySelector('.sc-time'), l.remaining < 0 ? 'No limit' : end ? '—' : fmtTime(left));
+        setPill(c.pill, end ? 'bad' : 'ok', end ? 'Expired' : 'Active');
     });
 }
 
