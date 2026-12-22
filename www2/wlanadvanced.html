@@ -57,6 +57,12 @@
             border-bottom: 1px solid var(--border-color, rgba(255,255,255,0.1));
         }
         .setting-row:last-of-type { border-bottom: none; }
+        /* text with a select next to it: on a phone the select goes under the text, at full width */
+        @media (max-width: 576px) {
+            .setting-stack { flex-direction: column; align-items: stretch !important; gap: 8px; }
+            .setting-stack > div { margin-right: 0 !important; }
+            .setting-stack > .form-select { max-width: none !important; }
+        }
         .setting-label  { font-size: 14px; font-weight: 500; line-height: 1.3; }
         .setting-desc   { font-size: 11px; color: var(--text-secondary, #888); margin-top: 1px; }
 
@@ -193,7 +199,7 @@
                 <span class="mode-badge ap">both radios</span>
             </div>
             <div class="card-body pb-2">
-                <div class="setting-row" style="align-items:flex-start;">
+                <div class="setting-row setting-stack" style="align-items:flex-start;">
                     <div style="flex:1; margin-right:8px;">
                         <div class="setting-label">Preferred band</div>
                         <div class="setting-desc">Nudges dual-band clients toward one radio. Global — applies to 2.4 GHz and 5 GHz together. Applying restarts both radios, and only if the setting changed.</div>
@@ -255,10 +261,10 @@
                 <span class="mode-badge ap">both radios</span>
             </div>
             <div class="card-body pb-2">
-                <div class="setting-row" style="align-items:flex-start;">
+                <div class="setting-row setting-stack" style="align-items:flex-start;">
                     <div style="flex:1; margin-right:8px;">
                         <div class="setting-label">Domain</div>
-                        <div class="setting-desc">Sets the allowed channels and TX power limits for 2.4 GHz and 5 GHz together. Pick the domain that matches where this router is used. Applying restarts only the radio(s) whose domain changes.</div>
+                        <div class="setting-desc">The allowed channels and TX power of both radios. Choose the one for the place where the router is used. Only a radio whose domain changes restarts.</div>
                     </div>
                     <select id="regdomain-sel" class="form-select form-select-sm" style="max-width:190px;">
                         <option value="" disabled hidden>Unknown</option>
