@@ -1598,14 +1598,13 @@ restore_fw_sessions() {
 
 setup_whitelist() {
     [ -f "$WHITELIST_FILE" ] || return
-    while read -r rawmac; do
-        [ -z "$rawmac" ] && continue
-        case "$rawmac" in \#*) continue ;; esac
-        local mac
-        mac=$(format_mac "$rawmac")
+    local mac
+    # Every MAC once, however often and in whatever form it is in the file. setup_firewall has just emptied the chains.
+    $BB awk '{ gsub(/[: \t\r-]/, ""); m = tolower($0); if (length(m) == 12 && m !~ /[^0-9a-f]/ && !(m in s)) { s[m] = 1; print m } }' "$WHITELIST_FILE" | while read -r mac; do
+        mac=$(format_mac "$mac")
         iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
         iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
-    done < "$WHITELIST_FILE"
+    done
 }
 
 ip_to_cid() {

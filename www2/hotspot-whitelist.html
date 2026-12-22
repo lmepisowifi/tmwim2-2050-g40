@@ -57,7 +57,7 @@
                            placeholder="e.g. aa:bb:cc:dd:ee:ff or aabbccddeeff"
                            maxlength="17" autocomplete="off">
                 </div>
-                <button class="btn btn-primary" onclick="addWhitelist()">Add</button>
+                <button class="btn btn-primary" id="wl-add-btn" onclick="addWhitelist()">Add</button>
             </div>
             <div class="field-hint mt-2">
                 Whitelisted MACs bypass the captive portal entirely and are immediately allowed through
@@ -117,16 +117,20 @@ function loadWhitelist(){
 }
 
 function addWhitelist(){
+    var btn = document.getElementById('wl-add-btn');
+    if (btn.disabled) return;
     var raw = document.getElementById('wl-mac-input').value.trim();
-    var mac = raw.replace(/:/g,'').toLowerCase();
+    var mac = raw.replace(/[:\-\s]/g,'').toLowerCase();
     if (!/^[0-9a-f]{12}$/.test(mac)){ toastr.warning('Invalid MAC address'); return; }
+    btn.disabled = true;
     fetch('/cgi-bin/hotspot.cgi?action=whitelist_add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'mac='+encodeURIComponent(mac)})
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Added to whitelist'); document.getElementById('wl-mac-input').value=''; loadWhitelist(); }
-        else { toastr.error('Add failed: '+(d.error||'')); }
+        if (d.ok){ if (d.new === false) toastr.info('That device is already on the whitelist'); else toastr.success('Added to whitelist'); document.getElementById('wl-mac-input').value=''; loadWhitelist(); }
+        else { toastr.error('Add failed: '+(d.error==='session_active' ? 'this customer is online on data. Kick them on the Sessions page first.' : (d.error||''))); }
     })
-    .catch(function(){ toastr.error('Network error'); });
+    .catch(function(){ toastr.error('Network error'); })
+    .then(function(){ btn.disabled = false; });
 }
 
 function delWhitelist(mac, btn){

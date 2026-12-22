@@ -918,8 +918,10 @@ fi
 if [ "$NEED_FW_RULES" = "true" ]; then
     if [ "$DATA_ANY" = 1 ]; then
         # iptables -I does not de-duplicate and a pause removes one copy (A-27): check first
-        iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
-        iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+        # A whitelisted device has the whitelist's own copy. The session needs one more, or its end takes the whitelist's.
+        _wl=0; data_is_whitelisted "$CLIENT_MAC" && _wl=1
+        { [ "$_wl" = 0 ] && iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null; } || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+        { [ "$_wl" = 0 ] && iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null; } || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
     else
         iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
         iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null

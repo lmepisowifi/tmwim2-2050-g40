@@ -2282,6 +2282,24 @@ if echo "$QS" | $BB grep -q "action=whitelist_get"; then
     ok_json "{\"ok\":true,\"list\":${OUT}]}"
 fi
 
+# wl_rules MAC 1|0 - exactly the right number of firewall rules for a MAC that is on the whitelist (1) or not any more (0).
+# The whitelist and a running time session each have their own copy of the same rule, and whoever ends removes one copy. "iptables -I" on every
+# press of Add piled up copies, and Remove took away only one of them: the device kept its free internet. Call it with _lock held.
+wl_rules() {
+    local _wr _n _i _want=$2
+    $BB grep -qi "^$1 " "$SESSION_DATA" 2>/dev/null && _want=$(( _want + 1 ))
+    for _wr in "nat HOTSPOT RETURN" "filter HOTSPOT_FWD ACCEPT"; do
+        set -- "$1" $_wr
+        _n=$(iptables -t "$2" -S "$3" 2>/dev/null | $BB grep -ci -- "--mac-source $1 -j $4")
+        # An iptables that cannot list its rules: take all copies away and start from nothing
+        if [ "${_n:-0}" = "0" ]; then
+            _i=0; while [ "$_i" -lt 50 ] && iptables -t "$2" -C "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null; do iptables -t "$2" -D "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _i=$(( _i + 1 )); done
+        fi
+        while [ "${_n:-0}" -gt "$_want" ]; do iptables -t "$2" -D "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _n=$(( _n - 1 )); done
+        while [ "${_n:-0}" -lt "$_want" ]; do iptables -t "$2" -I "$3" 1 -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _n=$(( _n + 1 )); done
+    done
+}
+
 # ================================================================
 # POST ?action=whitelist_add  body: mac=aabbccddeeff
 # ================================================================
@@ -2289,6 +2307,7 @@ if echo "$QS" | $BB grep -q "action=whitelist_add"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
+    [ "${#MAC}" -eq 12 ] || err_json "invalid_mac"
     # A MAC that is running data has a DATA_ACTIVE_FILE row. A whitelist rule identical to its
     # session rule would make an iptables -D remove the SESSION's ACCEPT rule and its byte counter
     # (spec 2.6, E finding 3), so refuse: the admin kicks the client first.
@@ -2296,12 +2315,15 @@ if echo "$QS" | $BB grep -q "action=whitelist_add"; then
         _WL_COLON=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
         $BB grep -q "^$_WL_COLON " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && err_json "session_active"
     fi
+    # One at a time: a double click sends two requests
+    _lock
     mkdir -p "$HDATA"; touch "$WHITELIST_FILE"
-    $BB grep -qi "^${MAC}$" "$WHITELIST_FILE" || echo "$MAC" >> "$WHITELIST_FILE"
+    WL_NEW=false
+    $BB grep -qi "^${MAC}$" "$WHITELIST_FILE" || { WL_NEW=true; echo "$MAC" >> "$WHITELIST_FILE"; }
     RAW_MAC=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
-    iptables -t nat    -I HOTSPOT    1 -m mac --mac-source "$RAW_MAC" -j RETURN 2>/dev/null
-    iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$RAW_MAC" -j ACCEPT 2>/dev/null
-    ok_json "{\"ok\":true,\"mac\":\"$MAC\"}"
+    wl_rules "$RAW_MAC" 1
+    _unlock
+    ok_json "{\"ok\":true,\"mac\":\"$MAC\",\"new\":$WL_NEW}"
 fi
 
 # ================================================================
@@ -2311,6 +2333,7 @@ if echo "$QS" | $BB grep -q "action=whitelist_del"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
+    [ "${#MAC}" -eq 12 ] || err_json "invalid_mac"
     # A MAC that is running data has a DATA_ACTIVE_FILE row. A whitelist rule identical to its
     # session rule would make an iptables -D remove the SESSION's ACCEPT rule and its byte counter
     # (spec 2.6, E finding 3), so refuse: the admin kicks the client first.
@@ -2318,19 +2341,21 @@ if echo "$QS" | $BB grep -q "action=whitelist_del"; then
         _WL_COLON=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
         $BB grep -q "^$_WL_COLON " "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && err_json "session_active"
     fi
+    _lock
     if [ -f "$WHITELIST_FILE" ]; then
         WL_RC=0
         $BB grep -iv "^${MAC}$" "$WHITELIST_FILE" > /tmp/wl_del.tmp 2>/dev/null || WL_RC=$?
         if [ "$WL_RC" -gt 1 ]; then
             rm -f /tmp/wl_del.tmp 2>/dev/null
             logger -t lmehspt "whitelist.txt: refused overwrite after read error (rc=$WL_RC) - kept existing file" 2>/dev/null
+            _unlock
             err_json "read_error"
         fi
         $BB mv /tmp/wl_del.tmp "$WHITELIST_FILE"
     fi
     RAW_MAC=$(printf '%s' "$MAC" | $BB sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/')
-    iptables -t nat    -D HOTSPOT     -m mac --mac-source "$RAW_MAC" -j RETURN 2>/dev/null
-    iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$RAW_MAC" -j ACCEPT 2>/dev/null
+    wl_rules "$RAW_MAC" 0
+    _unlock
     ok_json "{\"ok\":true,\"mac\":\"$MAC\"}"
 fi
 
