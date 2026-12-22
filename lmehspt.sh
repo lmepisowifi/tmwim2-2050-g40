@@ -3227,11 +3227,25 @@ check_inactivity() {
     done
 }
 
-write_coin_config() {
+# /tmp is empty after a reboot, so coin sessions found here belong to customers who are inserting coins while the hotspot restarts (an update, a
+# module update, a new gateway). They stay: the customer goes on where they were. The .result files stay too: they say "these coins are credited
+# already"; without them a NodeMCU that repeats its report (it got no answer) was credited a second time. A NodeMCU repeats for up to 10 minutes
+# (RESULT_MAX_AGE_MS), so only older files go, and slot locks whose session is gone.
+coin_state_tidy() {
+    local _cl _cs
     mkdir -p /tmp/coin_sessions
-    rm -f /tmp/coin_sessions/*.result /tmp/coin_sessions/* \
-          /tmp/coin_lock /tmp/coin_lock_* /tmp/coin_strikes.txt \
-          /tmp/coin_queue.txt /tmp/coin_queue_*.txt 2>/dev/null
+    $BB find /tmp/coin_sessions -type f -mmin +15 2>/dev/null | while read -r _cs; do rm -f "$_cs"; done
+    rm -f /tmp/coin_lock 2>/dev/null
+    for _cl in /tmp/coin_lock_*; do
+        [ -f "$_cl" ] || continue
+        _cs=$($BB awk 'NR == 1 { print $1 }' "$_cl" 2>/dev/null)
+        { [ -n "$_cs" ] && [ -f "/tmp/coin_sessions/$_cs" ]; } || rm -f "$_cl"
+    done
+}
+
+write_coin_config() {
+    coin_state_tidy
+    rm -f /tmp/coin_strikes.txt /tmp/coin_queue.txt /tmp/coin_queue_*.txt 2>/dev/null
     # Always write coin_config.env regardless of COIN_ENABLED so hotspot.cgi
     # can read and update all vars at runtime without restarting the script.
     {

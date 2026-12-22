@@ -767,14 +767,18 @@ nm_push_unit() {
 # nm_effective_pass TBL_PFX IDX  → the Wi-Fi password the station needs
 # (empty for an open network, else the interface's WPA-PSK)
 # NOTE: encrypt=1 is WEP, which has no wpaPSK — this returns empty for it,
-# same as open. The coin-slot NodeMCU is not currently handed a WEP key at
-# all (nm_push_unit only ever carries a WPA passphrase), so a coin-slot SSID
-# switched to WEP will look "open" to the sync logic and the NodeMCU will
-# fail to associate. Not fixed here — flagging so it isn't mistaken for
-# working WEP support on the coin-slot path.
+# same as open. The coin-slot NodeMCU knows no WEP (nm_push_unit only ever
+# carries a WPA passphrase), so save_security and save_merge refuse WEP on an
+# SSID that a unit rides on (nm_any_here).
 nm_effective_pass() {
     _ee=$(mib_field "${1}.${2}.encrypt"); [ -z "$_ee" ] && _ee=0
     case "$_ee" in 0|1) printf '' ;; *) mib_field "${1}.${2}.wpaPSK" ;; esac
+}
+
+# nm_any_here BAND IDX  → 0(true) if at least one coin slot is synced with this SSID
+nm_any_here() {
+    for _nah in $(nm_unit_ids); do nm_unit_active_here "$_nah" "$1" "$2" && return 0; done
+    return 1
 }
 
 # nm_sync_iface BAND IDX NEW_SSID NEW_PASS
@@ -1060,7 +1064,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             # name + security. If the NodeMCU rides on it, hand over the new
             # credentials and wait for ACK before persisting/applying. Abort
             # the whole merge if it doesn't answer.
-            if [ "$S_ENC" = "0" ]; then NM_MPASS=""; else NM_MPASS="$S_PSK"; fi
+            case "$S_ENC" in 0|1) NM_MPASS="" ;; *) NM_MPASS="$S_PSK" ;; esac
+            if [ "$S_ENC" = "1" ] && nm_any_here 5 "$M_I5"; then
+                printf "Status: 409 Conflict\r\n"
+                printf "Content-Type: text/plain\r\n\r\n"
+                printf "The 2.4 GHz WiFi uses WEP, and a coin slot (NodeMCU) on the 5 GHz name cannot connect with WEP. Nothing was changed."
+                exit 0
+            fi
             C5_SSID=$(mib_field "WLAN_MBSSIB_TBL.${M_I5}.ssid")
             C5_PASS=$(nm_effective_pass "WLAN_MBSSIB_TBL" "$M_I5")
             if [ "$S_SSID" != "$C5_SSID" ] || [ "$NM_MPASS" != "$C5_PASS" ]; then
@@ -1085,7 +1095,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             # Copy 2.4 GHz (master) SSID + security onto the 5 GHz partner
             mib set "WLAN_MBSSIB_TBL.${M_I5}.ssid"    "$S_SSID"
             mib set "WLAN_MBSSIB_TBL.${M_I5}.encrypt" "$S_ENC"
-            if [ "$S_ENC" != "0" ]; then
+            if [ "$S_ENC" = "1" ]; then
+                # WEP: the key and its settings, whichever slot and length are in use
+                for _wf in wep wepKeyType wepDefaultKey authType wep64Key1 wep64Key2 wep64Key3 wep64Key4 wep128Key1 wep128Key2 wep128Key3 wep128Key4; do
+                    _wv=$(mib_field "WLAN1_MBSSIB_TBL.${M_I24}.$_wf")
+                    [ -n "$_wv" ] && mib set "WLAN_MBSSIB_TBL.${M_I5}.$_wf" "$_wv"
+                done
+            elif [ "$S_ENC" != "0" ]; then
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaAuth"           2
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.enable1X"          0
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.unicastCipher"     "$S_UC"
@@ -1729,6 +1745,14 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         FORM_AUTHTYPE=$(pd_int authType      0)
         FORM_WKEY_RAW=$(pd_str wepKey)
 
+        # A page from before this fix (still open in a browser) sends a WEP key together with encrypt=0, which is an OPEN network: refuse it.
+        if [ "$FORM_ENC" = "0" ] && [ -n "$FORM_WKEY_RAW" ]; then
+            printf "Status: 400 Bad Request\r\n"
+            printf "Content-Type: text/plain\r\n\r\n"
+            printf "This page is out of date. Reload it and try again."
+            exit 0
+        fi
+
         # Validate
         case "$FORM_ENC" in 0|1|2|4|6|16|20) ;; *) FORM_ENC=0 ;; esac
         case "$FORM_UC"  in 0|1|2|3)         ;; *) FORM_UC=0  ;; esac
@@ -1819,8 +1843,18 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # ── Coin-slot NodeMCU: if the passphrase/encryption of the SSID it
         #    rides on is changing, push the new credentials and wait for ACK
         #    *before* applying (nothing written yet, so we can abort cleanly).
-        if [ "${SV_ENC:-0}" = "0" ]; then NM_OLD_PASS=""; else NM_OLD_PASS="$SV_PSK"; fi
-        if [ "$FORM_ENC" = "0" ];       then NM_NEW_PASS=""; else NM_NEW_PASS="$FORM_PSK"; fi
+        case "${SV_ENC:-0}" in 0|1) NM_OLD_PASS="" ;; *) NM_OLD_PASS="$SV_PSK" ;; esac
+        case "$FORM_ENC" in 0|1) NM_NEW_PASS="" ;; *) NM_NEW_PASS="$FORM_PSK" ;; esac
+        if [ "$FORM_ENC" = "1" ]; then
+            resolve_partner "$BAND" "$IDX"
+            if nm_any_here "$BAND" "$IDX" || { [ -n "$PART_PFX" ] && nm_any_here "$PART_BAND" "$PART_IDX"; }; then
+                dbg "save_security idx=$IDX: WEP refused, a NodeMCU uses this SSID"
+                printf "Status: 409 Conflict\r\n"
+                printf "Content-Type: text/plain\r\n\r\n"
+                printf "A coin slot (NodeMCU) uses this WiFi and it cannot connect with WEP. Nothing was changed. Choose WPA2."
+                exit 0
+            fi
+        fi
         if [ "$NM_NEW_PASS" != "$NM_OLD_PASS" ]; then
             NM_CUR_SSID=$(mib_field "${TBL_PFX}.${IDX}.ssid")
             NM_FAIL=0
@@ -2051,6 +2085,14 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         FORM_WDK=$(pd_int  wepKeyIdx         0)
         FORM_AUTHTYPE=$(pd_int authType      0)
         FORM_WKEY_RAW=$(pd_str wepKey)
+
+        # A page from before this fix (still open in a browser) sends a WEP key together with encrypt=0, which is an OPEN network: refuse it.
+        if [ "$FORM_ENC" = "0" ] && [ -n "$FORM_WKEY_RAW" ]; then
+            printf "Status: 400 Bad Request\r\n"
+            printf "Content-Type: text/plain\r\n\r\n"
+            printf "This page is out of date. Reload it and try again."
+            exit 0
+        fi
 
         # Validate encryption + cipher codes (same set as save_security)
         case "$FORM_ENC" in 0|1|2|4|6|16|20) ;; *) FORM_ENC=0 ;; esac

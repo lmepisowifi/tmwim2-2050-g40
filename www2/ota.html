@@ -218,14 +218,14 @@
                     setBadge(st === 'rolledback' ? 'Rolled back' : 'Failed', 'badge-err');
                     toastr.error('Update did not complete — see the log. The device was restored.', 'Update failed');
                 } else {
-                    setBadge('Working: ' + st, 'badge-busy');
+                    setBadge(st === 'waiting' ? 'Waiting: a customer is inserting coins' : 'Working: ' + st, 'badge-busy');
                 }
             });
         }, 2000);
     }
 
     async function doUpdate() {
-        if (!(await lmeConfirm('Download and install the latest version now?\n\nThe portal and admin UI will restart briefly. If anything is wrong it rolls back automatically.', {title:'Install update', okText:'Update'}))) return;
+        if (!(await lmeConfirm('Download and install the latest version now?\n\nThe portal and admin UI will restart briefly. If a customer is inserting coins, the update waits for them (5 minutes at most). If anything is wrong it rolls back automatically.', {title:'Install update', okText:'Update'}))) return;
         document.getElementById('update-btn').disabled = true;
         setBadge('Working: starting', 'badge-busy');
         fetch('/cgi-bin/ota.cgi?action=apply', {

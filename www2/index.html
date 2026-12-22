@@ -629,9 +629,9 @@ if(d.disk_avail_mb !== undefined){
     });
 
     // WLAN encrypt code -> short label (same table as wlansecurity.html's
-    // ENC_LABELS / sitesurvey.html's mapEnc). `wep` overrides encrypt since
-    // WEP is a separate MIB toggle, not part of this bitmask.
-    var WLAN_ENC_SHORT = {0:'Open', 2:'WPA', 4:'WPA2', 6:'WPA/WPA2', 16:'WPA3', 20:'WPA2/WPA3'};
+    // ENC_LABELS / sitesurvey.html's mapEnc). `wep` in the status is only the
+    // length of the WEP key.
+    var WLAN_ENC_SHORT = {0:'Open', 1:'WEP', 2:'WPA', 4:'WPA2', 6:'WPA/WPA2', 16:'WPA3', 20:'WPA2/WPA3'};
 
     // Live channel label. `d` is the action=status payload: curChannel is what the
     // driver is actually running (works in auto mode, where the MIB channel is 0);
@@ -817,7 +817,7 @@ if(d.disk_avail_mb !== undefined){
         renderWlanSubs();
     }
 
-    function _wlanSecLabel(iface) { return iface.wep === 1 ? 'WEP' : (WLAN_ENC_SHORT[iface.encrypt] || 'Open'); }
+    function _wlanSecLabel(iface) { return WLAN_ENC_SHORT[iface.encrypt] || 'Unknown'; }
 
     // State of an AP / VAP from its entry in the action=status ifaces list (d = the whole payload, for the channel).
     function _wlanIfaceState(iface, d) {

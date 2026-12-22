@@ -531,9 +531,11 @@ function showOverlay(m){ document.getElementById('overlay-text').textContent=m||
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 
 /* ── Hotspot power toggle ── */
-function toggleHotspot(){
+async function toggleHotspot(){
     var tog=document.getElementById('hotspot-power-toggle');
+    if(tog.classList.contains('busy')) return;
     var isOn=tog.classList.contains('on');
+    if(isOn && !(await lmeConfirm('While the hotspot is stopped, its WiFi and LAN ports are part of your home network: everyone who can connect to them gets internet without paying.\n\nThe coin slots stop, and customers who are online keep losing their time.\n\nTo prevent free internet, also turn that WiFi off in WLAN > WiFi Basic and unplug your access points.', {title:'Stop the hotspot?', okText:'Stop hotspot', danger:true}))) return;
     var action=isOn?'hotspot_stop':'hotspot_start';
     tog.classList.add('busy'); showOverlay(isOn?'Stopping hotspot…':'Starting hotspot…');
     fetch('/cgi-bin/hotspot.cgi?action='+action,{method:'POST'})

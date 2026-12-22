@@ -389,8 +389,6 @@
                         </div>
                         <div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">
                             5 ASCII/10 hex chars = 64-bit &middot; 13 ASCII/26 hex chars = 128-bit.
-                            WEP fields were reverse-engineered from a live MIB dump &mdash; confirm the
-                            network actually connects before relying on it.
                         </div>
                     </div>
                     <!-- Hidden unless the firmware has the LME_BSSID_LOCKING MIB key
@@ -472,7 +470,7 @@
     }
 
     // Map a site-survey "Encryption" string to router MIB security codes.
-    // encrypt: 0=Open 2=WPA 4=WPA2 6=WPA/WPA2 16=WPA3 20=WPA2/WPA3
+    // encrypt: 0=Open 1=WEP 2=WPA 4=WPA2 6=WPA/WPA2 16=WPA3 20=WPA2/WPA3
     // cipher:  1=TKIP 2=AES 3=TKIP/AES  (matches wlansecurity mapping)
     function mapEnc(encStr) {
         var s = String(encStr == null ? '' : encStr).toUpperCase().trim();
@@ -480,7 +478,7 @@
             return { enc: 0, uc: 0, u2c: 2, open: true, label: 'Open' };
         }
         if (/WEP/.test(s)) {
-            return { enc: 0, uc: 0, u2c: 2, open: false, wep: true, label: 'WEP' };
+            return { enc: 1, uc: 0, u2c: 2, open: false, wep: true, label: 'WEP' };
         }
         var w2 = /WPA2/.test(s);
         var w3 = /WPA3|SAE/.test(s);
@@ -1362,7 +1360,7 @@
     // Security select value -> router MIB security codes (same table as mapEnc)
     var MANUAL_SEC_MAP = {
         open:      { enc: 0,  uc: 0, u2c: 2, open: true,  wep: false },
-        wep:       { enc: 0,  uc: 0, u2c: 2, open: false, wep: true  },
+        wep:       { enc: 1,  uc: 0, u2c: 2, open: false, wep: true  },
         wpa:       { enc: 2,  uc: 3, u2c: 2, open: false, wep: false },
         wpa2:      { enc: 4,  uc: 0, u2c: 2, open: false, wep: false },
         wpa_wpa2:  { enc: 6,  uc: 3, u2c: 2, open: false, wep: false },
@@ -1464,13 +1462,11 @@
             }
         }
 
-        var wepKeyType = 0, wepKeyHex = '';
+        var wepKeyHex = '';
         if (m.wep) {
             var rawKey = document.getElementById('mc-wepkey').value;
-            if (/^[0-9a-fA-F]{10}$/.test(rawKey))      { wepKeyHex = rawKey; wepKeyType = 0; }
-            else if (/^[0-9a-fA-F]{26}$/.test(rawKey)) { wepKeyHex = rawKey; wepKeyType = 1; }
-            else if (rawKey.length === 5)  { wepKeyHex = asciiToHex(rawKey); wepKeyType = 0; }
-            else if (rawKey.length === 13) { wepKeyHex = asciiToHex(rawKey); wepKeyType = 1; }
+            if (/^([0-9a-fA-F]{10}|[0-9a-fA-F]{26})$/.test(rawKey)) wepKeyHex = rawKey;
+            else if (/^([\x20-\x7e]{5}|[\x20-\x7e]{13})$/.test(rawKey)) wepKeyHex = asciiToHex(rawKey);
             else {
                 toastr["warning"]('WEP key must be 5 or 13 ASCII characters, or 10 or 26 hex characters.', 'Invalid key');
                 document.getElementById('mc-wepkey').focus();
@@ -1496,10 +1492,8 @@
                    '&unicastCipher='     + (m.uc  || 0) +
                    '&wpa2UnicastCipher=' + (m.u2c || 2) +
                    '&psk='               + encodeURIComponent(psk) +
-                   '&wep='               + (m.wep ? 1 : 0) +
-                   '&wepKeyType='        + wepKeyType +
-                   '&wepKeyIdx=0' +
-                   '&wepKey='            + wepKeyHex;
+                   // wep = key length (1: 64 bit, 2: 128 bit); wepKeyType=1: the key is sent as hex
+                   (m.wep ? '&wep=' + (wepKeyHex.length === 26 ? 2 : 1) + '&wepKeyType=1&wepKeyIdx=0&wepKey=' + wepKeyHex : '');
         if (bssidLockSupported) body += '&bssid=' + bssidHex;
 
         var btn = document.getElementById('mc-connect-btn');

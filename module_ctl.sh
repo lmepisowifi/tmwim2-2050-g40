@@ -411,9 +411,13 @@ gc_legacy_assets() {
 }
 
 # ── Generic per-module hooks ────────────────────────────────────────────────
-mod_postinstall() {
+mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had switched off
     case "$1" in
-        hotspot)   set_global HOTSPOT_ENABLED 1; hotspot_start ;;
+        hotspot)   if [ "$2" = stopped ]; then
+                       log "hotspot is switched off in Hotspot > Controls — it stays off"
+                   else
+                       set_global HOTSPOT_ENABLED 1; hotspot_start
+                   fi ;;
         tailscale) [ -x "$TS_CTL" ] || chmod +x "$TS_CTL" 2>/dev/null
                    [ -x "$TS_CTL" ] && "$TS_CTL" postinstall >/dev/null 2>&1 ;;
     esac
@@ -621,6 +625,9 @@ do_install() {
     fi
 
     _was=$(state_of "$_id")
+    # An update must not start a hotspot that the admin switched off on Hotspot > Controls. A new install (or one after an uninstall) starts it.
+    _run=""
+    [ "$_id" = hotspot ] && [ "$_was" = installed ] && $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' "$GLOBALS" 2>/dev/null && _run=stopped
     set_mod_status "applying"
     mod_prestop "$_id" 2>/dev/null
     # cp's exit status used to be ignored: on a full ubifs the module was left
@@ -629,7 +636,7 @@ do_install() {
         log "install: $_id apply FAILED (cp error, flash full?) — state/version left unchanged"
         rm -rf "$_DL"
         if [ "$_was" = installed ]; then
-            mod_postinstall "$_id"      # upgrade: best effort to bring the service back
+            mod_postinstall "$_id" "$_run"      # upgrade: best effort to bring the service back
         else
             remove_files "$_id"         # fresh install: leave no partial module behind
         fi
@@ -643,7 +650,7 @@ do_install() {
 
     set_state "$_id" installed
     set_version "$_id" "${_ver:-unknown}"
-    mod_postinstall "$_id"
+    mod_postinstall "$_id" "$_run"
     release_install_lock "$_id"
     log "install: $_id $_ver installed"
     printf '{"ok":true,"version":"%s"}\n' "$(json_esc "$_ver")"
@@ -721,10 +728,9 @@ do_status() {
 # Called by ota.sh do_cron() on every 6-hour tick.  Fetches the registry once
 # and installs any module whose registry version differs from the installed one.
 # Controlled by MOD_AUTO_UPDATE in ota.env (default "1" = enabled; "0" = off).
-# True while coin work is in flight. Restarting lmehspt.sh (which a hotspot
-# module upgrade does) runs write_coin_config(), which wipes /tmp/coin_sessions,
-# and the coin_pending replay in startup.sh only runs at BOOT — so a coin
-# inserted during the restart could be paid for but never credited.
+# True while coin work is in flight. A hotspot module upgrade takes the portal
+# away for some seconds; the coin session itself survives that (coin_state_tidy
+# in lmehspt.sh), but the customer should not see it.
 # Only recently-touched files count (-mmin -10) so a stray leftover can never
 # block updates forever; a stuck mirror is still replayed at the next boot.
 coin_busy() {

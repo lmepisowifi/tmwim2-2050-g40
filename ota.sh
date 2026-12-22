@@ -148,6 +148,11 @@ fix_bot_boot_line() {
         && [ -s "$_FBL.tmp" ] && chmod 755 "$_FBL.tmp" && mv "$_FBL.tmp" "$_FBL" || rm -f "$_FBL.tmp"
 }
 
+# The admin switched the hotspot off on Hotspot > Controls (globals.env keeps that, see hotspot_stop in hotspot.cgi). It must stay off after an update.
+hotspot_stopped() {
+    grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' "$ROOT/globals.env" 2>/dev/null
+}
+
 # Is the hotspot module installed? Hotspot is an optional module (see
 # module_ctl.sh); when an operator uninstalls it, reconcile deletes hotspot/,
 # lmehspt.sh, sch/ and iptables/ after every base swap. Anything in this script
@@ -492,6 +497,24 @@ _wait_for_unlock() {
     while [ -f "$LOCK" ] && [ "$_wfu_i" -lt 90 ]; do sleep 1; _wfu_i=$((_wfu_i + 1)); done
 }
 
+# ---- wait for a customer who is inserting coins ----------------------------
+# Restarting the hotspot takes the portal away for some seconds. The coins are safe (coin_state_tidy in lmehspt.sh keeps the session), but the
+# customer should not have to see that. A live session is a file without an extension that its page's polls keep touching. At most OTA_COIN_WAIT
+# seconds (default 300), so a busy or stuck slot can't block an update.
+coin_live() {
+    [ -n "$($BB find /tmp/coin_sessions -type f ! -name '*.*' -mmin -2 2>/dev/null | $BB head -n 1)" ]
+}
+wait_for_coins() {
+    coin_live || return 0
+    set_status "waiting"; log "a customer is inserting coins — waiting"
+    _wc_i=0
+    while [ "$_wc_i" -lt "${OTA_COIN_WAIT:-300}" ]; do
+        sleep 2; _wc_i=$((_wc_i + 2))
+        coin_live || { log "coin slot free after ${_wc_i}s"; return 0; }
+    done
+    log "coin slot still busy after ${_wc_i}s — going on"
+}
+
 # ---- apply -----------------------------------------------------------------
 do_apply() {
     _want="$1"   # optional explicit version; default = manifest latest
@@ -616,6 +639,8 @@ do_apply() {
             log "  preserving portal image $(basename "$f")"
         done
     fi
+
+    wait_for_coins
 
     # ---- atomic swap (rename within the same ubifs volume) ----
     # Data-based rates: save running data customers' balances before the old code is replaced (R3). Takes effect from the
@@ -1259,7 +1284,8 @@ _do_rollback_set() {
 
 # manual rollback entrypoint: restore whatever .ota_old backups still exist
 do_rollback() {
-    : > "$LOG"; set_status "restarting"; log "manual rollback requested"
+    : > "$LOG"; log "manual rollback requested"
+    wait_for_coins; set_status "restarting"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
     _any=""
     for c in $COMPONENTS; do
@@ -1312,7 +1338,9 @@ restart_services() {
     # startup.sh deliberately doesn't start lmehspt.sh either, and "--force"
     # would otherwise bring up the controller + firewall (reconcile normally
     # deleted lmehspt.sh already, but not if module_ctl.sh was missing/failed).
-    if hotspot_on; then
+    if hotspot_on && hotspot_stopped; then
+        log "restart: the hotspot is switched off in Hotspot > Controls — it stays off"
+    elif hotspot_on; then
         ( setsid sh "$ROOT/lmehspt.sh" --force >/tmp/ota_lmehspt.log 2>&1 & ) 2>/dev/null || \
             ( sh "$ROOT/lmehspt.sh" --force >/tmp/ota_lmehspt.log 2>&1 & )
         sleep 4
