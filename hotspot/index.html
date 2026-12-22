@@ -1294,9 +1294,14 @@
       </div>
 
       <div class="coin-choose" id="coin-choose" hidden>
-        <button class="btn btn-primary" id="btn-convert-time" onclick="doConvert('time')"><span class="convert-lbl">Convert to Time</span><span class="convert-sub" id="convert-time-sub"></span></button>
-        <button class="btn btn-primary" id="btn-convert-data" onclick="doConvert('data')"><span class="convert-lbl">Convert to Data</span><span class="convert-sub" id="convert-data-sub"></span></button>
+        <button class="btn btn-primary" id="btn-convert-time" onclick="askConvert('time')"><span class="convert-lbl">Convert to Time</span><span class="convert-sub" id="convert-time-sub"></span></button>
+        <button class="btn btn-primary" id="btn-convert-data" onclick="askConvert('data')"><span class="convert-lbl">Convert to Data</span><span class="convert-sub" id="convert-data-sub"></span></button>
         <button class="btn btn-outline-secondary" id="btn-coin-notnow" onclick="closeChoose()">Not now</button>
+      </div>
+      <!-- second step of a conversion: "are you sure" -->
+      <div class="coin-choose" id="coin-confirm" hidden>
+        <button class="btn btn-primary" id="btn-convert-yes" onclick="confirmConvert()">Yes</button>
+        <button class="btn btn-outline-secondary" id="btn-convert-back" onclick="cancelConfirm()">Go back</button>
       </div>
 
       <button class="btn btn-coin-done" id="btn-coin-done" onclick="doCoinDone()" disabled>Done</button>
@@ -3048,15 +3053,13 @@ function openChooseView(amount, pm, pb) {
   _chooseOpen = true;
   _convertBusy = false;
   _hideCoinButtons();
-  g('coin-modal-title').textContent = '· Your Coins';
-  g('coin-modal-sub').textContent = 'Choose what to buy with your coins.';
+  cancelConfirm();      // also sets the title and the text
   var prev = g('coin-preview');
   prev.textContent = '';
   prev.className = 'coin-preview gone';
   document.querySelector('.coin-win-head').hidden = true;
   document.querySelector('.coin-bar-bg').hidden = true;
   g('coin-reconnect').hidden = true;
-  g('coin-choose').hidden = false;
   renderChoose(amount, pm, pb);
   g('coin-modal-overlay').classList.add('open');
 }
@@ -3065,6 +3068,7 @@ function openChooseView(amount, pm, pb) {
 function showInsertView() {
   _chooseOpen = false;
   var g = function(id) { return document.getElementById(id); };
+  cancelConfirm();
   g('coin-choose').hidden = true;
   g('coin-preview').classList.remove('gone');
   document.querySelector('.coin-win-head').hidden = false;
@@ -3132,6 +3136,39 @@ function setCoinRowTap(row, on) {
     row.onclick = null;
     row.onkeydown = null;
   }
+}
+
+/* A tap on Convert to Time / Data first asks: the coins can't be changed back. The answer is a second step in the same window.
+   Yes only works after half a second, because it stands where the first button was: a double tap must not confirm. */
+var _confirmTo = '', _confirmTimer = null;
+function askConvert(to) {
+  if (_convertBusy || !_chooseState) return;
+  var g = function(id) { return document.getElementById(id); }, yes = g('btn-convert-yes');
+  var what = (to === 'data') ? fmtBytes(_chooseState.pb) + ' of data' : fmtMinutesLong(_chooseState.pm) + ' of time';
+  _confirmTo = to;
+  g('coin-modal-title').textContent = '· Are you sure?';
+  g('coin-modal-sub').textContent = 'Convert your coins to ' + what + "? This can't be undone.";
+  yes.textContent = 'Yes, convert to ' + (to === 'data' ? 'Data' : 'Time');
+  yes.disabled = true;
+  g('coin-choose').hidden = true;
+  g('coin-confirm').hidden = false;
+  clearTimeout(_confirmTimer);
+  _confirmTimer = setTimeout(function() { if (_confirmTo) { yes.disabled = false; yes.focus(); } }, 500);
+}
+/* Back to the two convert buttons */
+function cancelConfirm() {
+  _confirmTo = '';
+  clearTimeout(_confirmTimer);
+  document.getElementById('coin-confirm').hidden = true;
+  document.getElementById('coin-choose').hidden = false;
+  document.getElementById('coin-modal-title').textContent = '· Your Coins';
+  document.getElementById('coin-modal-sub').textContent = 'Choose what to buy with your coins.';
+}
+function confirmConvert() {
+  var to = _confirmTo;
+  if (!to) return;
+  cancelConfirm();
+  doConvert(to);
 }
 
 /* 4.4.5: turn the banked coins into a balance. */
