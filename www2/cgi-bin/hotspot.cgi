@@ -379,25 +379,37 @@ _valid_ipv4() {
         NF!=4 { exit 1 }
         { for(i=1;i<=4;i++){ if($i!~/^[0-9]+$/ || $i+0>255) exit 1 } exit 0 }'
 }
-_dhcp_prefix()   { printf '%s' "${PORTAL_IP:-$(read_lmehspt_var PORTAL_IP)}" | $BB sed 's/\.[^.]*$//'; }
-_dhcp_gw_octet() { printf '%s' "${PORTAL_IP:-$(read_lmehspt_var PORTAL_IP)}" | $BB sed 's/.*\.//'; }
-_dhcp_start_octet() {
+# The hotspot's network: PORTAL_IP plus PORTAL_BITS (24 = 254 addresses, 23 = 510, 22 = 1022). DHCP_START and DHCP_END are positions in
+# it; in a /24 that is the last octet. Everything happens in the last two octets. See portal_geom in lmehspt.sh.
+_dhcp_bits() {
+    _v="${PORTAL_BITS:-$(read_lmehspt_var PORTAL_BITS)}"
+    case "$_v" in 22|23) printf '%s' "$_v" ;; *) printf 24 ;; esac
+}
+_net_size() { case "$1" in 22) printf 1024 ;; 23) printf 512 ;; *) printf 256 ;; esac; }
+# Position of an address in the network of GATEWAY/BITS; empty when it is not in there
+_ip_pos() {   # IP GATEWAY BITS
+    printf '%s' "$1" | $BB awk -F. -v g="$2" -v s="$(_net_size "$3")" '
+        { split(g, a, "."); if ($1 == a[1] && $2 == a[2] && int(($3 * 256 + $4) / s) == int((a[3] * 256 + a[4]) / s)) print ($3 * 256 + $4) % s }'
+}
+# Addresses at the positions FROM..TO of that network, one per line
+_pos_ips() {   # GATEWAY BITS FROM TO
+    $BB awk -v g="$1" -v s="$(_net_size "$2")" -v f="$3" -v t="$4" 'BEGIN { split(g, a, "."); n = int((a[3] * 256 + a[4]) / s) * s
+        for (i = f + 0; i <= t + 0; i++) print a[1] "." a[2] "." int((n + i) / 256) "." (n + i) % 256 }'
+}
+_dhcp_gw()       { printf '%s' "${PORTAL_IP:-$(read_lmehspt_var PORTAL_IP)}"; }
+_dhcp_gw_pos()   { _g=$(_dhcp_gw); _p=$(_ip_pos "$_g" "$_g" "$(_dhcp_bits)"); printf '%s' "${_p:-1}"; }
+_dhcp_start_pos() {
     _v="${DHCP_START:-$(read_lmehspt_var DHCP_START)}"
     case "$_v" in ''|*[!0-9]*) _v=5 ;; esac
     printf '%s' "$_v"
 }
 # Usable NodeMCU slot count = start - gateway - 1  (clamped at 0).
 _nodemcu_pool_size() {
-    _gw=$(_dhcp_gw_octet); _st=$(_dhcp_start_octet)
-    _n=$(( _st - _gw - 1 )); [ "$_n" -lt 0 ] && _n=0
+    _n=$(( $(_dhcp_start_pos) - $(_dhcp_gw_pos) - 1 )); [ "$_n" -lt 0 ] && _n=0
     printf '%s' "$_n"
 }
 # Usable NodeMCU IPs, ascending, one per line.
-_nodemcu_pool_ips() {
-    _pfx=$(_dhcp_prefix); _gw=$(_dhcp_gw_octet); _st=$(_dhcp_start_octet)
-    _o=$(( _gw + 1 ))
-    while [ "$_o" -lt "$_st" ]; do printf '%s.%s\n' "$_pfx" "$_o"; _o=$(( _o + 1 )); done
-}
+_nodemcu_pool_ips() { _pos_ips "$(_dhcp_gw)" "$(_dhcp_bits)" "$(( $(_dhcp_gw_pos) + 1 ))" "$(( $(_dhcp_start_pos) - 1 ))"; }
 # IPs already taken by configured NodeMCUs (primary + extras), one per line.
 _nodemcu_used_ips() {
     _pip="${NODEMCU_IP:-$(read_lmehspt_var NODEMCU_IP)}"
@@ -427,7 +439,7 @@ _nodemcu_count() {
 # DNS-only save silently re-IP the units after it. MACs of units that actually
 # moved go to /tmp/hotspot_nodemcu_moved for lmehspt.sh's nodemcu_apply_moves
 # (targeted kick). Caller must have confirmed count <= pool size and set the
-# in-memory PORTAL_IP / DHCP_START to the NEW values.
+# in-memory PORTAL_IP / PORTAL_BITS / DHCP_START to the NEW values.
 _dhcp_renormalize_ips() {
     local _pool _pip _pmac _src _out="/tmp/nm_renorm.out" _npip
     _pool=$(_nodemcu_pool_ips | $BB tr '\n' ' ')
@@ -2753,18 +2765,18 @@ fi
 if echo "$QS" | $BB grep -q "action=dhcp_get"; then
     load_coin_env
     D_PIP="${PORTAL_IP:-$(read_lmehspt_var PORTAL_IP)}"
-    D_PFX=$(_dhcp_prefix)
-    D_DS=$(_dhcp_start_octet)
+    D_BITS=$(_dhcp_bits)
+    D_DS=$(_dhcp_start_pos)
     D_DE="${DHCP_END:-$(read_lmehspt_var DHCP_END)}"; case "$D_DE" in ''|*[!0-9]*) D_DE=254 ;; esac
     D_DNS="${DHCP_DNS:-$(read_lmehspt_var DHCP_DNS)}"; [ -z "$D_DNS" ] && D_DNS="1.1.1.1"
     D_MAX=$(_nodemcu_pool_size)
     D_CNT=$(_nodemcu_count)
     D_POOL=$(_nodemcu_pool_ips | $BB awk 'BEGIN{s="";sep=""}{s=s sep "\"" $0 "\"";sep=","}END{printf "[%s]", s}')
-    ok_json "{\"ok\":true,\"gateway\":\"$(esc_json "$D_PIP")\",\"prefix\":\"$(esc_json "$D_PFX")\",\"dhcp_start\":\"$(esc_json "$D_PFX.$D_DS")\",\"dhcp_end\":\"$(esc_json "$D_PFX.$D_DE")\",\"dns\":\"$(esc_json "$D_DNS")\",\"nodemcu_pool\":$D_POOL,\"max_nodemcus\":$D_MAX,\"nodemcu_count\":$D_CNT}"
+    ok_json "{\"ok\":true,\"gateway\":\"$(esc_json "$D_PIP")\",\"bits\":$D_BITS,\"dhcp_start\":\"$(_pos_ips "$D_PIP" "$D_BITS" "$D_DS" "$D_DS")\",\"dhcp_end\":\"$(_pos_ips "$D_PIP" "$D_BITS" "$D_DE" "$D_DE")\",\"dns\":\"$(esc_json "$D_DNS")\",\"nodemcu_pool\":$D_POOL,\"max_nodemcus\":$D_MAX,\"nodemcu_count\":$D_CNT}"
 fi
 
 # ================================================================
-# POST ?action=dhcp_set  body: gateway, dhcp_start, dhcp_end, dns
+# POST ?action=dhcp_set  body: gateway, bits (22, 23, 24; optional), dhcp_start, dhcp_end, dns
 # Writes the gateway (PORTAL_IP), the dynamic DHCP range, and DNS servers, then
 # re-normalises every NodeMCU into the (possibly moved) usable pool and applies
 # live. A gateway move reuses the portal-IP reload path (full rebuild); a
@@ -2782,19 +2794,28 @@ if echo "$QS" | $BB grep -q "action=dhcp_set"; then
     _valid_ipv4 "$D_S"  || err_json "bad_dhcp_start"
     _valid_ipv4 "$D_E"  || err_json "bad_dhcp_end"
 
-    NEW_PFX=$(printf '%s' "$D_GW" | $BB sed 's/\.[^.]*$//')
-    GW_OCT=$(printf '%s'  "$D_GW" | $BB sed 's/.*\.//')
-    S_PFX=$(printf '%s'   "$D_S"  | $BB sed 's/\.[^.]*$//'); S_OCT=$(printf '%s' "$D_S" | $BB sed 's/.*\.//')
-    E_PFX=$(printf '%s'   "$D_E"  | $BB sed 's/\.[^.]*$//'); E_OCT=$(printf '%s' "$D_E" | $BB sed 's/.*\.//')
+    load_coin_env
+    OLD_BITS=$(_dhcp_bits)
+    D_BITS=$(dget bits | $BB tr -cd '0-9')
+    case "$D_BITS" in 22|23|24) ;; "") D_BITS=$OLD_BITS ;; *) err_json "bad_bits" ;; esac
+    LAST_POS=$(( $(_net_size "$D_BITS") - 2 ))
+    # positions in the network of the new gateway
+    GW_OCT=$(_ip_pos "$D_GW" "$D_GW" "$D_BITS")
+    S_OCT=$(_ip_pos "$D_S" "$D_GW" "$D_BITS")
+    E_OCT=$(_ip_pos "$D_E" "$D_GW" "$D_BITS")
 
-    [ "$S_PFX" = "$NEW_PFX" ] && [ "$E_PFX" = "$NEW_PFX" ] || err_json "range_wrong_subnet"
-    [ "$GW_OCT" -ge 1 ] && [ "$GW_OCT" -le 254 ] || err_json "bad_gateway"
+    [ -n "$S_OCT" ] && [ -n "$E_OCT" ] || err_json "range_wrong_subnet"
+    [ "$GW_OCT" -ge 1 ] && [ "$GW_OCT" -le "$LAST_POS" ] || err_json "bad_gateway"
     [ "$S_OCT" -gt "$GW_OCT" ] || err_json "start_le_gateway"
     [ "$S_OCT" -le "$E_OCT" ]  || err_json "start_gt_end"
-    [ "$E_OCT" -le 254 ]       || err_json "end_out_of_range"
+    [ "$E_OCT" -le "$LAST_POS" ] || err_json "end_out_of_range"
 
-    load_coin_env
     OLD_PIP=$(read_lmehspt_var PORTAL_IP)
+    # The hotspot's network must not swallow the LAN's, or the router no longer knows where to send what.
+    if [ "$D_GW" != "$OLD_PIP" ] || [ "$D_BITS" != "$OLD_BITS" ]; then
+        LAN_IP=$(ifconfig br0 2>/dev/null | $BB sed -n 's/.*inet \(addr:\)\{0,1\}\([0-9.]*\).*/\2/p' | $BB head -n 1)
+        [ -n "$LAN_IP" ] && { [ -n "$(_ip_pos "$LAN_IP" "$D_GW" "$D_BITS")" ] || [ -n "$(_ip_pos "$D_GW" "$LAN_IP" 24)" ]; } && err_json "overlaps_lan"
+    fi
     OLD_PPT=$(read_lmehspt_var PORTAL_PORT)
 
     NEW_POOL=$(( S_OCT - GW_OCT - 1 )); [ "$NEW_POOL" -lt 0 ] && NEW_POOL=0
@@ -2815,14 +2836,15 @@ if echo "$QS" | $BB grep -q "action=dhcp_set"; then
         save_coin_env_var "$_k" "$_v"; set_lmehspt_var "$_k" "$_v"; set_globals_var "$_k" "$_v"
     done
 
-    GW_CHANGED=0; [ "$D_GW" != "$OLD_PIP" ] && GW_CHANGED=1
+    GW_CHANGED=0; { [ "$D_GW" != "$OLD_PIP" ] || [ "$D_BITS" != "$OLD_BITS" ]; } && GW_CHANGED=1
     if [ "$GW_CHANGED" = "1" ]; then
+        save_coin_env_var PORTAL_BITS "$D_BITS"; set_lmehspt_var PORTAL_BITS "$D_BITS"; set_globals_var PORTAL_BITS "$D_BITS"
         save_coin_env_var PORTAL_IP "$D_GW"; set_lmehspt_var PORTAL_IP "$D_GW"; set_globals_var PORTAL_IP "$D_GW"
     fi
 
     # Update in-memory values so the pool helpers compute against the NEW
     # gateway/start when re-normalising the NodeMCU IPs.
-    PORTAL_IP="$D_GW"; DHCP_START="$S_OCT"; DHCP_END="$E_OCT"
+    PORTAL_IP="$D_GW"; PORTAL_BITS="$D_BITS"; DHCP_START="$S_OCT"; DHCP_END="$E_OCT"
     _dhcp_renormalize_ips
 
     if hotspot_running; then
@@ -3703,6 +3725,17 @@ if echo "$QS" | $BB grep -q "action=nodemcu_reboot"; then
     printf '%s' "$RESP" | $BB grep -q '"ok":true' || err_json "reboot_failed"
 
     ok_json "{\"ok\":true,\"id\":$NID,\"msg\":\"NodeMCU is rebooting\"}"
+fi
+
+# ================================================================
+# GET ?action=nodemcu_portal_check
+# Before the gateway or the portal port is changed: which NodeMCUs will get the new
+# address by themselves ("auto"), and which are off or have an older firmware.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=nodemcu_portal_check"; then
+    OUT=$(sh /lmepisowifi/hotspot/nodemcu_portal.sh check 2>/dev/null)
+    [ -n "$OUT" ] || OUT='{"ok":true,"units":[]}'
+    ok_json "$OUT"
 fi
 
 # ================================================================

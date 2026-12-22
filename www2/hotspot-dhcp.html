@@ -58,9 +58,19 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
             </p>
 
             <div class="row g-3">
-                <div class="col-sm-12">
-                    <label class="form-label">Gateway IP <span class="field-hint d-inline">(the router's own hotspot address)</span></label>
+                <div class="col-sm-6">
+                    <label class="form-label">Gateway IP</label>
                     <input type="text" class="form-control" id="d-gateway" placeholder="10.0.0.1" oninput="recalcPool()">
+                    <div class="field-hint">The router's own hotspot address</div>
+                </div>
+                <div class="col-sm-6">
+                    <label class="form-label">Subnet mask</label>
+                    <select class="form-select" id="d-bits" onchange="onBits()">
+                        <option value="24">255.255.255.0 (up to 254 addresses)</option>
+                        <option value="23">255.255.254.0 (up to 510 addresses)</option>
+                        <option value="22">255.255.252.0 (up to 1022 addresses)</option>
+                    </select>
+                    <div class="field-hint" id="d-net">&nbsp;</div>
                 </div>
                 <div class="col-sm-6">
                     <label class="form-label">DHCP Range Start</label>
@@ -82,7 +92,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
             <div class="pool-box" id="d-pool">—</div>
 
             <div class="warn-box" id="d-gw-warn" style="display:none;">
-                Changing the <b>Gateway IP</b> moves the whole hotspot subnet. Connected clients (and this
+                Changing the <b>gateway</b> or the <b>subnet mask</b> restarts the hotspot network. Connected clients (and this
                 admin session, if you're on the hotspot network) will briefly drop and must reconnect —
                 you may need to browse to the admin UI at the new gateway address afterward.
             </div>
@@ -105,6 +115,8 @@ function showOverlay(m){ document.getElementById('overlay-text').textContent=m||
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 
 var _origGateway = '';
+var _origBits = '24';
+var _oldBits = '24';     // the mask before the last change in the form
 var _nodemcuCount = 0;
 
 function ipParts(ip){
@@ -114,30 +126,59 @@ function ipParts(ip){
     for (var i=0;i<4;i++){ if (a[i]>255) return null; }
     return a;
 }
-function prefixOf(ip){ var p=ipParts(ip); return p ? (p[0]+'.'+p[1]+'.'+p[2]) : null; }
-function octetOf(ip){ var p=ipParts(ip); return p ? p[3] : null; }
+// The hotspot's network: every address has a position in it (in 255.255.255.0 that is its last number).
+function bitsNow(){ return document.getElementById('d-bits').value || '24'; }
+function netOf(ip, bits){
+    var p = ipParts(ip); if (!p) return null;
+    var size = { '22':1024, '23':512 }[bits] || 256, n = p[2]*256 + p[3];
+    return { ab: p[0]+'.'+p[1], size: size, base: n - n % size, pos: n % size };
+}
+function ipAt(net, pos){ var n = net.base + pos; return net.ab+'.'+Math.floor(n/256)+'.'+(n%256); }
+// position of ip in the network net, or null when it is not in there
+function posIn(ip, net){
+    var p = ipParts(ip); if (!p || p[0]+'.'+p[1] !== net.ab) return null;
+    var d = p[2]*256 + p[3] - net.base;
+    return d >= 0 && d < net.size ? d : null;
+}
+function lastOf(net){ return net.size - 2; }
+function bad(t){ return '<span style="color:var(--lme-danger, #e17e88);">'+t+'</span>'; }
 
-// Live preview of the NodeMCU pool = gateway+1 .. start-1 (same /24).
+// Another mask: keep what is typed, but let the range end follow when it was the last address, or would not fit any more.
+function onBits(){
+    var gw = document.getElementById('d-gateway').value, end = document.getElementById('d-end');
+    var was = netOf(gw, _oldBits), now = netOf(gw, bitsNow());
+    if (was && now){
+        var e = posIn(end.value, was);
+        if (e === null || e === lastOf(was) || posIn(end.value, now) === null || posIn(end.value, now) > lastOf(now)) end.value = ipAt(now, lastOf(now));
+    }
+    _oldBits = bitsNow();
+    recalcPool();
+}
+
+// Live preview of the NodeMCU pool = the addresses between the gateway and the range start.
 function recalcPool(){
     var box = document.getElementById('d-pool');
     var gw  = document.getElementById('d-gateway').value;
     var st  = document.getElementById('d-start').value;
-    var gwWarn = document.getElementById('d-gw-warn');
-    gwWarn.style.display = (gw && gw.trim() !== _origGateway) ? 'block' : 'none';
+    document.getElementById('d-gw-warn').style.display =
+        ((gw && gw.trim() !== _origGateway) || bitsNow() !== _origBits) ? 'block' : 'none';
 
-    var gp = prefixOf(gw), go = octetOf(gw), sp = prefixOf(st), so = octetOf(st);
-    if (gp===null || so===null){ box.textContent = '—'; return; }
-    if (sp !== gp){ box.innerHTML = '<span style="color:var(--lme-danger, #e17e88);">Range start must be in the gateway\'s subnet ('+gp+'.x)</span>'; return; }
-    if (so <= go){ box.innerHTML = '<span style="color:var(--lme-danger, #e17e88);">Range start must be above the gateway</span>'; return; }
-    var ips = [];
-    for (var o = go+1; o < so; o++){ ips.push(gp+'.'+o); }
-    if (!ips.length){ box.innerHTML = '<span style="color:var(--lme-danger, #e17e88);">No addresses left for NodeMCUs — raise the range start.</span>'; return; }
-    var html = ips.map(function(ip){ return '<span class="pool-ip">'+ip+'</span>'; }).join('');
-    html += '<div class="field-hint" style="margin-top:6px;">Max '+ips.length+' NodeMCU'+(ips.length>1?'s':'')
+    var net = netOf(gw, bitsNow()), hint = document.getElementById('d-net');
+    if (!net || !ipParts(st)){ box.textContent = '—'; hint.innerHTML = '&nbsp;'; return; }
+    hint.textContent = ipAt(net, 1)+' to '+ipAt(net, lastOf(net))
+        + (net.pos > 1 && net.size > 256 ? '. Use '+ipAt(net, 1)+' as the gateway to use all of them' : '');
+    var so = posIn(st, net), max = so === null ? 0 : so - net.pos - 1;
+    if (so === null){ box.innerHTML = bad('Range start must be in the hotspot\'s network ('+ipAt(net,1)+' to '+ipAt(net,lastOf(net))+')'); return; }
+    if (so <= net.pos){ box.innerHTML = bad('Range start must be above the gateway'); return; }
+    if (max < 1){ box.innerHTML = bad('No addresses left for NodeMCUs — raise the range start.'); return; }
+    var html = '';
+    for (var o = 1; o <= Math.min(max, 20); o++) html += '<span class="pool-ip">'+ipAt(net, net.pos+o)+'</span>';
+    if (max > 20) html += ' … '+ipAt(net, so-1);
+    html += '<div class="field-hint" style="margin-top:6px;">Max '+max+' NodeMCU'+(max>1?'s':'')
           + ' &middot; currently using '+_nodemcuCount+'</div>';
-    if (_nodemcuCount > ips.length){
+    if (_nodemcuCount > max){
         html += '<div style="color:var(--lme-danger, #e17e88);font-size:12px;margin-top:4px;">'
-             + 'You have '+_nodemcuCount+' NodeMCUs configured — remove '+(_nodemcuCount-ips.length)
+             + 'You have '+_nodemcuCount+' NodeMCUs configured — remove '+(_nodemcuCount-max)
              + ' before saving this range.</div>';
     }
     box.innerHTML = html;
@@ -149,6 +190,8 @@ function loadDhcp(){
         .then(function(d){
             if(!d.ok){ toastr.error('Failed to load DHCP settings'); return; }
             _origGateway  = d.gateway || '';
+            _origBits = _oldBits = String(d.bits || 24);
+            document.getElementById('d-bits').value    = _origBits;
             _nodemcuCount = (typeof d.nodemcu_count === 'number') ? d.nodemcu_count : 0;
             document.getElementById('d-gateway').value = d.gateway || '';
             document.getElementById('d-start').value   = d.dhcp_start || '';
@@ -159,6 +202,21 @@ function loadDhcp(){
         .catch(function(){ toastr.error('Network error loading DHCP settings'); });
 }
 
+// What a new gateway or portal port means for the coin slots, as text for the question before saving.
+async function nodemcuPortalNote(){
+    var d;
+    showOverlay('Checking the NodeMCUs…');
+    try { d = await (await fetch('/cgi-bin/hotspot.cgi?action=nodemcu_portal_check')).json(); } catch (e) { d = null; }
+    hideOverlay();
+    if (!d || !d.ok || !d.units) return ' The NodeMCUs could not be checked: make sure they get the new address too.';
+    var off = [], old = [];
+    d.units.forEach(function(u){ if (!u.online) off.push('#'+u.id); else if (!u.auto) old.push('#'+u.id+' ('+(u.fw||'?')+')'); });
+    var t = '';
+    if (d.units.length > off.length + old.length) t += ' The NodeMCUs get the new address automatically within about a minute.';
+    if (off.length) t += ' NodeMCU '+off.join(', ')+' is offline: it gets the new address when it is back, if its firmware is 1.4.1 or newer.';
+    if (old.length) t += ' NodeMCU '+old.join(', ')+' has a firmware older than 1.4.1 and will STOP taking coins until you set its Portal IP and port by hand. Update it first.';
+    return t;
+}
 async function saveDhcp(){
     var gw  = document.getElementById('d-gateway').value.trim();
     var st  = document.getElementById('d-start').value.trim();
@@ -168,8 +226,9 @@ async function saveDhcp(){
     if (!ipParts(gw)){ toastr.warning('Enter a valid gateway IP'); return; }
     if (!ipParts(st)){ toastr.warning('Enter a valid DHCP range start'); return; }
     if (!ipParts(en)){ toastr.warning('Enter a valid DHCP range end'); return; }
-    var gp=prefixOf(gw), go=octetOf(gw), sp=prefixOf(st), so=octetOf(st), ep=prefixOf(en), eo=octetOf(en);
-    if (sp!==gp || ep!==gp){ toastr.warning('The DHCP range must be in the gateway\'s subnet ('+gp+'.x)'); return; }
+    var bits = bitsNow(), net = netOf(gw, bits), go = net.pos, so = posIn(st, net), eo = posIn(en, net);
+    if (go < 1 || go > lastOf(net)){ toastr.warning('This gateway cannot be used with this mask: it is the first or last address of the network'); return; }
+    if (so===null || eo===null || eo > lastOf(net)){ toastr.warning('The DHCP range must be within '+ipAt(net,1)+' to '+ipAt(net,lastOf(net))); return; }
     if (so<=go){ toastr.warning('Range start must be above the gateway'); return; }
     if (so>eo){ toastr.warning('Range start must be at or below the range end'); return; }
     var poolSize = so - go - 1;
@@ -179,12 +238,16 @@ async function saveDhcp(){
         return;
     }
 
-    var gwChanged = (gw !== _origGateway);
+    var gwChanged = (gw !== _origGateway), maskChanged = (bits !== _origBits);
     if (gwChanged && !(await lmeConfirm('Changing the gateway to '+gw+' will move the hotspot subnet and briefly '
-        + 'disconnect clients (and possibly this admin session). Continue?', {title:'Change gateway', okText:'Continue', danger:true}))) return;
+        + 'disconnect clients (and possibly this admin session).'+(await nodemcuPortalNote())+' Continue?', {title:'Change gateway', okText:'Continue', danger:true}))) return;
+
+    if (!gwChanged && maskChanged && !(await lmeConfirm('Changing the subnet mask restarts the hotspot network and briefly '
+        + 'disconnects clients (and possibly this admin session). Their time is kept. Continue?', {title:'Change subnet mask', okText:'Continue', danger:true}))) return;
 
     showOverlay('Saving DHCP settings…');
     var body = 'gateway='+encodeURIComponent(gw)
+        + '&bits='+encodeURIComponent(bits)
         + '&dhcp_start='+encodeURIComponent(st)
         + '&dhcp_end='+encodeURIComponent(en)
         + '&dns='+encodeURIComponent(dns);
@@ -198,6 +261,8 @@ async function saveDhcp(){
             } else if (d.error === 'pool_too_small'){
                 toastr.error('Range only allows '+(d.max||0)+' NodeMCU'+((d.max||0)===1?'':'s')
                     +' but '+(d.count||0)+' are configured. Remove some first.');
+            } else if (d.error === 'overlaps_lan'){
+                toastr.error('Not saved: this network overlaps with the router\'s LAN. Use another gateway, for example 10.0.0.1.');
             } else {
                 toastr.error('Save failed: '+(d.error||'unknown'));
             }

@@ -183,6 +183,7 @@
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+var _origPort = '';
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
 function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
 
@@ -199,6 +200,7 @@ function loadIfaces(){
 
             document.getElementById('bridge-name').value  = d.hotspot_br   || '';
             document.getElementById('portal-port').value  = d.portal_port  || '';
+            _origPort = String(d.portal_port || '');
             document.getElementById('bridge-name-label').textContent = '(' + (d.hotspot_br||'br1') + ')';
 
             // Running warn
@@ -287,13 +289,32 @@ function toggleIface(name){
     if (brTag) brTag.innerHTML = bridgeTag(inBridge, inSel);
 }
 
-function saveIfaces(){
+// What a new gateway or portal port means for the coin slots, as text for the question before saving.
+async function nodemcuPortalNote(){
+    var d;
+    showOverlay('Checking the NodeMCUs…');
+    try { d = await (await fetch('/cgi-bin/hotspot.cgi?action=nodemcu_portal_check')).json(); } catch (e) { d = null; }
+    hideOverlay();
+    if (!d || !d.ok || !d.units) return ' The NodeMCUs could not be checked: make sure they get the new address too.';
+    var off = [], old = [];
+    d.units.forEach(function(u){ if (!u.online) off.push('#'+u.id); else if (!u.auto) old.push('#'+u.id+' ('+(u.fw||'?')+')'); });
+    var t = '';
+    if (d.units.length > off.length + old.length) t += ' The NodeMCUs get the new address automatically within about a minute.';
+    if (off.length) t += ' NodeMCU '+off.join(', ')+' is offline: it gets the new address when it is back, if its firmware is 1.4.1 or newer.';
+    if (old.length) t += ' NodeMCU '+old.join(', ')+' has a firmware older than 1.4.1 and will STOP taking coins until you set its Portal IP and port by hand. Update it first.';
+    return t;
+}
+
+async function saveIfaces(){
     var br     = document.getElementById('bridge-name').value.trim();
     var pport  = document.getElementById('portal-port').value.trim();
     var ifaces = _selected.join(' ');
 
     if (!br)    { toastr.warning('Bridge name is required (e.g. br1)'); return; }
     if (!ifaces){ toastr.warning('Select at least one interface'); return; }
+
+    if (pport && _origPort && pport !== _origPort && !(await lmeConfirm('The portal port changes from '+_origPort+' to '+pport+'.'
+        + (await nodemcuPortalNote())+' Continue?', {title:'Change portal port', okText:'Continue', danger:true}))) return;
 
     showOverlay('Saving interface config…');
     fetch('/cgi-bin/hotspot.cgi?action=ifaces_set', {
@@ -306,7 +327,7 @@ function saveIfaces(){
     .then(function(r){ return r.json(); })
     .then(function(d){
         hideOverlay();
-        if (d.ok) toastr.success('Interface config saved to lmehspt.sh');
+        if (d.ok) { _origPort = pport || _origPort; toastr.success('Interface config saved to lmehspt.sh'); }
         else if (d.error === 'wan_port_in_use') toastr.error('Save failed: that port is in use as the WAN (PON mode: RJ45 Ethernet).');
         else      toastr.error('Save failed: '+(d.error||''));
     })

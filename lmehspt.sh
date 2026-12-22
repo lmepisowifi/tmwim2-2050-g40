@@ -22,8 +22,9 @@ HOTSPOT_INTERFACES="eth0.2.0 wlan0 wlan1"
 HOTSPOT_BR="br1"
 PORTAL_IP="10.0.0.1"
 PORTAL_PORT="80"
-DHCP_START="5"      # dynamic DHCP pool first host octet (within PORTAL_IP's /24)
-DHCP_END="254"      # dynamic DHCP pool last host octet
+PORTAL_BITS="24"    # network size: 24 = 254 addresses, 23 = 510, 22 = 1022 (see portal_geom)
+DHCP_START="5"      # dynamic DHCP pool: first position in the hotspot's network (/24: the last octet)
+DHCP_END="254"      # dynamic DHCP pool: last position
 DHCP_DNS="1.1.1.1"  # space-separated DNS servers pushed to clients (udhcpd "option dns")
 WWW2_PORT="8080"   # busybox httpd -h /lmepisowifi/www2 -p 8080 (admin UI). /admin on the portal redirects here.
 SESSION_FILE="/tmp/active_sessions.txt"
@@ -704,6 +705,26 @@ _norm_rate() {
     echo "$r"
 }
 
+# The hotspot's network, from PORTAL_IP (or $1) and PORTAL_BITS. Sets PG_BITS, PG_MASK, PG_SIZE, PG_AB (first two octets), PG_BASE (last two
+# octets of the network address as one number) and PG_NET ("10.0.0.0/24"). A client is counted by its position in the network, 1 .. PG_SIZE-2.
+# Only 22 to 24 exist, so everything happens in the last two octets (and in numbers that every shell can handle).
+portal_geom() {
+    local _a _b _c _d
+    IFS=. read -r _a _b _c _d <<EOT
+${1:-$PORTAL_IP}
+EOT
+    case "$PORTAL_BITS" in
+        22) PG_BITS=22; PG_MASK=255.255.252.0; PG_SIZE=1024 ;;
+        23) PG_BITS=23; PG_MASK=255.255.254.0; PG_SIZE=512 ;;
+        *)  PG_BITS=24; PG_MASK=255.255.255.0; PG_SIZE=256 ;;
+    esac
+    PG_AB="$_a.$_b"
+    PG_BASE=$(( (${_c:-0} * 256 + ${_d:-0}) / PG_SIZE * PG_SIZE ))
+    PG_NET="$PG_AB.$(( PG_BASE / 256 )).$(( PG_BASE % 256 ))/$PG_BITS"
+}
+# Address at a position (after portal_geom)
+portal_ip_at() { printf '%s.%s.%s' "$PG_AB" "$(( (PG_BASE + $1) / 256 ))" "$(( (PG_BASE + $1) % 256 ))"; }
+
 format_mac() {
     printf '%s' "$1" | tr -d ':' | tr 'A-F' 'a-f' | \
         sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/'
@@ -990,6 +1011,8 @@ flush_nodemcu_arp() {
 # _dhcp_renormalize_ips lists their MACs in NODEMCU_MOVED_FILE). Units that kept
 # their IP are left alone, so a DNS-only save no longer bounces every coin slot.
 NODEMCU_MOVED_FILE="/tmp/hotspot_nodemcu_moved"
+# Exists = hotspot/nodemcu_portal.sh must check which portal address every NodeMCU has (.todo: units that still wait).
+NODEMCU_PORTAL_FLAG="/tmp/hotspot_nodemcu_portal.flag"
 nodemcu_apply_moves() {
     apply_primary_nodemcu_fw
     apply_extra_nodemcu_fw
@@ -1125,7 +1148,7 @@ cleanup_old_hotspot() {
     iptables -t filter -X HOTSPOT_FWD 2>/dev/null
     iptables -t nat -D PREROUTING -i $HOTSPOT_BR -j HOTSPOT 2>/dev/null
     _cleanup_subnet=$(cat /tmp/hotspot_subnet.mark 2>/dev/null)
-    [ -z "$_cleanup_subnet" ] && _cleanup_subnet=$(printf '%s' "${PORTAL_IP:-192.168.99.1}" | $BB sed 's/\.[^.]*$/.0\/24/')
+    [ -z "$_cleanup_subnet" ] && { portal_geom "${PORTAL_IP:-192.168.99.1}"; _cleanup_subnet="$PG_NET"; }
     iptables -t nat -D POSTROUTING -s "$_cleanup_subnet" -j MASQUERADE 2>/dev/null
     rm -f /tmp/hotspot_subnet.mark
     iptables -t nat -F HOTSPOT 2>/dev/null
@@ -1318,7 +1341,7 @@ kick_iface_stas() {
                     | $BB sed 's/^[^:]*:[ \t]*//'); do
         _hx=$(printf '%s' "$_mac" | $BB tr 'A-Z' 'a-z' | $BB sed 's/[^0-9a-f]//g')
         [ ${#_hx} -eq 12 ] || continue
-        logger -t lmehspt "kick STA $_hx on $_if after br1 bind (was on br0)" 2>/dev/null
+        logger -t lmehspt "kick STA $_hx on $_if: ${2:-bound to $HOTSPOT_BR, was on br0}" 2>/dev/null
         iwpriv "$_if" del_sta "$_hx" >/dev/null 2>&1
     done
 }
@@ -1344,6 +1367,35 @@ kick_sta_mac() {
         [ -f "/proc/${_if}/sta_info" ] || continue
         iwpriv "$_if" del_sta "$_target" >/dev/null 2>&1
     done
+}
+
+# After a change of the DHCP range: disconnect the clients whose address is outside the new range, so they get one from it.
+# (Below the start is the NodeMCUs' part: a phone that stays there would clash with the next NodeMCU that is added.)
+kick_out_of_range() {
+    local _ko_ip _ko_mac _ko_keep
+    _ko_keep=" $NODEMCU_IP $($BB awk -F'|' '$1 ~ /^[0-9]+$/ { printf "%s ", $3 }' "$NODEMCU_EXTRA_FILE" 2>/dev/null) "
+    ip -f inet neigh show dev "$HOTSPOT_BR" 2>/dev/null | $BB awk -v g="$PORTAL_IP" -v b="${PORTAL_BITS:-24}" -v s="${DHCP_START:-5}" -v e="${DHCP_END:-254}" '
+        BEGIN { split(g, a, "."); z = (b == 22) ? 1024 : (b == 23) ? 512 : 256; net = int((a[3] * 256 + a[4]) / z) }
+        { hw = ""; for (i = 2; i < NF; i++) if ($i == "lladdr") hw = $(i + 1)
+          n = split($1, o, "."); if (hw == "" || n != 4 || o[1] != a[1] || o[2] != a[2] || int((o[3] * 256 + o[4]) / z) != net) next
+          h = (o[3] * 256 + o[4]) % z
+          if (h < s + 0 || h > e + 0) print $1, hw }' \
+    | while read -r _ko_ip _ko_mac; do
+        case "$_ko_keep" in *" $_ko_ip "*) continue ;; esac
+        ip neigh del "$_ko_ip" dev "$HOTSPOT_BR" 2>/dev/null
+        kick_sta_mac "$_ko_mac"
+    done
+}
+
+# The kernel remembers at most gc_thresh3 (1024 by default, for all interfaces together) neighbours: make room for a bigger network.
+portal_neigh_room() {
+    local _nr _nv _nd=/proc/sys/net/ipv4/neigh/default
+    [ "$PG_BITS" = "24" ] && return 0
+    for _nr in gc_thresh3:4096 gc_thresh2:2048 gc_thresh1:1024; do
+        _nv=$($BB cat "$_nd/${_nr%:*}" 2>/dev/null)
+        [ -n "$_nv" ] && [ "$_nv" -lt "${_nr#*:}" ] && echo "${_nr#*:}" > "$_nd/${_nr%:*}" 2>/dev/null
+    done
+    return 0
 }
 
 setup_network() {
@@ -1372,7 +1424,9 @@ setup_network() {
         $BB brctl addif $HOTSPOT_BR $iface 2>/dev/null
         ifconfig $iface 0.0.0.0 up
     done
-    ifconfig $HOTSPOT_BR $PORTAL_IP netmask 255.255.255.0 up
+    portal_geom
+    ifconfig $HOTSPOT_BR $PORTAL_IP netmask $PG_MASK up
+    portal_neigh_room
 
     # Bounce every station now that the wlan interfaces are enslaved to the
     # portal bridge. Anything that associated while the radio was still part of
@@ -1393,7 +1447,7 @@ setup_firewall() {
     iptables -t nat -A HOTSPOT -p tcp --dport 443 -j DNAT --to-destination $PORTAL_IP:$PORTAL_PORT
     iptables -t nat -D PREROUTING -i $HOTSPOT_BR -j HOTSPOT 2>/dev/null
     iptables -t nat -I PREROUTING -i $HOTSPOT_BR -j HOTSPOT
-    _portal_subnet=$(printf '%s' "$PORTAL_IP" | $BB sed 's/\.[^.]*$/.0\/24/')
+    portal_geom; _portal_subnet="$PG_NET"
     printf '%s\n' "$_portal_subnet" > /tmp/hotspot_subnet.mark
     iptables -t nat -D POSTROUTING -s "$_portal_subnet" -j MASQUERADE 2>/dev/null
     iptables -t nat -A POSTROUTING -s "$_portal_subnet" -j MASQUERADE
@@ -1555,10 +1609,13 @@ setup_whitelist() {
 }
 
 ip_to_cid() {
-    local _pfx
-    _pfx=$(printf '%s' "$PORTAL_IP" | $BB sed 's/\.[^.]*$//')
-    printf '%s' "$1" | $BB awk -F. -v p="$_pfx" \
-        'BEGIN{n=split(p,a,".")} (NF==4&&$1==a[1]&&$2==a[2]&&$3==a[3]&&$4+0>=5&&$4+0<=254){print $4+400}'
+    # The position in the network (portal_geom) plus 400; above 254 plus 1400, which steps over the numbers that are taken: 666 and 97 to 99
+    # (classes), 970, 980, 990 (qdiscs), 1638 = 0x666 (mark). Same rule in hotspot/datalib.sh (_data_ip_to_cid) and hotspot/data_meter.awk.
+    printf '%s' "$1" | $BB awk -F. -v g="$PORTAL_IP" -v b="${PORTAL_BITS:-24}" '
+        BEGIN { split(g, a, "."); s = (b == 22) ? 1024 : (b == 23) ? 512 : 256; n = int((a[3] * 256 + a[4]) / s) }
+        NF == 4 && $1 == a[1] && $2 == a[2] && int(($3 * 256 + $4) / s) == n {
+            h = ($3 * 256 + $4) % s
+            if (h >= 5 && h <= s - 2) print (h <= 254) ? h + 400 : h + 1400 }'
 }
 save_ip_map() {
     local mac=$1 ip=$2
@@ -2091,6 +2148,8 @@ add_user_qos() {
 
     _qos_mark_set "$mac" "$cid"
 
+    # Qdisc handles must be unique per interface, also between clients: the class id is 405..654 or 1655..2422 (ip_to_cid), the offsets
+    # 0, 2100, 4200 (upload) and 500, 3100, 5200 (download) keep the six groups apart.
     # ============================================================
     # UPLOAD (WAN) Leaf QoS - Gaming Prioritization
     # ============================================================
@@ -2112,8 +2171,8 @@ add_user_qos() {
     tc class add dev $QOS_WAN_INT parent ${cid}:1 classid $cid:10 htb rate ${_vip_rate}kbit ceil ${_vip_ceil}kbit burst 4k quantum 1500 prio 0 2>/dev/null
     tc class add dev $QOS_WAN_INT parent ${cid}:1 classid $cid:20 htb rate ${_bulk_rate}kbit ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 prio 1 2>/dev/null
 
-    _qos_add_leaf $QOS_WAN_INT ${cid}:10 $((cid+1000)): "$_vip_limit" "$_vip_fq"
-    _qos_add_leaf $QOS_WAN_INT ${cid}:20 $((cid+2000)): "$_bulk_limit" "$_bulk_fq"
+    _qos_add_leaf $QOS_WAN_INT ${cid}:10 $((cid+2100)): "$_vip_limit" "$_vip_fq"
+    _qos_add_leaf $QOS_WAN_INT ${cid}:20 $((cid+4200)): "$_bulk_limit" "$_bulk_fq"
     
     tc filter add dev $QOS_WAN_INT parent 1:0 prio $cid handle $cid fw flowid 1:$cid 2>/dev/null
     
@@ -2144,8 +2203,8 @@ add_user_qos() {
     tc class add dev $HOTSPOT_BR parent $((cid+500)):1 classid $((cid+500)):20 htb rate ${_bulk_rate}kbit ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 prio 1 2>/dev/null
     
     # OPTIMIZATION: Same rate-scaled limits for download (Bridge)
-    _qos_add_leaf $HOTSPOT_BR $((cid+500)):10 $((cid+3000)): "$_vip_limit" "$_vip_fq"
-    _qos_add_leaf $HOTSPOT_BR $((cid+500)):20 $((cid+4000)): "$_bulk_limit" "$_bulk_fq"
+    _qos_add_leaf $HOTSPOT_BR $((cid+500)):10 $((cid+3100)): "$_vip_limit" "$_vip_fq"
+    _qos_add_leaf $HOTSPOT_BR $((cid+500)):20 $((cid+5200)): "$_bulk_limit" "$_bulk_fq"
 
     tc filter add dev $HOTSPOT_BR protocol ip parent 2:0 prio $cid u32 match ip dst $ip/32 flowid 2:$cid 2>/dev/null
     
@@ -2230,14 +2289,16 @@ restore_qos_sessions() {
 }
 
 start_dhcp() {
-    local _pb
-    _pb=$(printf '%s' "$PORTAL_IP" | $BB sed 's/\.[^.]*$//')
+    local _ds="${DHCP_START:-5}" _de="${DHCP_END:-254}"
+    portal_geom
+    [ "$_de" -gt $(( PG_SIZE - 2 )) ] 2>/dev/null && _de=$(( PG_SIZE - 2 ))
     $BB touch /tmp/udhcpd.leases
     $BB cat > /tmp/hotspot_dhcp.conf << EOF
-start           ${_pb}.${DHCP_START:-5}
-end             ${_pb}.${DHCP_END:-254}
+start           $(portal_ip_at "$_ds")
+end             $(portal_ip_at "$_de")
+max_leases      $(( _de - _ds + 1 ))
 interface       $HOTSPOT_BR
-option subnet   255.255.255.0
+option subnet   $PG_MASK
 option router   $PORTAL_IP
 option dns      ${DHCP_DNS:-1.1.1.1}
 lease_file      /tmp/udhcpd.leases
@@ -3253,6 +3314,7 @@ write_coin_config() {
         printf 'RELOAD_AFTER_TIME_ADDED_ENABLED="%s"\n' "${RELOAD_AFTER_TIME_ADDED_ENABLED:-0}"
         printf 'PORTAL_IP="%s"\n'           "$PORTAL_IP"
         printf 'PORTAL_PORT="%s"\n'         "$PORTAL_PORT"
+        printf 'PORTAL_BITS="%s"\n'         "${PORTAL_BITS:-24}"
         printf 'DHCP_START="%s"\n'          "$DHCP_START"
         printf 'DHCP_END="%s"\n'            "$DHCP_END"
         printf 'DHCP_DNS="%s"\n'            "$DHCP_DNS"
@@ -3373,15 +3435,16 @@ apply_portal_ip_change() {
     data_bracket_begin
 
     old_subnet=$(cat /tmp/hotspot_subnet.mark 2>/dev/null)
-    [ -z "$old_subnet" ] && old_subnet=$(printf '%s' "$old_ip" | $BB sed 's/\.[^.]*$/.0\/24/')
-    new_subnet=$(printf '%s' "$new_ip" | $BB sed 's/\.[^.]*$/.0\/24/')
+    [ -z "$old_subnet" ] && { portal_geom "$old_ip"; old_subnet="$PG_NET"; }
+    portal_geom "$new_ip"; new_subnet="$PG_NET"      # PORTAL_BITS is the new one already (coin_config.env, re-read every tick)
 
     # 1. Update in-memory variables (watchdog will use them immediately)
     PORTAL_IP="$new_ip"
     PORTAL_PORT="$new_port"
 
     # 2. Reconfigure the bridge interface to the new gateway IP
-    ifconfig "$HOTSPOT_BR" "$PORTAL_IP" netmask 255.255.255.0 up 2>/dev/null
+    ifconfig "$HOTSPOT_BR" "$PORTAL_IP" netmask "$PG_MASK" up 2>/dev/null
+    portal_neigh_room
 
     # 3. Tear down old firewall INPUT rate-limit rules (port-specific)
     iptables -t filter -D INPUT -p tcp --dport "$old_port" \
@@ -3412,7 +3475,7 @@ apply_portal_ip_change() {
     # 7. Restart DHCP with new pool.
     #    Only wipe the lease file when the pool itself changed (new_subnet
     #    != old_subnet). A port-only change -- or any change that leaves
-    #    the /24 the same -- means every lease already in that file is
+    #    the network the same -- means every lease already in that file is
     #    still valid; deleting it would forget currently-connected clients
     #    and let the fresh udhcpd hand their in-use IP to someone else.
     [ -f /tmp/hotspot_dhcp.pid ] && { kill -9 "$(cat /tmp/hotspot_dhcp.pid)" 2>/dev/null; rm -f /tmp/hotspot_dhcp.pid; }
@@ -3450,6 +3513,15 @@ apply_portal_ip_change() {
     # Data-based rates: restore_fw_sessions above re-inserted the rules of the running data sessions; only the upload counters restarted.
     # The meter re-reads the new portal /24 from the config just written (the bracket's end asks it to).
     data_bracket_end ul
+
+    # 11. A client only asks for a new address when it reconnects. Until then it keeps the old address and the old
+    #     gateway, so it has no internet and no portal: disconnect everyone now that DHCP and the portal are ready.
+    if [ "$new_ip" != "$old_ip" ] || [ "$new_subnet" != "$old_subnet" ]; then
+        for _pb in $HOTSPOT_INTERFACES; do kick_iface_stas "$_pb" "the gateway is now $PORTAL_IP"; done
+    fi
+
+    # 12. The NodeMCUs keep their own copy of the portal's address: have it corrected.
+    : > "$NODEMCU_PORTAL_FLAG"
 }
 
 
@@ -3746,6 +3818,8 @@ fi
 ( 
     LAST_SNAPSHOT=0
     LAST_QOS_SYNC=0
+    LAST_NM_PORTAL=0
+    : > "$NODEMCU_PORTAL_FLAG"      # once per start: the address may have been changed while the hotspot was off
     LAST_INCOME=0
     LAST_PORT80_SCAN=0
     LAST_INETCHECK=0
@@ -3806,6 +3880,7 @@ fi
             # actually moved to re-DHCP so the new static IP takes effect now
             # instead of at their next lease renewal.
             nodemcu_apply_moves
+            kick_out_of_range
         fi
 
         # Anti-tether hot-toggle: if ANTI_TETHER changed since last tick, apply.
@@ -4020,6 +4095,12 @@ fi
             restore_qos_sessions
             _unlock
             LAST_QOS_SYNC=$NOW
+        fi
+
+        # A NodeMCU may still have an old portal address (gateway or port changed): in the background, it waits for answers.
+        if [ $((NOW - LAST_NM_PORTAL)) -ge 10 ] && { [ -f "$NODEMCU_PORTAL_FLAG" ] || [ -f "${NODEMCU_PORTAL_FLAG%.flag}.todo" ]; }; then
+            LAST_NM_PORTAL=$NOW
+            ( sh /lmepisowifi/hotspot/nodemcu_portal.sh run >/dev/null 2>&1 </dev/null & )
         fi
 
         # Every 60s, keep the NTP client alive and poke income.sh so the

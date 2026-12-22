@@ -67,7 +67,7 @@ const int COIN_ENABLE_ACTIVE = HIGH;
 // ota.sh compares it against the release manifest's nodemcu_version and pushes a
 // self-flash ONLY when they differ, so a portal-only update (www2/hotspot files)
 // never needlessly reflashes the coin slot.
-#define FW_VERSION          "1.4.0"
+#define FW_VERSION          "1.4.1"
 // No AP password — open so owner can connect immediately on first setup
 
 // ── CONFIG STRUCT ─────────────────────────────────────────────────────
@@ -1180,10 +1180,17 @@ void handle_coin_status() {
 // Issues a fresh one-time nonce for the signed reset flow. Restricted to the
 // portal IP so a random hotspot client can't farm nonces; the nonce is
 // useless anyway without the PSK to sign it.
+//
+// /version, /nonce and /setportal also answer the gateway of the network this
+// unit is in: after the router's address changed, that is the router, and it
+// has to be able to tell us (see handle_set_portal).
+bool fromPortalOrGateway() {
+    IPAddress from = coinServer.client().remoteIP();
+    return from == portalIPAddr || (WiFi.status() == WL_CONNECTED && from == WiFi.gatewayIP());
+}
+
 void handle_nonce() {
-    // Compare IPAddress objects directly — was two String allocations
-    // (.toString() + String(cfg.portal_ip)) on every single admin request.
-    if (coinServer.client().remoteIP() != portalIPAddr) {
+    if (!fromPortalOrGateway()) {
         coinServer.send(403, "application/json", "{\"ok\":false,\"error\":\"forbidden\"}");
         return;
     }
@@ -1226,6 +1233,59 @@ void handle_admin_reset() {
     wipeConfig();
     delay(1000);
     ESP.restart();
+}
+
+// /setportal — the router's hotspot address (or the portal's port) was changed on
+// the admin page. hotspot/nodemcu_portal.sh sends the new one AFTER the change, and
+// again until it worked, so a unit that was off at that moment gets it later.
+// Without this the unit kept posting coin results to the old address and dropped
+// its WiFi every ~20 s because of the "wrong" gateway.
+//   token = md5(PSK:nonce:ip:port:setportal)
+// Only the sender's own address is accepted: a router can point us to itself, not
+// anywhere else. Applied live, without a reboot: a running coin session goes on, and
+// results that still wait in the queue go to the new address.
+void handle_set_portal() {
+    if (!fromPortalOrGateway()) {
+        coinServer.send(403, "application/json", "{\"ok\":false,\"error\":\"forbidden\"}");
+        return;
+    }
+    if (resetNonce.length() == 0 || (millis() - nonceIssuedMs) > NONCE_TTL_MS) {
+        coinServer.send(403, "application/json", "{\"ok\":false,\"error\":\"no_nonce\"}");
+        return;
+    }
+    String ip    = coinServer.arg("ip");
+    String port  = coinServer.arg("port");
+    String token = coinServer.arg("token");
+    char plainPtl[SIG_PLAIN_LEN];
+    snprintf(plainPtl, sizeof(plainPtl), "%s:%s:%s:%s:setportal",
+             cfg.psk, resetNonce.c_str(), ip.c_str(), port.c_str());
+    bool good = sig_ok_buf(token.c_str(), plainPtl);
+    resetNonce = "";   // single-use: burn the nonce regardless of outcome
+    if (!good) {
+        coinServer.send(403, "application/json", "{\"ok\":false,\"error\":\"bad_token\"}");
+        return;
+    }
+    IPAddress newIp;
+    long newPort = port.toInt();
+    if (ip.length() >= sizeof(cfg.portal_ip) || !newIp.fromString(ip) ||
+        newIp != coinServer.client().remoteIP() || newPort < 1 || newPort > 65535) {
+        coinServer.send(200, "application/json", "{\"ok\":false,\"error\":\"bad_portal\"}");
+        return;
+    }
+    char     oldIp[sizeof(cfg.portal_ip)];
+    uint16_t oldPort = cfg.portal_port;
+    memcpy(oldIp, cfg.portal_ip, sizeof(oldIp));
+    ip.toCharArray(cfg.portal_ip, sizeof(cfg.portal_ip));
+    cfg.portal_port = (uint16_t)newPort;
+    if (!saveConfig()) {   // keep RAM == flash
+        memcpy(cfg.portal_ip, oldIp, sizeof(oldIp));
+        cfg.portal_port = oldPort;
+        coinServer.send(200, "application/json", "{\"ok\":false,\"error\":\"write_failed\"}");
+        return;
+    }
+    portalIPAddr = newIp;
+    DBG("[PORTAL] now %s:%u\n", cfg.portal_ip, (unsigned)cfg.portal_port);
+    coinServer.send(200, "application/json", "{\"ok\":true}");
 }
 
 // /setwifi — the portal (wlanbasic.cgi) hands us the NEW credentials for the
@@ -1370,18 +1430,17 @@ void handle_set_freq() {
 // Report running firmware version. Portal-IP only — no reason to let a random
 // hotspot client fingerprint the coin slot's firmware.
 void handle_version() {
-    // Compare IPAddress objects directly — was two String allocations
-    // (.toString() + String(cfg.portal_ip)) on every single admin request.
-    if (coinServer.client().remoteIP() != portalIPAddr) {
+    if (!fromPortalOrGateway()) {
         coinServer.send(403, "application/json", "{\"ok\":false,\"error\":\"forbidden\"}");
         return;
     }
     // Read the actual hardware register (bit 0 of CPU2X: 1 = 160MHz, 0 = 80MHz)
     int actual_mhz = (CPU2X & 1) ? 160 : 80;
 
-    char resp[80];
-    snprintf(resp, sizeof(resp), "{\"ok\":true,\"fw\":\"%s\",\"cpu_mhz\":%d}",
-             FW_VERSION, actual_mhz);
+    // "portal" = where this unit sends its coins; nodemcu_portal.sh compares it.
+    char resp[112];
+    snprintf(resp, sizeof(resp), "{\"ok\":true,\"fw\":\"%s\",\"cpu_mhz\":%d,\"portal\":\"%s:%u\"}",
+             FW_VERSION, actual_mhz, cfg.portal_ip, (unsigned)cfg.portal_port);
     coinServer.send(200, "application/json", resp);
 }
 
@@ -1826,6 +1885,7 @@ void startNormalMode() {
     coinServer.on("/version", handle_version);
     coinServer.on("/update",  handle_update);
     coinServer.on("/setfreq", handle_set_freq);
+    coinServer.on("/setportal", handle_set_portal);
     coinServer.on("/reboot",  handle_reboot);
     coinServer.begin();
 }
@@ -2100,6 +2160,29 @@ void loop() {
         }
         else {
             wrongGwStrikes = 0; // Correct gateway
+        }
+    }
+
+    // Is the portal still where we think it is? If the router's address changed while
+    // this unit kept its connection (it hangs on a separate access point, so the router
+    // cannot disconnect it), everything here still looks healthy: old lease, old gateway.
+    // Three misses in a row = get a new lease; the router then sends us its new address
+    // (/setportal). Never during a coin session: a miss blocks for up to a second.
+    static unsigned long lastPortalCheck = 0;
+    static uint8_t       portalMisses    = 0;
+    if (isHealthy && !sessionActive && !finalizing && millis() - lastPortalCheck > 60000UL) {
+        lastPortalCheck = millis();
+        WiFiClient probe;
+        probe.setTimeout(1000);
+        if (probe.connect(portalIPAddr, cfg.portal_port)) {
+            probe.stop();
+            portalMisses = 0;
+        } else if (++portalMisses >= 3) {
+            portalMisses = 0;
+            DBGLN("[PORTAL] no answer 3 times - reconnecting for a new lease");
+            WiFi.disconnect(false);
+            delay(100);
+            WiFi.begin(cfg.ssid, cfg.pass);
         }
     }
 

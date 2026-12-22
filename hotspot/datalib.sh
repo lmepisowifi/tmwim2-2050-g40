@@ -110,7 +110,7 @@ data_tick() {
     $DATA_TC > "$DATA_ACTIVE_FILE.tc" 2>/dev/null
     if ! DATA_EVENTS=$($BB awk -v f_ul="$DATA_ACTIVE_FILE.ul" -v f_tc="$DATA_ACTIVE_FILE.tc" -v f_arp="$DATA_ARP" \
             -v f_wl="$_dwl" -v f_act="$DATA_ACTIVE_FILE" -v now="$_dnow" -v out="$DATA_ACTIVE_FILE.tmp" -v only="$1" -v rebase="$3" \
-            -v br="$HOTSPOT_BR" -v pfx="$DATA_PFX" -v rate="$DATA_RATE_BPS" -v tmin="$DATA_TMIN" -v tmax="$DATA_TMAX" \
+            -v br="$HOTSPOT_BR" -v gw="$DATA_GW" -v bits="$DATA_BITS" -v rate="$DATA_RATE_BPS" -v tmin="$DATA_TMIN" -v tmax="$DATA_TMAX" \
             -f "$DATA_AWK" "$DATA_ACTIVE_FILE.ul" "$DATA_ACTIVE_FILE.tc" "$DATA_ARP" "$_dwl" "$DATA_ACTIVE_FILE"); then
         $BB rm -f "$DATA_ACTIVE_FILE.tmp" 2>/dev/null; _data_unlock_if "$_tk"; return 1
     fi
@@ -129,7 +129,7 @@ data_env_init() {   # derive the meter's inputs from the daemon's own variables;
     DATA_IPT="iptables -t filter -L HOTSPOT_FWD -v -n -x"
     DATA_TC="tc -s class show dev ${HOTSPOT_BR:-br1} parent 2:"
     DATA_ARP=/proc/net/arp
-    DATA_PFX=${PORTAL_IP%.*}                                  # same /24 prefix ip_to_cid compares against
+    DATA_GW=$PORTAL_IP; DATA_BITS=${PORTAL_BITS:-24}          # the hotspot's network, as in ip_to_cid
     DATA_RATE_BPS=$(data_rate_bps "${GLOBAL_RATE:-50mbit}")
 }
 data_hold()    { local _dx _dy; read -r _dx _dy < /proc/uptime; echo "${_dx%%.*}" > "$DATA_HOLD"; }
@@ -344,17 +344,20 @@ function strip(s,   t) { t = s; sub(/^0+/, "", t); return (t == "") ? "0" : t }
 }
 
 # ---- MAC -> class id without the daemon (spec 8.3 rule 4, D-36): ip_to_cid's rule on get_ip_for_mac's lookup ----
-# Prints the CID (last octet + 400, host octet 5..254 inside the portal /24) or nothing. Needs PORTAL_IP (coin_config.env) for the prefix.
+# Prints the CID (see ip_to_cid in lmehspt.sh) or nothing. Needs PORTAL_IP and PORTAL_BITS (coin_config.env).
 _data_ip_to_cid() {
     local _dm="$1" _dip=""
     [ -n "$_dm" ] || return 0
-    [ -n "$DATA_PFX" ] || data_env_init
+    [ -n "$DATA_GW" ] || data_env_init
     # neighbour table scoped to the bridge, FAILED dropped (STALE and DELAY still map), as get_ip_for_mac; /proc/net/arp is the meter's own source
     _dip=$(ip neigh show dev "${HOTSPOT_BR:-br1}" 2>/dev/null | $BB grep -i "$_dm" | $BB grep -vi FAILED | $BB awk '{print $1}' | $BB head -n 1)
     [ -n "$_dip" ] || _dip=$($BB awk -v m="$_dm" -v br="${HOTSPOT_BR:-br1}" \
         'FNR > 1 && $6 == br && $3 != "0x0" && tolower($4) == tolower(m) { print $1; exit }' "${DATA_ARP:-/proc/net/arp}" 2>/dev/null)
-    printf '%s' "$_dip" | $BB awk -F. -v p="$DATA_PFX" \
-        'BEGIN { split(p, a, ".") } NF == 4 && $1 == a[1] && $2 == a[2] && $3 == a[3] && $4 + 0 >= 5 && $4 + 0 <= 254 { print $4 + 400 }'
+    printf '%s' "$_dip" | $BB awk -F. -v g="$DATA_GW" -v b="$DATA_BITS" '
+        BEGIN { split(g, a, "."); s = (b == 22) ? 1024 : (b == 23) ? 512 : 256; n = int((a[3] * 256 + a[4]) / s) }
+        NF == 4 && $1 == a[1] && $2 == a[2] && int(($3 * 256 + $4) / s) == n {
+            h = ($3 * 256 + $4) % s
+            if (h >= 5 && h <= s - 2) print (h <= 254) ? h + 400 : h + 1400 }'
 }
 
 # Counter baselines read now (A-29: never assume 0): DATA_UL_BASE from the MAC's HOTSPOT_FWD ACCEPT rule, DATA_DL_BASE from class 2:CID

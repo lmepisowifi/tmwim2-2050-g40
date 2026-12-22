@@ -21,7 +21,10 @@
 # -v rate=BYTES_PER_SEC_PER_DIRECTION  -v tmin=SECONDS  -v tmax=SECONDS
 # -v rebase=""|ul|dl|all  after a planned rebuild: do not charge the side that was recreated, just re-read its base
 # stdout events: EXHAUST mac over | MISSING mac ul dl | CIDCHG mac old new | NEXT seconds
-BEGIN { rtot = 2 * rate; next_t = tmax; nrows = 0 }
+BEGIN {
+    rtot = 2 * rate; next_t = tmax; nrows = 0
+    split(gw, ga, "."); nsize = (bits == 22) ? 1024 : (bits == 23) ? 512 : 256; nnet = int((ga[3] * 256 + ga[4]) / nsize)
+}
 FILENAME == f_ul {
     if ($3 == "ACCEPT")
         for (i = 9; i < NF; i++)
@@ -42,11 +45,14 @@ FILENAME == f_act {
     mac = $1; cid = $2; ulb = $3; dlb = $4; rem = $5; ex = $6; dead = $7
     key = mac; gsub(/:/, "", key)
     if ((only != "" && mac != only) || (key in wl)) { print $0 > out; next }
-    # follow an IP change: same rule as ip_to_cid (portal /24, host octet 5..254, cid = octet + 400)
+    # follow an IP change: same rule as ip_to_cid in lmehspt.sh (position in the portal's network + 400, above 254 + 1400)
     ncid = cid
     if (mac in ip) {
         n = split(ip[mac], o, ".")
-        if (n == 4 && (o[1] "." o[2] "." o[3]) == pfx && o[4] + 0 >= 5 && o[4] + 0 <= 254) ncid = o[4] + 400
+        if (n == 4 && o[1] == ga[1] && o[2] == ga[2] && int((o[3] * 256 + o[4]) / nsize) == nnet) {
+            h = (o[3] * 256 + o[4]) % nsize
+            if (h >= 5 && h <= nsize - 2) ncid = (h <= 254) ? h + 400 : h + 1400
+        }
     }
     if (!(mac in hasul) || !(cid in hasdl)) {          # cannot meter: keep the row, keep its old TS
         print $0 > out
