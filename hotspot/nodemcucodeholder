@@ -19,13 +19,19 @@
 //   → Reboots and connects to your hotspot network as STA
 //
 // FACTORY RESET (hardware):
-//   → Wire a momentary button between D1 (GPIO5) and GND
-//   → Hold it during power-on for 3+ seconds
+//   → Connect D5 (GPIO14) to the G pin right next to it, e.g. with the tip of
+//     a screwdriver (or D1 (GPIO5) to GND with a button or a wire, as before)
+//   → Power on, or press RST, and hold it for 3+ seconds: the blue LED is on
+//   → Let go when the LED blinks quickly: the saved settings are wiped
 //
 // FACTORY RESET (software, no extra hardware):
 //   → From the portal machine, curl or wget:
 //      http://<nodemcu-ip>:8080/reset
 //   → Only accepts connections from PORTAL_IP (set in config)
+//
+// SETUP OVER USB (no WiFi needed):
+//   → The NodeMCU page of https://lmepisowifi.github.io (Chrome / Edge), or type
+//     @HELP in a serial monitor at 115200 baud. See "USB SERIAL MANAGER" below.
 
 
 #include <ESP8266WiFi.h>
@@ -40,6 +46,8 @@
 const int COIN_PIN        = D6;  // GPIO12  pulse input from coin acceptor
 const int COIN_ENABLE_PIN = D7;  // GPIO13  inhibit line
 const int RESET_PIN       = D1;  // GPIO5   external button to GND → hold 3s on boot
+const int RESET_PIN_2     = D5;  // GPIO14  same, next to a G pin: a screwdriver tip bridges the two
+const int STATUS_LED_PIN  = D4;  // GPIO2   on-board blue LED, LOW = on
 
 // Most PH coin acceptors: HIGH=accept, LOW=block. Flip if yours is inverted.
 const int COIN_ENABLE_ACTIVE = HIGH;
@@ -59,7 +67,7 @@ const int COIN_ENABLE_ACTIVE = HIGH;
 // ota.sh compares it against the release manifest's nodemcu_version and pushes a
 // self-flash ONLY when they differ, so a portal-only update (www2/hotspot files)
 // never needlessly reflashes the coin slot.
-#define FW_VERSION          "1.3.5"
+#define FW_VERSION          "1.4.0"
 // No AP password — open so owner can connect immediately on first setup
 
 // ── CONFIG STRUCT ─────────────────────────────────────────────────────
@@ -1504,6 +1512,218 @@ void handle_update() {
 }
 
 
+// ══════════════════════════════════════════════════════════════════════
+// USB SERIAL MANAGER — settings, scan, reboot and factory reset over the USB
+// cable. The other side is assets/nodemcu.js of lmepisowifi.github.io.
+//
+// One command per line, 115200 baud, first character '@'. Every command gets
+// exactly one closing answer (@OK, @ERR <code> or the tag in brackets):
+//   @PING                 [@PONG <version>]
+//   @INFO                 [@INFO {json}]   state of the unit
+//   @GET                  [@CFG {json}]    the saved settings
+//   @SET <key> <value>    stage one setting: ssid pass psk ip port coinval timeout cpufreq
+//   @SAVE [force]         write the staged settings to flash and reboot
+//   @DISCARD              forget the staged settings
+//   @SCAN                 @NET {json} per network [@SCANDONE <count>]
+//   @REBOOT [force]
+//   @FACTORY YES [force]  delete the settings, reboot into the setup AP
+// After a start the unit says @READY {json} on its own.
+//
+// Reboots answer @ERR session_active while a customer inserts coins or a coin
+// result is not delivered yet; "force" overrides that.
+// @GET shows the WiFi password and the PSK. That gives nothing away: whoever has
+// the USB port can read the whole flash anyway. Keep the box locked.
+// ══════════════════════════════════════════════════════════════════════
+#define USBF(fmt, ...) Serial.printf_P(PSTR(fmt), ##__VA_ARGS__)   // texts stay in flash, RAM is scarce
+Config usbStaged;                 // copy of cfg that @SET changes; cfg itself only changes in @SAVE
+bool   usbHasStaged = false;
+
+static void usbErr(const char* code) { Serial.print("@ERR "); Serial.println(code); }
+static bool usbBusy() { return sessionActive || finalizing || resultQCount > 0; }
+
+// "key":"value" with everything escaped that JSON wants escaped. No heap.
+static void usbJsonStr(const char* key, const char* v) {
+    USBF("\"%s\":\"", key);
+    for (; *v; v++) {
+        uint8_t c = (uint8_t)*v;
+        if (c == '"' || c == '\\') { Serial.write('\\'); Serial.write(c); }
+        else if (c < 0x20)         USBF("\\u%04x", c);
+        else                       Serial.write(c);
+    }
+    Serial.write('"');
+}
+
+static void usbInfo(const char* tag) {
+    bool linked = !isSetupMode && WiFi.status() == WL_CONNECTED;
+    IPAddress ip = isSetupMode ? WiFi.softAPIP() : WiFi.localIP();
+    USBF("@%s {\"fw\":\"%s\",\"mode\":\"%s\",", tag, FW_VERSION, isSetupMode ? "setup" : "normal");
+    USBF("\"chip\":\"%06x\",\"flash\":%u,", ESP.getChipId(), ESP.getFlashChipRealSize());
+    usbJsonStr("mac", WiFi.macAddress().c_str());
+    USBF(",\"cpu\":%u,\"heap\":%u,", (unsigned)(cfg.cpu_freq_mhz == 160 ? 160 : 80), ESP.getFreeHeap());
+    USBF("\"uptime\":%lu,", millis() / 1000UL);
+    usbJsonStr("reset", ESP.getResetReason().c_str());
+    USBF(",\"wifi\":\"%s\",", isSetupMode ? "ap" : linked ? "connected" : "disconnected");
+    if (isSetupMode || linked) USBF("\"ip\":\"%u.%u.%u.%u\",", ip[0], ip[1], ip[2], ip[3]);
+    else                       Serial.print("\"ip\":\"\",");
+    USBF("\"rssi\":%d,", linked ? (int)WiFi.RSSI() : 0);
+    USBF("\"session\":%d,\"pesos\":%d}\r\n", sessionActive ? 1 : 0, (int)coinPesos);
+}
+
+static void usbGet() {
+    Serial.print("@CFG {");
+    usbJsonStr("ssid", cfg.ssid); Serial.write(',');
+    usbJsonStr("pass", cfg.pass); Serial.write(',');
+    // the example PSK of a unit that is not set up is no setting: show an empty field
+    usbJsonStr("psk", strcmp(cfg.psk, DEFAULT_PSK) == 0 ? "" : cfg.psk); Serial.write(',');
+    usbJsonStr("ip", cfg.portal_ip);
+    USBF(",\"port\":%u,\"coinval\":%u,", (unsigned)cfg.portal_port, (unsigned)cfg.coin_value);
+    USBF("\"timeout\":%u,\"cpufreq\":%u}\r\n", (unsigned)cfg.timeout_sec, (unsigned)(cfg.cpu_freq_mhz == 160 ? 160 : 80));
+}
+
+// Whole number lo..hi, digits only. -1 = not that.
+static long usbNum(const char* v, long lo, long hi) {
+    size_t n = strlen(v);
+    if (n == 0 || n > 5) return -1;
+    for (size_t i = 0; i < n; i++) if (v[i] < '0' || v[i] > '9') return -1;
+    long x = atol(v);
+    return (x >= lo && x <= hi) ? x : -1;
+}
+
+// Cuts spaces at both ends (PSK and IP: see handle_save on pasted PSKs).
+static char* usbTrim(char* v) {
+    while (*v == ' ' || *v == '\t') v++;
+    size_t n = strlen(v);
+    while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) v[--n] = '\0';
+    return v;
+}
+
+static void usbSet(char* arg) {
+    char* v = strchr(arg, ' ');
+    if (v) *v++ = '\0'; else v = arg + strlen(arg);
+    if (!usbHasStaged) { usbStaged = cfg; usbHasStaged = true; }
+    long x;
+    if (!strcmp(arg, "ssid")) {
+        if (!*v)                               return usbErr("ssid_required");
+        if (strlen(v) >= sizeof(cfg.ssid))     return usbErr("ssid_too_long");
+        strcpy(usbStaged.ssid, v);
+    } else if (!strcmp(arg, "pass")) {
+        if (strlen(v) >= sizeof(cfg.pass))     return usbErr("pass_too_long");
+        strcpy(usbStaged.pass, v);
+    } else if (!strcmp(arg, "psk")) {
+        v = usbTrim(v);
+        if (!*v || strlen(v) >= sizeof(cfg.psk)) return usbErr("psk_length_1_127");
+        if (!strcmp(v, DEFAULT_PSK))           return usbErr("psk_is_example");
+        strcpy(usbStaged.psk, v);
+    } else if (!strcmp(arg, "ip")) {
+        IPAddress t;
+        v = usbTrim(v);
+        if (strlen(v) >= sizeof(cfg.portal_ip) || !t.fromString(v)) return usbErr("ip_invalid");
+        strcpy(usbStaged.portal_ip, v);
+    } else if (!strcmp(arg, "port")) {
+        if ((x = usbNum(v, 1, 65535)) < 0)     return usbErr("port_range_1_65535");
+        usbStaged.portal_port = (uint16_t)x;
+    } else if (!strcmp(arg, "coinval")) {
+        if ((x = usbNum(v, 1, 255)) < 0)       return usbErr("coinval_range_1_255");
+        usbStaged.coin_value = (uint8_t)x;
+    } else if (!strcmp(arg, "timeout")) {
+        if ((x = usbNum(v, 1, 255)) < 0)       return usbErr("timeout_range_1_255");
+        usbStaged.timeout_sec = (uint8_t)x;
+    } else if (!strcmp(arg, "cpufreq")) {
+        x = usbNum(v, 80, 160);
+        if (x != 80 && x != 160)               return usbErr("cpufreq_80_or_160");
+        usbStaged.cpu_freq_mhz = (uint8_t)x;
+    } else return usbErr("unknown_key");
+    Serial.println("@OK");
+}
+
+static void usbRestart() {
+    Serial.println("@OK");
+    Serial.flush();
+    setCoinAcceptor(false);   // keep the slot blocked across the reboot
+    delay(100);
+    ESP.restart();
+}
+
+static void usbSave(bool force) {
+    if (!usbHasStaged)                                              return usbErr("nothing_staged");
+    if (!usbStaged.ssid[0])                                         return usbErr("ssid_required");
+    if (!usbStaged.psk[0] || !strcmp(usbStaged.psk, DEFAULT_PSK))   return usbErr("psk_required");
+    if (usbBusy() && !force)                                        return usbErr("session_active");
+    static Config before;     // static: 290 bytes the small stack does not need to carry
+    before = cfg;
+    cfg = usbStaged;
+    if (!saveConfig()) { cfg = before; return usbErr("littlefs_write_failed"); }   // keep RAM == flash
+    usbRestart();
+}
+
+static void usbScan() {
+    if (usbBusy()) return usbErr("session_active");    // a scan leaves the channel for about 2 s
+    // A station that keeps trying to connect makes scans fail, so pause that.
+    bool retry = !isSetupMode && WiFi.status() != WL_CONNECTED;
+    if (retry) { WiFi.disconnect(false); delay(50); }
+    int n = WiFi.scanNetworks();
+    for (int i = 0; i < n; i++) {
+        Serial.print("@NET {");
+        usbJsonStr("ssid", WiFi.SSID(i).c_str());
+        USBF(",\"rssi\":%d,\"enc\":%d}\r\n", (int)WiFi.RSSI(i), WiFi.encryptionType(i) == ENC_TYPE_NONE ? 0 : 1);
+    }
+    WiFi.scanDelete();
+    if (retry) WiFi.begin(cfg.ssid, cfg.pass);
+    if (n < 0) return usbErr("scan_failed");
+    USBF("@SCANDONE %d\r\n", n);
+}
+
+static void usbCommand(char* line) {
+    char* arg = strchr(line, ' ');
+    if (arg) *arg++ = '\0'; else arg = line + strlen(line);
+    if      (!strcmp(line, "@PING"))    { Serial.print("@PONG "); Serial.println(FW_VERSION); }
+    else if (!strcmp(line, "@INFO"))    usbInfo("INFO");
+    else if (!strcmp(line, "@GET"))     usbGet();
+    else if (!strcmp(line, "@SET"))     usbSet(arg);
+    else if (!strcmp(line, "@SAVE"))    usbSave(!strcmp(arg, "force"));
+    else if (!strcmp(line, "@DISCARD")) { usbHasStaged = false; Serial.println("@OK"); }
+    else if (!strcmp(line, "@SCAN"))    usbScan();
+    else if (!strcmp(line, "@REBOOT")) {
+        if (usbBusy() && strcmp(arg, "force")) return usbErr("session_active");
+        usbRestart();
+    }
+    else if (!strcmp(line, "@FACTORY")) {
+        bool force = !strcmp(arg, "YES force");
+        if (!force && strcmp(arg, "YES")) return usbErr("say_FACTORY_YES");
+        if (usbBusy() && !force)          return usbErr("session_active");
+        wipeConfig();
+        usbRestart();
+    }
+    else if (!strcmp(line, "@HELP"))
+        Serial.println(F("@HELP @PING @INFO @GET @SET <key> <value> @SAVE @DISCARD @SCAN @REBOOT @FACTORY YES; keys: ssid pass psk ip port coinval timeout cpufreq"));
+    else usbErr("unknown_command");
+}
+
+// Collects a line without waiting for it. Called from loop() and from every wait
+// of connectWiFi(): a unit with a wrong WiFi password is the one that needs USB most.
+void usbPoll() {
+    static char    buf[176];        // longest valid line: "@SET psk " + 127 characters
+    static uint8_t len = 0;
+    static bool    tooLong = false;
+    while (Serial.available() > 0) {
+        char c = (char)Serial.read();
+        if (c != '\n' && c != '\r') {
+            if (len < sizeof(buf) - 1) buf[len++] = c; else tooLong = true;
+            continue;
+        }
+        buf[len] = '\0';
+        bool cmd = len > 0 && buf[0] == '@', bad = tooLong;
+        len = 0; tooLong = false;
+        if (cmd) { if (bad) usbErr("line_too_long"); else usbCommand(buf); }
+    }
+}
+
+// delay() that keeps answering USB
+static void waitUsb(unsigned long ms) {
+    unsigned long t0 = millis();
+    do { usbPoll(); delay(10); } while (millis() - t0 < ms);
+}
+
 bool connectWiFi() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
@@ -1519,11 +1739,12 @@ bool connectWiFi() {
     unsigned long lastAttemptMs = 0;
 
     while (WiFi.status() != WL_CONNECTED && (millis() - start) < MAX_BOOT_WAIT_MS) {
-        if (millis() - lastAttemptMs >= RETRY_INTERVAL_MS) {
+        // The first attempt starts at once (0 = none yet; it used to wait until 15 s after power-on).
+        if (lastAttemptMs == 0 || millis() - lastAttemptMs >= RETRY_INTERVAL_MS) {
             lastAttemptMs = millis();
             WiFi.begin(cfg.ssid, cfg.pass);
         }
-        delay(250);
+        waitUsb(250);
         yield();
     }
 
@@ -1536,7 +1757,7 @@ bool connectWiFi() {
         if (millis() - gwStart >= GW_WAIT_MS) {
             return false;
         }
-        delay(2500);
+        waitUsb(2500);
         yield();
         WiFi.disconnect(false);
         delay(100);
@@ -1544,7 +1765,7 @@ bool connectWiFi() {
         
         unsigned long rStart = millis();
         while (WiFi.status() != WL_CONNECTED && (millis() - rStart) < 8000UL) {
-            delay(250);
+            waitUsb(250);
             yield();
         }
         if (WiFi.status() != WL_CONNECTED) return false;
@@ -1592,7 +1813,7 @@ void startNormalMode() {
     // saved credentials is what made the device "reset itself" into setup mode
     // during ONT boot. Instead we always start the coin server and let the
     // loop() watchdog + SDK auto-reconnect keep trying until the AP appears.
-    // Genuinely-wrong credentials are recovered via the D1 factory-reset button
+    // Genuinely-wrong credentials are recovered via the D5/D1 factory-reset pins
     // or the signed /reset endpoint — not by self-wiping on a transient miss.
     connectWiFi();
 
@@ -1645,6 +1866,53 @@ extern "C" void preloop_update_frequency() {
 // ARDUINO SETUP & LOOP
 // ══════════════════════════════════════════════════════════════════════
 
+// ── Factory reset with the pins ───────────────────────────────────────
+// Hold D5 (GPIO14, next to a G pin) or D1 (GPIO5) to GND while the board starts
+// → wipes /cfg.txt → reboots into the setup AP. Read only at boot, so nothing
+// that happens while customers use the coin slot can trigger it.
+// A screwdriver held by hand does not touch evenly: gaps up to RESET_GAP_MS
+// are ignored, but the pin must be LOW in most of the readings, so a noisy
+// input does not count as a reset.
+const unsigned long RESET_HOLD_MS = 3000;
+const unsigned long RESET_GAP_MS  = 250;
+
+bool resetPinLow() {
+    return digitalRead(RESET_PIN) == LOW || digitalRead(RESET_PIN_2) == LOW;
+}
+
+void checkResetPins() {
+    pinMode(RESET_PIN,   INPUT_PULLUP);
+    pinMode(RESET_PIN_2, INPUT_PULLUP);
+    if (!resetPinLow()) return;            // the usual start: no delay at all
+
+    // Open drain: the LED pin is only ever pulled LOW, never driven HIGH.
+    pinMode(STATUS_LED_PIN, OUTPUT_OPEN_DRAIN);
+    digitalWrite(STATUS_LED_PIN, LOW);     // on: "keep holding"
+    unsigned long start = millis(), lastLow = start, reads = 0, lows = 0;
+    while (millis() - start <= RESET_HOLD_MS) {
+        delay(10);                         // also feeds the soft watchdog (it bites at ~3.2 s)
+        reads++;
+        if (resetPinLow()) { lows++; lastLow = millis(); }
+        else if (millis() - lastLow > RESET_GAP_MS) break;   // let go too early
+    }
+    if (millis() - start <= RESET_HOLD_MS || lows * 2 < reads) {
+        pinMode(STATUS_LED_PIN, INPUT_PULLUP);
+        return;                            // normal boot, nothing wiped
+    }
+
+    if (LittleFS.begin()) wipeConfig();
+    Serial.println("[BOOT] reset pins held: settings wiped, let go to restart");
+    // Quick blinking: "done, let go". Restart only after that, or the board
+    // would find the pins held again and restart over and over.
+    lastLow = millis();
+    while (millis() - lastLow < 500) {
+        if (resetPinLow()) lastLow = millis();
+        digitalWrite(STATUS_LED_PIN, (millis() / 100) % 2 ? HIGH : LOW);
+        delay(10);
+    }
+    ESP.restart();
+}
+
 void setup() {
     // Inhibit the coin slot BEFORE anything else: Serial.begin()/delay() below
     // take 60 ms+ during which the enable pin would still be floating.
@@ -1670,22 +1938,8 @@ void setup() {
     pinMode(COIN_ENABLE_PIN, OUTPUT);
     setCoinAcceptor(false);   // block coins on boot until a session starts
 
-    // ── Factory reset via D1 button held 3s ─────────────────────────
-    // Wire a momentary button between D1 (GPIO5) and GND.
-    // Hold during power-on → wipes /cfg.txt → reboots into setup AP.
-    pinMode(RESET_PIN, INPUT_PULLUP);
-    if (digitalRead(RESET_PIN) == LOW) {
-        unsigned long held = millis();
-        while (digitalRead(RESET_PIN) == LOW) {
-            delay(10);   // feed the soft watchdog: it bites at ~3.2 s and this loop runs for 3 s
-            if (millis() - held > 3000) {
-                if (LittleFS.begin()) wipeConfig();
-                delay(200);
-                ESP.restart();
-            }
-        }
-        // Released before 3s — normal boot, don't reset
-    }
+    checkResetPins();   // D5 or D1 held to GND for 3 s → wipes the settings, reboots into the setup AP
+
 
     attachInterrupt(digitalPinToInterrupt(COIN_PIN), onCoinPulse, CHANGE);
 
@@ -1695,6 +1949,7 @@ void setup() {
         // Filesystem mount failed — can't save config, go to setup mode
         // (setup page will show save error; owner should check partition table)
         startSetupMode();
+        usbInfo("READY");
         return;
     }
 
@@ -1706,14 +1961,17 @@ void setup() {
         DBG("[BOOT] config loaded: SSID=%s PSK=%s portal=%s:%u\n",
             cfg.ssid, dbgMask(cfg.psk).c_str(), cfg.portal_ip, cfg.portal_port);
         dbgHexPsk();   // byte-for-byte dump to catch invisible PSK characters
+        usbInfo("READY");      // before the WiFi wait of up to 2 minutes; USB is answered during it
         startNormalMode();
     } else {
         DBGLN("[BOOT] no valid config — entering setup AP mode");
         startSetupMode();
+        usbInfo("READY");
     }
 }
 
 void loop() {
+    usbPoll();
     if (isSetupMode) {
         setupServer.handleClient();
         return;
