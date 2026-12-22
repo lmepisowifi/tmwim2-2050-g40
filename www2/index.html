@@ -133,6 +133,10 @@
            the layout box tree so the inner .col-* becomes the row's direct flex
            child again, restoring the 2-up, equal-height grid. */
         .dash-card-slot { display: contents; }
+
+        /* The warnings above the cards: as wide as the cards, with the same gap (style.css sets the margin of .alert with !important) */
+        .dash-alert { margin: 0 0 1rem !important; }
+        @media (max-width: 991.98px) { .dash-alert { margin: 0 0.5rem 1rem !important; } }
         /* Dashboard cards have very different heights (e.g. short "LAN Ports" vs
            tall "System"). A wrapping 2-column flex/grid makes every row as tall as
            its tallest card, so a short card leaves a big empty gap beneath it.
@@ -153,7 +157,7 @@
            Fix: zero the row negative margins and add explicit column padding
            so cards sit ~20px from viewport on mobile. */
         @media (max-width: 991.98px) {
-            #dash-grid { margin-left: 0; margin-right: 0; }
+            #dash-grid { margin: 0; }    /* also the top: the negative one put the first card over the lower edge of a warning */
             .dash-card-slot > [class*="col-"] { padding-left: 0.5rem; padding-right: 0.5rem; }
         }
         @media (min-width: 992px) {
@@ -179,7 +183,7 @@
 
     <div class="container mt-4">
         <!-- Shown by checkDefaultPassword() while the admin password is still the factory default -->
-        <div id="default-pw-warning" class="alert alert-danger mb-3" role="alert" style="display:none">
+        <div id="default-pw-warning" class="alert alert-danger dash-alert" role="alert" style="display:none">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                     <strong>Default login password in use.</strong>
@@ -190,13 +194,12 @@
             </div>
         </div>
         <!-- Shown by checkDefaultPassword() while the coin-slot PSK is a value published in the public source -->
-        <div id="default-psk-warning" class="alert alert-warning mb-3" role="alert" style="display:none">
+        <div id="default-psk-warning" class="alert alert-warning dash-alert" role="alert" style="display:none">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                     <strong>Default coin-slot PSK in use.</strong>
-                    The shared secret that signs coin credits is still a value published in the project's public source,
-                    so it is not secret. Set your own on the NodeMCU page <em>and</em> enter the same PSK in the
-                    NodeMCU's own setup page &mdash; if the two differ, coins stop crediting.
+                    It is public, so coin credits can be faked. Set your own on the NodeMCU page <em>and</em> the same one
+                    in the NodeMCU's own setup page. If the two differ, coins stop crediting.
                 </div>
                 <a href="/hotspot-nodemcus.html" class="btn btn-sm btn-warning">Change PSK</a>
             </div>

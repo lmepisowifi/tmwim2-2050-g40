@@ -37,6 +37,13 @@
         .badge-new  { background: rgba(255,193,7,.18);   color:var(--lme-warn, #ffd666); }
         .badge-busy { background: rgba(13,110,253,.18);  color:var(--lme-info, #8ab6ff); }
         .badge-err  { background: rgba(220,53,69,.18);   color:var(--lme-danger, #f1a1a9); }
+        .opt-row { display:flex; justify-content:space-between; align-items:center; gap:14px; margin-top:14px; font-size:13px; }
+        .opt-row .field-hint { margin-top:1px; }
+        .ota-more { margin-top:12px; border-top:1px solid var(--border-color); }
+        .ota-more summary { padding-top:10px; font-size:12px; font-weight:600; color:var(--text-secondary); cursor:pointer; }
+        .ota-more summary:hover { color:var(--text-primary); }
+        .ota-more > .field-hint { margin-top:12px; }
+        .ota-more code { overflow-wrap:anywhere; }
         #ota-log { background: var(--bg-input, #111); border:1px solid var(--border-color,#333);
             border-radius:6px; padding:10px; font-family:monospace; font-size:12px;
             white-space:pre-wrap; max-height:240px; overflow:auto; display:none; margin-top:12px; }
@@ -47,11 +54,11 @@
 <body>
     <script src="/js/nav.js?v=1.0.0"></script>
 
-    <div class="container mt-5">
+    <div class="container mt-4">
         <div class="row justify-content-center">
             <div class="col-md-6">
 
-                <div class="card mb-4">
+                <div class="card mb-3">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span>Software Update</span>
                         <span id="ota-badge" class="status-badge badge-ok">
@@ -64,37 +71,6 @@
                         <div class="kv"><span class="k">Latest on GitHub</span><span class="v" id="lat-ver">—</span></div>
                         <div class="notes-box" id="notes-box"></div>
 
-                        <div class="d-flex align-items-start gap-3 mt-3">
-                            <div class="wlan-toggle" id="auto-toggle" role="switch" aria-checked="false"
-                                 onclick="onToggleAuto()" title="Automatic updates" style="margin-top:2px">
-                                <div class="wlan-toggle-knob"></div>
-                            </div>
-                            <span style="font-size:13px">
-                                Automatic updates
-                                <span style="color:var(--text-secondary)">— check every 6 hours and install automatically</span>
-                            </span>
-                        </div>
-
-                        <div class="d-flex align-items-start gap-3 mt-3">
-                            <div class="wlan-toggle" id="tls-toggle" role="switch" aria-checked="false"
-                                 onclick="onToggleTls()" title="Skip HTTPS certificate check" style="margin-top:2px">
-                                <div class="wlan-toggle-knob"></div>
-                            </div>
-                            <span style="font-size:13px">
-                                Skip certificate check
-                                <span style="color:var(--text-secondary)">— download with <code>--no-check-certificate</code> instead of verifying HTTPS certificates</span>
-                                <div class="field-hint">
-                                    Leave this off unless updates fail with a certificate error that
-                                    can't be fixed (a wrong device clock is the usual cause). Applies to
-                                    updates, module downloads and Telegram/Discord alerts.
-                                </div>
-                                <div class="field-hint" id="tls-warn" style="color:var(--lme-warn, #ffd666);display:none">
-                                    Certificate checking is OFF. Anyone between this device and GitHub
-                                    could replace an update with malicious code.
-                                </div>
-                            </span>
-                        </div>
-
                         <div class="d-grid gap-2 mt-3">
                             <button class="btn btn-secondary" id="check-btn" onclick="doCheck()">Check for updates</button>
                             <button class="btn btn-primary" id="update-btn" onclick="doUpdate()" style="display:none">Update now</button>
@@ -102,22 +78,46 @@
 
                         <div id="ota-log"></div>
 
-                        <div class="field-hint mt-3">
-                            Updates are downloaded from
-                            <code>github.com/lmepisowifi/tmwim2-2050-g40</code>,
-                            verified by SHA-256, and applied atomically. If the device is unhealthy
-                            afterward it rolls back automatically. Your users, vouchers, income and
-                            portal customisations are preserved.
+                        <div class="opt-row">
+                            <div>Automatic updates
+                                <div class="field-hint">Checks every 6 hours and installs by itself.</div>
+                            </div>
+                            <div class="wlan-toggle" id="auto-toggle" role="switch" aria-checked="false"
+                                 onclick="onToggleAuto()" title="Automatic updates">
+                                <div class="wlan-toggle-knob"></div>
+                            </div>
                         </div>
+                        <div class="field-hint" id="tls-warn" style="color:var(--lme-warn, #ffd666);display:none">
+                            Certificate checking is OFF. Anyone between this device and GitHub
+                            could replace an update with malicious code.
+                        </div>
+
+                        <details class="ota-more" id="ota-more">
+                            <summary>More</summary>
+                            <div class="opt-row">
+                                <div>Skip certificate check
+                                    <div class="field-hint">Only if updates fail with a certificate error. Check the router's clock first,
+                                        it is the usual cause. Also applies to modules and Telegram/Discord alerts.</div>
+                                </div>
+                                <div class="wlan-toggle" id="tls-toggle" role="switch" aria-checked="false"
+                                     onclick="onToggleTls()" title="Skip HTTPS certificate check">
+                                    <div class="wlan-toggle-knob"></div>
+                                </div>
+                            </div>
+                            <div class="field-hint">
+                                Updates come from <code>github.com/lmepisowifi/tmwim2-2050-g40</code> and are checked with SHA-256.
+                                If the router does not work properly after one, it goes back by itself. Users, vouchers, income and your
+                                portal changes are kept.
+                            </div>
+                        </details>
                     </div>
                 </div>
 
                 <div class="card">
                     <div class="card-header">Rollback</div>
                     <div class="card-body">
-                        <p class="field-hint" style="margin-bottom:12px">
-                            Restore the previous version kept from the last update (available only
-                            immediately after an update, before the next one).
+                        <p class="field-hint" style="margin:0 0 10px">
+                            Go back to the version from before the last update, if the router still has it.
                         </p>
                         <div class="d-grid">
                             <button class="btn btn-outline-warning" id="rollback-btn" onclick="doRollback()">Roll back to previous version</button>
@@ -125,7 +125,7 @@
                     </div>
                 </div>
 
-                <div class="card mt-4">
+                <div class="card mt-3">
                     <div class="card-header d-flex justify-content-between align-items-center">
                         <span>Changelog</span>
                         <button class="btn btn-sm btn-secondary" onclick="loadChangelog()">Refresh</button>
@@ -285,6 +285,7 @@
         t.classList.toggle('on', skip);
         t.setAttribute('aria-checked', skip ? 'true' : 'false');
         document.getElementById('tls-warn').style.display = skip ? 'block' : 'none';
+        if (skip) document.getElementById('ota-more').open = true;    // the switch that is on must be in sight
     }
 
     async function onToggleTls() {
