@@ -1562,7 +1562,8 @@ ip_to_cid() {
 }
 save_ip_map() {
     local mac=$1 ip=$2
-    $BB grep -vi "^$mac " "$IP_MAP_FILE" > /tmp/ip_map.tmp 2>/dev/null
+    # One line per client and one per address: a client that left must not keep an address another client has now.
+    $BB awk -v m="$mac" -v i="$ip" 'tolower($1) != tolower(m) && $2 != i' "$IP_MAP_FILE" > /tmp/ip_map.tmp 2>/dev/null
     echo "$mac $ip" >> /tmp/ip_map.tmp
     $BB mv /tmp/ip_map.tmp "$IP_MAP_FILE"
 }
@@ -1575,8 +1576,23 @@ get_ip_for_mac() {
     # creation, zeroes out download packet counting in check_inactivity(),
     # and sends the liveness ping to the wrong address, all at once. Filter
     # out FAILED entries too; STALE/DELAY are still usable mappings.
-    ip=$(ip neigh show dev "$HOTSPOT_BR" 2>/dev/null | $BB grep -i "$mac" | $BB grep -vi FAILED | $BB awk '{print $1}' | head -1)
+    # After an address change the kernel keeps the old entry (STALE) next to the new one, in no useful order. The entry in use wins
+    # (REACHABLE, then DELAY/PROBE); between two unused ones the address known before stays. Once the new address is in use, the unused
+    # old entry is deleted, so everything else that reads the table (data meter, admin page, login) sees the new address too.
+    local _gi_known _gi_old
+    _gi_known=$($BB grep -i "^$mac " "$IP_MAP_FILE" 2>/dev/null | $BB awk '{print $2; exit}')
+    ip=$(ip -f inet neigh show dev "$HOTSPOT_BR" 2>/dev/null | $BB awk -v m="$mac" -v k="$_gi_known" '
+        { hw = ""; for (i = 2; i < NF; i++) if ($i == "lladdr") hw = tolower($(i + 1))
+          if (hw != tolower(m) || $NF == "FAILED" || $1 !~ /^[0-9.]+$/) next
+          st = ($NF == "REACHABLE" || $NF == "PERMANENT") ? 3 : ($NF == "DELAY" || $NF == "PROBE") ? 2 : 1
+          n++; a[n] = $1; r[n] = st; sc = st * 2 + ($1 == k)
+          if (sc > best) { best = sc; b = n } }
+        END { if (!n) exit
+              o = a[b]; if (r[b] > 1) for (i = 1; i <= n; i++) if (r[i] == 1) o = o " " a[i]
+              print o }')
     if [ -n "$ip" ]; then
+        for _gi_old in ${ip#"${ip%% *}"}; do ip neigh del "$_gi_old" dev "$HOTSPOT_BR" 2>/dev/null; done
+        ip=${ip%% *}
         save_ip_map "$mac" "$ip"
         echo "$ip"
         return
@@ -1967,6 +1983,61 @@ _qos_user_marks_del() {   # [MAC]
     return 0
 }
 
+# Lists the per-client upload marks as "|mac=class||mac=class|" (lower case, class id in decimal). Returns 1 when the table cannot be listed
+# (an iptables without -S); the callers then do what they did before.
+_qos_marks() {
+    local _ml _mm _mv _mo="" _mr=1
+    _ml=$(iptables -t mangle -S FORWARD 2>/dev/null | $BB awk -v br="$HOTSPOT_BR" '
+        $1 == "-P" { print "P" }
+        $1 == "-A" && $3 == "-i" && $4 == br && $5 == "-m" && $6 == "mac" && $7 == "--mac-source" && $9 == "-j" && $10 == "MARK" { print tolower($8), $12 }')
+    while read -r _mm _mv; do
+        [ "$_mm" = "P" ] && _mr=0
+        _mv=${_mv%%/*}
+        case "$_mv" in ''|*[!0-9a-fA-Fx]*) continue ;; esac
+        _mo="$_mo|$_mm=$(( _mv ))|"
+    done <<EOT
+$_ml
+EOT
+    printf '%s' "$_mo"
+    return $_mr
+}
+# True when the only mark of the client is the one of this class.
+_qos_mark_ok() {   # MARKS MAC CID
+    local _ko="${1#*"|$2="}"
+    [ "$_ko" != "$1" ] || return 1
+    case "$_ko" in *"|$2="*) return 1 ;; "$3|"*) return 0 ;; esac
+    return 1
+}
+# True when another client's mark carries this class.
+_qos_class_shared() {   # MARKS MAC CID
+    printf '%s' "$1" | $BB tr '|' '\n' | $BB grep -v "^$2=" | $BB grep -q "=$3\$"
+}
+_qos_class_del() {   # CID
+    tc filter del dev $QOS_WAN_INT parent 1:0 prio $1 2>/dev/null
+    tc qdisc  del dev $QOS_WAN_INT parent 1:$1 2>/dev/null
+    tc class  del dev $QOS_WAN_INT classid 1:$1 2>/dev/null
+    tc filter del dev $HOTSPOT_BR protocol ip parent 2:0 prio $1 2>/dev/null
+    tc qdisc  del dev $HOTSPOT_BR parent 2:$1 2>/dev/null
+    tc class  del dev $HOTSPOT_BR classid 2:$1 2>/dev/null
+}
+# Removes the classes a client was in, as its marks tell (its address may have changed since), except KEEP and any class that another client has now.
+_qos_class_free() {   # MARKS MAC [KEEP]
+    local _fr="$1" _fc
+    while :; do
+        case "$_fr" in *"|$2="*) ;; *) break ;; esac
+        _fr=${_fr#*"|$2="}; _fc=${_fr%%"|"*}
+        [ "$_fc" = "${3:-}" ] && continue
+        _qos_class_shared "$1" "$2" "$_fc" || _qos_class_del "$_fc"
+    done
+}
+# Puts the client's upload mark right: the one of this class and no other. The class of an earlier address goes, unless another client has it now.
+_qos_mark_set() {   # MAC CID
+    local _sm
+    _sm=$(_qos_marks) && _qos_class_free "$_sm" "$1" "$2"
+    _qos_user_marks_del "$1"        # a mark from an earlier IP or an earlier start must not stay below the new one
+    iptables -t mangle -I FORWARD 1 -i $HOTSPOT_BR -m mac --mac-source "$1" -j MARK --set-mark $2 2>/dev/null
+}
+
 add_user_qos() {
     local mac=$1 ip cid _rate
     ip=$(get_ip_for_mac "$mac")
@@ -2018,9 +2089,8 @@ add_user_qos() {
         _bulk_fq=$(_qos_fq_codel_args "$_rate_kbit" 128 256)
     fi
 
-    _qos_user_marks_del "$mac"      # a mark from an earlier IP or an earlier start must not stay below the new one
-    iptables -t mangle -I FORWARD 1 -i $HOTSPOT_BR -m mac --mac-source "$mac" -j MARK --set-mark $cid 2>/dev/null
-    
+    _qos_mark_set "$mac" "$cid"
+
     # ============================================================
     # UPLOAD (WAN) Leaf QoS - Gaming Prioritization
     # ============================================================
@@ -2094,28 +2164,40 @@ add_user_qos() {
 
 
 del_user_qos() {
-    local mac=$1 ip cid
-    _qos_user_marks_del "$mac"      # needs no IP, so it comes before the returns below
+    local mac=$1 ip cid _dm
+    # by the marks first: this needs no IP, and it finds the class of an earlier address too
+    _dm=$(_qos_marks) && _qos_class_free "$_dm" "$mac"
+    _qos_user_marks_del "$mac"
     ip=$(get_ip_for_mac "$mac")
     [ -z "$ip" ] && ip=$($BB grep -i "^$mac " "$IP_MAP_FILE" 2>/dev/null | $BB awk '{print $2}')
     [ -z "$ip" ] && return
     cid=$(ip_to_cid "$ip")
     [ -z "$cid" ] && return
     iptables -t mangle -D FORWARD -i $HOTSPOT_BR -m mac --mac-source "$mac" -j MARK --set-mark $cid 2>/dev/null
-    tc filter del dev $QOS_WAN_INT parent 1:0 prio $cid 2>/dev/null
-    tc qdisc  del dev $QOS_WAN_INT parent 1:$cid 2>/dev/null
-    tc class  del dev $QOS_WAN_INT classid 1:$cid 2>/dev/null
-    tc filter del dev $HOTSPOT_BR protocol ip parent 2:0 prio $cid 2>/dev/null
-    tc qdisc  del dev $HOTSPOT_BR parent 2:$cid 2>/dev/null
-    tc class  del dev $HOTSPOT_BR classid 2:$cid 2>/dev/null
+    _qos_class_shared "$_dm" "$mac" "$cid" || _qos_class_del "$cid"     # another client may have this address by now
     $BB grep -vi "^$mac " "$IP_MAP_FILE" > /tmp/ip_map_del.tmp 2>/dev/null
     $BB mv /tmp/ip_map_del.tmp "$IP_MAP_FILE"
 }
 
+# One client of restore_qos_sessions. Its class exists: that is not enough, the class may be one that an earlier client of the same address left
+# behind, and then this client has no upload mark, or still the mark of its own earlier address. The class itself is the same for
+# everyone and its download filter goes by address, so it is kept and only the mark is put right. Uses and refreshes _qm / _qm_ok.
+_qos_restore_one() {   # MAC CID
+    if tc class show dev $QOS_WAN_INT parent 1: classid 1:$2 2>/dev/null | $BB grep -q ":"; then
+        [ "$_qm_ok" = "1" ] || return 0
+        _qos_mark_ok "$_qm" "$1" "$2" && return 0
+        _qos_mark_set "$1" "$2"
+    else
+        add_user_qos "$1"
+    fi
+    _qm=$(_qos_marks) && _qm_ok=1 || _qm_ok=0
+}
+
 restore_qos_sessions() {
     [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
-    local NOW mac expiry total ip cid _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest
+    local NOW mac expiry total ip cid _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest _qm _qm_ok=1
     [ -f "$_sf" ] || _sf=/dev/null
+    _qm=$(_qos_marks) || _qm_ok=0
     NOW=$($BB awk '{print int($1)}' /proc/uptime)
     while read -r mac expiry total; do
         [ -n "$mac" ] && [ -n "$expiry" ] || continue
@@ -2124,10 +2206,9 @@ restore_qos_sessions() {
         [ -z "$ip" ] && continue
         cid=$(ip_to_cid "$ip")
         [ -z "$cid" ] && continue
-        # "parent 1:" scopes the kernel-side dump to the root HTB (see the note
-        # in check_inactivity); the classid match is unchanged.
-        tc class show dev $QOS_WAN_INT parent 1: classid 1:$cid 2>/dev/null | $BB grep -q ":" && continue
-        add_user_qos "$mac"
+        # "parent 1:" there scopes the kernel-side dump to the root HTB (see the
+        # note in check_inactivity).
+        _qos_restore_one "$mac" "$cid"
     done < "$_sf"
     # Running data sessions (spec 8.1 row 5, A-8: a data session never runs without its class, or its download would be free). A row at REMAIN 0 is
     # skipped: its class was removed by the cut-off (D-35) and must not come back (this runs every 30 s from the watchdog, under _lock).
@@ -2139,8 +2220,7 @@ restore_qos_sessions() {
             [ -z "$ip" ] && continue
             cid=$(ip_to_cid "$ip")
             [ -z "$cid" ] && continue
-            tc class show dev $QOS_WAN_INT parent 1: classid 1:$cid 2>/dev/null | $BB grep -q ":" && continue
-            add_user_qos "$mac"
+            _qos_restore_one "$mac" "$cid"
         done < "$DATA_ACTIVE_FILE"
     fi
     # A newly (re)created class above changes how many sessions are online,
