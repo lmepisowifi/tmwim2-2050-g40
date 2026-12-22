@@ -661,7 +661,10 @@
     /* Choose view of the coin window (4.4.3) and the tappable Available Coins row (4.4.4) */
     .coin-choose { display: flex; flex-direction: column; gap: 8px; }
     .coin-choose[hidden], .coin-win-head[hidden], .coin-bar-bg[hidden] { display: none !important; }
-    .convert-sub { display: block; font-size: 0.78em; font-weight: 400; text-transform: none; letter-spacing: 0; opacity: 0.85; margin-top: 2px; }
+    /* one line, "Convert to Time · 12h", so these buttons are as high as "Not now" */
+    .convert-sub { font-size: 0.92em; line-height: 1; font-weight: 400; text-transform: none; letter-spacing: 0; opacity: 0.85; }
+    .convert-sub:not(:empty)::before { content: "\00a0\00b7 "; }
+    .coin-preview.gone { display: none; }    /* nothing to say in the choose view: no empty line under the amount */
     .coin-row-tap { cursor: pointer; }
     .coin-row-tap:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
 
@@ -3054,7 +3057,7 @@ function openChooseView(amount, pm, pb) {
   g('coin-modal-sub').textContent = 'Choose what to buy with your coins.';
   var prev = g('coin-preview');
   prev.textContent = '';
-  prev.className = 'coin-preview';
+  prev.className = 'coin-preview gone';
   document.querySelector('.coin-win-head').hidden = true;
   document.querySelector('.coin-bar-bg').hidden = true;
   g('coin-reconnect').hidden = true;
@@ -3068,6 +3071,7 @@ function showInsertView() {
   _chooseOpen = false;
   var g = function(id) { return document.getElementById(id); };
   g('coin-choose').hidden = true;
+  g('coin-preview').classList.remove('gone');
   document.querySelector('.coin-win-head').hidden = false;
   document.querySelector('.coin-bar-bg').hidden = false;
   g('coin-modal-title').textContent = '· Insert Coin';
