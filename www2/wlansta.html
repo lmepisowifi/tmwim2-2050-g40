@@ -114,11 +114,12 @@
             <div class="card-body" style="padding: 12px 16px !important;">
                 <div class="controls-row">
                     <label class="form-label mb-0" style="white-space:nowrap;font-size:12px;">Band</label>
-                    <select id="band-filter" class="form-select" style="width:170px;" onchange="render()">
-                        <option value="all">All bands</option>
-                        <option value="wlan1">2.4 GHz (wlan1)</option>
-                        <option value="wlan0">5 GHz (wlan0)</option>
+                    <select data-band-tabs="" data-band-before=".card" id="band-filter" class="form-select" style="width:170px;" onchange="render()">
+                        <option value="all" data-tab="All">All bands</option>
+                        <option value="wlan1" data-tab="2.4 GHz">2.4 GHz (wlan1)</option>
+                        <option value="wlan0" data-tab="5 GHz">5 GHz (wlan0)</option>
                     </select>
+                    <script src="/js/bandtabs.js?v=1.0.0"></script>
                     <button id="refresh-btn" class="btn btn-primary" onclick="manualRefresh()">Refresh</button>
                     <button id="auto-btn" class="btn btn-outline-secondary" onclick="toggleAuto()">Auto-refresh: On</button>
                     <button id="disconnect-btn" class="btn btn-outline-danger" onclick="disconnectSelected()" disabled>Disconnect</button>

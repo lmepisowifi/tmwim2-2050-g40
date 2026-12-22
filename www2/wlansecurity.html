@@ -120,14 +120,15 @@
 
 <div class="container mt-4" style="max-width:780px;">
 
-    <!-- Band selector (dropdown) -->
+    <!-- Band selector (shown as tabs by bandtabs.js) -->
     <div id="band-bar">
         <label for="band-select-main">Band</label>
-        <select class="form-select" id="band-select-main" onchange="switchBand()">
+        <select data-band-tabs="#band-bar" class="form-select" id="band-select-main" onchange="switchBand()">
             <option value="24">2.4 GHz</option>
             <option value="5">5 GHz</option>
         </select>
     </div>
+    <script src="/js/bandtabs.js?v=1.0.0"></script>
 
     <!-- Iface cards injected here -->
     <div id="ifaces-container"></div>

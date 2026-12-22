@@ -186,11 +186,12 @@
         <!-- Band selector (switches between the 2.4GHz and 5GHz radios) -->
         <div id="band-bar">
             <label for="band-select-main">Band</label>
-            <select class="form-select" id="band-select-main" onchange="switchBand()">
+            <select data-band-tabs="#band-bar" class="form-select" id="band-select-main" onchange="switchBand()">
                 <option value="24">2.4 GHz</option>
                 <option value="5">5 GHz</option>
             </select>
         </div>
+        <script src="/js/bandtabs.js?v=1.0.0"></script>
 
         <!-- Band Steering (global — one WIFI_STA_CONTROL key shared by both radios) -->
         <div class="card mb-3" id="card-bandsteer">
