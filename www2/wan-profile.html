@@ -496,7 +496,7 @@ function openEditor(idx) {
     E('f-cmode').disabled = (opts.length === 1);
     E('cmode-hint').textContent = (p.cmode === 2)
         ? 'PPPoE profiles keep their type; switching it changes the interface index.'
-        : 'Bridge and IPoE can be switched. PPPoE needs a new profile in the vendor page.';
+        : 'Bridge and IPoE can be switched. For PPPoE, make a new profile with + New profile.';
 
     E('f-vprio').innerHTML = [0,1,2,3,4,5,6,7].map(function (v) { return '<option value="' + v + '">' + v + '</option>'; }).join('');
 

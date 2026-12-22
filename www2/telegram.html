@@ -184,8 +184,8 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <code>*placeholder*</code> tokens for dynamic values and <code>%0A</code>
                 for line breaks (press Enter instead if you prefer, it's converted
                 automatically). Click a chip below to insert it. <code>*ramusage*</code>,
-                <code>*cpuusage*</code> and <code>*currency*</code> (your currency symbol) are available in every response. Changes take
-                effect the next time the router bot is started/restarted.
+                <code>*cpuusage*</code> and <code>*currency*</code> (your currency symbol) are available in every response. After a
+                change, a running bot restarts by itself.
             </div>
 
             <div class="field-row">
@@ -419,7 +419,7 @@ function saveNotify(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Notification settings saved'); }
+        if (d.ok){ toastr.success('Notification settings saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -539,6 +539,9 @@ function toggleTelegramBot(){
     .finally(function(){ t.style.pointerEvents = ''; });
 }
 
+// The bot reads its settings only at its start: the router restarts it after a save that changed them
+function botNote(d){ return d.bot_restarted ? '. The bot restarts to use the change.' : ''; }
+
 function saveTelegramCmds(){
     var btn = document.getElementById('tgcmd-save');
     btn.disabled = true;
@@ -552,7 +555,7 @@ function saveTelegramCmds(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Router-bot commands saved'); }
+        if (d.ok){ toastr.success('Router-bot commands saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -563,12 +566,14 @@ function saveTelegramCmds(){
 var TPL_EVENTS = [
     { key:'new_sale', label:'New Sale (coin → time granted)',
       sample:{ totaltime:'2h 30m', addedtime:'15m', remainingtime:'1h 45m', insertcoinamt:'5',
-                mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'3', dailyamt:'150', monthlyamt:'4200', yearlyamt:'38500',
+                mac:'AA:BB:CC:DD:EE:FF', nodemcu:'NodeMCU 1', activeusrcount:'3', dailyamt:'150', monthlyamt:'4200', yearlyamt:'38500',
                 date:'2026-06-30 14:23:11' } },
     { key:'coins_inserted', label:'Coins Inserted (below minimum tier)',
-      sample:{ insertcoinamt:'1', mac:'AA:BB:CC:DD:EE:FF' } },
+      sample:{ insertcoinamt:'1', mac:'AA:BB:CC:DD:EE:FF', nodemcu:'NodeMCU 1' } },
     { key:'anti_troll', label:'Anti-Troll Suspension',
       sample:{ mac:'AA:BB:CC:DD:EE:FF', strikes:'3', strikemax:'3', cooldownmins:'5' } },
+    { key:'voucher_anti_troll', label:'Voucher Suspension (too many wrong codes)',
+      sample:{ mac:'AA:BB:CC:DD:EE:FF', strikes:'3', strikemax:'3', cooldownmins:'1' } },
     { key:'session_expired', label:'Session Expired',
       sample:{ mac:'AA:BB:CC:DD:EE:FF', activeusrcount:'2' } },
     { key:'session_paused', label:'Session Paused (auto-inactivity or manual)',
@@ -836,7 +841,7 @@ function saveBotTemplates(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Bot command responses saved'); }
+        if (d.ok){ toastr.success('Bot command responses saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -849,7 +854,7 @@ async function resetBotTemplates(){
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:'' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            if (d.ok){ toastr.success('Responses reset to default'); loadBotTemplates(); }
+            if (d.ok){ toastr.success('Responses reset to default' + botNote(d)); loadBotTemplates(); }
             else { toastr.error('Reset failed: '+(d.error||'')); }
         })
         .catch(function(){ toastr.error('Reset request failed'); });

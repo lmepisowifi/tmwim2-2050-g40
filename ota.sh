@@ -1179,7 +1179,7 @@ merge_startup_markers() {
         # anchor says nothing and just leaves the shipped content in place.
         if ! _msm_marker_found "$_MSM_BEG" "$_MSM_NEW" || ! _msm_marker_found "$_MSM_END" "$_MSM_NEW"; then
             log "  ERROR: $_MSM_NAME markers not found in new www2/sh/startup.sh — leaving this device's $_MSM_NAME setting UNVERIFIED, section left as shipped"
-            notify "OTA: could not confirm your $_MSM_NAME setting after the update (startup.sh template changed shape) — please check Admin > System and re-apply if needed"
+            notify "OTA: could not confirm your $_MSM_NAME setting after the update (startup.sh template changed shape) — please check it on the admin page and set it again if needed"
             continue
         fi
 
@@ -1394,7 +1394,7 @@ do_cron() {
             _seen=$(cat "$_seen_file" 2>/dev/null | tr -d ' \t\r\n')
             if [ "$_seen" != "$_lat" ]; then
                 log "cron: update $_lat available (auto off) — notifying"
-                notify "OTA: version $_lat is available. Open Admin > System > Software Update to install."
+                notify "OTA: version $_lat is available. Open TMWI > Software Update to install it."
                 printf '%s' "$_lat" > "$_seen_file" 2>/dev/null
             else
                 log "cron: update $_lat available (already notified)"
@@ -1455,7 +1455,7 @@ do_set_auto() {
 # 1 = wget runs with --no-check-certificate (verification OFF); 0 = verify
 # against the CA bundle. The same key is honoured by module_ctl.sh and
 # www2/sh/notify.sh, so this one switch covers updates, module installs and
-# Telegram/Discord alerts. Driven from Admin > System > Software Update.
+# Telegram/Discord alerts. Driven from TMWI > Software Update.
 do_get_insecure_tls() { [ "$OTA_INSECURE_TLS" = "1" ] && echo 1 || echo 0; }
 
 do_set_insecure_tls() {

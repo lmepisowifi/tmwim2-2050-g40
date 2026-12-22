@@ -40,6 +40,9 @@
 #                                              on disk changed since it started
 #                                              (an update, or the Hotspot module
 #                                              was installed); no-op otherwise
+#   notify.sh --bot-restart                   restart a RUNNING bot because
+#                                              its settings changed (the
+#                                              Telegram page calls this)
 #   notify.sh --bot-autostart                 boot-time launcher: starts
 #                                              --bot in the background (and
 #                                              writes /tmp/telegram_bot.pid)
@@ -1229,13 +1232,17 @@ fi
 # Restart a RUNNING bot whose code on disk is not the code it loaded. Called by lmehspt.sh at the hotspot's start (R4) and by
 # ota.sh after an update, so a router without the Hotspot module is covered too. A bot that is off stays off; without sha256sum
 # nothing is done.
-if [ "$MSG" = "--bot-refresh" ]; then
+if [ "$MSG" = "--bot-refresh" ] || [ "$MSG" = "--bot-restart" ]; then
     _bot_alive || exit 0
-    _RF_NOW=$(_bot_code_sum)
-    [ -n "$_RF_NOW" ] || exit 0
-    [ "$_RF_NOW" = "$(cat /tmp/telegram_bot.sum 2>/dev/null)" ] && exit 0
+    _RF_WHY="its settings were changed"
+    if [ "$MSG" = "--bot-refresh" ]; then
+        _RF_NOW=$(_bot_code_sum)
+        [ -n "$_RF_NOW" ] || exit 0
+        [ "$_RF_NOW" = "$(cat /tmp/telegram_bot.sum 2>/dev/null)" ] && exit 0
+        _RF_WHY="it runs older code than the files on disk"
+    fi
     _RF_PID=$(cat /tmp/telegram_bot.pid)
-    logger -t telegram_bot "bot (pid $_RF_PID) runs older code than the files on disk: restarting it" 2>/dev/null
+    logger -t telegram_bot "restarting the bot (pid $_RF_PID): $_RF_WHY" 2>/dev/null
     kill -9 "$_RF_PID" 2>/dev/null
     _RF_I=0
     while kill -0 "$_RF_PID" 2>/dev/null && [ "$_RF_I" -lt 20 ]; do bb sleep 0.1 2>/dev/null || sleep 1; _RF_I=$((_RF_I + 1)); done

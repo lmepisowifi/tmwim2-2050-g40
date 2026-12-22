@@ -53,21 +53,14 @@
 # (FREEZE_UPTIME >= DEADLINE_UPTIME); otherwise it is kept and the deadline is
 # re-anchored to the new boot (resume_uptime + (DEADLINE_UPTIME -
 # FREEZE_UPTIME)), so time with the power off does not count against it.
-# Detection uses FREEZE_UPTIME, recorded when the bucket is frozen: uptime
-# only ever increases within one boot, so a later reading LOWER than
-# FREEZE_UPTIME can only mean the box rebooted in between (see _rv_forfeited,
-# rv_freeze, rv_apply_resume).
-#
-# Known gap in that check (notes/B.md; spec 5.2 rule 5): if the new boot's
-# uptime is already >= FREEZE_UPTIME by the time the bucket is next read, the
-# reboot is not detected, the deadline is not re-anchored, and the OLD boot's
-# deadline is judged against the NEW boot's uptime. That can forfeit a bucket
-# that should have been frozen across the reboot (paused at 1 h uptime,
-# reboot, resumed at 10 h uptime with a 9 h window), and with a scheduled
-# daily reboot it is not a narrow window. Time keeps behaving as it always
-# has (GOAL.md: no data rate configured = exactly as today). The data buckets
-# (rvd_*, below) avoid the gap by storing /proc/sys/kernel/random/boot_id in
-# their rows and comparing that instead.
+# Detection: every frozen row names the boot that wrote it (5th field,
+# /proc/sys/kernel/random/boot_id), like the data buckets (rvd_*, below). A
+# different id means a reboot, whatever the uptimes look like. Rows without
+# one (written before this field existed, or while the id was unreadable) are
+# judged by uptime alone: a reading LOWER than FREEZE_UPTIME can only mean a
+# reboot. That misses a reboot once the new boot has been up longer than the
+# old one was at the pause, so rv_stamp_boot() completes old rows at the next
+# start of the hotspot, while the uptime is still low.
 #
 # A LIVE (actively ticking, not paused) bucket has no reboot policy to
 # apply directly — same as a paused bucket, there's no way to recover real
@@ -89,8 +82,8 @@
 # itself. rv_peek() always checks RV_LIVE_FILE first, so a live MAC's own
 # shadow row is inert and never consulted while that MAC really is live —
 # it only becomes visible once RV_LIVE_FILE is wiped out from under it by
-# a reboot, at which point the already-existing FREEZE_UPTIME
-# reboot-detection in _rv_forfeited() applies to it exactly as it would to
+# a reboot, at which point the
+# reboot detection in _rv_rebooted() applies to it exactly as it would to
 # a real pause, forfeiting the same way. rv_freeze()/rv_apply_resume()
 # both already clear any stale RV_FROZEN_FILE row for a MAC before writing
 # their own real one, so a leftover shadow row never conflicts with an
@@ -109,7 +102,7 @@
 # actually MATTERS at once — a live MAC's shadow row in RV_FROZEN_FILE is
 # real storage but a dormant standby, not a second live bucket.
 #   RV_LIVE_FILE   "MAC BOUNDARY_UPTIME DEADLINE_UPTIME"              (tmpfs)
-#   RV_FROZEN_FILE "MAC REMAIN_SECS FREEZE_UPTIME DEADLINE_UPTIME"    (hotspot_data)
+#   RV_FROZEN_FILE "MAC REMAIN_SECS FREEZE_UPTIME DEADLINE_UPTIME BOOT" (hotspot_data)
 # Absence from both = no expiring bucket at all (the common case for a
 # purely no-expiry balance, or a rate purchased with no validity set).
 #
@@ -126,6 +119,20 @@ RV_LIVE_FILE="/tmp/rate_validity_live.txt"
 RV_FROZEN_FILE="/lmepisowifi/hotspot_data/rate_validity.txt"
 
 _rv_now_uptime() { $BB awk '{print int($1)}' /proc/uptime 2>/dev/null; }
+
+# " <boot id>" of this boot, ready to be the end of a frozen row, into _RV_TAG; empty when the id cannot be read
+_rv_tag() { _RV_TAG=""; _rvd_boot_load && _RV_TAG=" $_RVD_CUR_BOOT"; return 0; }
+
+# True (rc 0) if the frozen bucket in RV_FREEZE_UPTIME / RV_BOOT (rv_peek or _rv_load_frozen first) was written before the last
+# reboot. $1 = uptime now. False for a live bucket (RV_FREEZE_UPTIME 0).
+_rv_rebooted() {
+    [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] || return 1
+    if [ "${#RV_BOOT}" -eq 36 ] && _rvd_boot_load; then
+        [ "$RV_BOOT" != "$_RVD_CUR_BOOT" ]
+        return
+    fi
+    [ "$1" -lt "$RV_FREEZE_UPTIME" ]
+}
 
 _rv_grep_row() {
     # $1=file $2=mac
@@ -170,7 +177,7 @@ rv_clear() {
 # Read-only; never itself judges forfeiture.
 rv_peek() {
     local mac="$1" now_up="${2:-$(_rv_now_uptime)}" row boundary deadline remain freeze_up
-    RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0
+    RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0; RV_BOOT=""
 
     row=$(_rv_grep_row "$RV_LIVE_FILE" "$mac")
     if [ -n "$row" ]; then
@@ -190,6 +197,7 @@ rv_peek() {
         remain=$($BB echo "$row" | $BB awk '{print $2}')
         freeze_up=$($BB echo "$row" | $BB awk '{print $3}')
         deadline=$($BB echo "$row" | $BB awk '{print $4}')
+        RV_BOOT=$($BB echo "$row" | $BB awk '{print $5}')
         case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
         case "$freeze_up" in ''|*[!0-9]*) freeze_up=0 ;; esac
         case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
@@ -210,9 +218,9 @@ _rv_forfeited() {
     local now_up="$1"
     [ "${RV_REMAIN:-0}" -gt 0 ] || return 1
 
-    # If a reboot occurred while frozen (now_up < FREEZE_UPTIME),
-    # only forfeit if it had ALREADY expired before the freeze/reboot.
-    if [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] && [ "$now_up" -lt "$RV_FREEZE_UPTIME" ]; then
+    # If a reboot occurred while frozen, only forfeit if it had ALREADY
+    # expired before the freeze/reboot.
+    if _rv_rebooted "$now_up"; then
         if [ "${RV_DEADLINE:-0}" -gt 0 ] && [ "${RV_FREEZE_UPTIME:-0}" -ge "${RV_DEADLINE:-0}" ]; then
             return 0
         fi
@@ -235,7 +243,13 @@ rv_peek_forfeit() {
     local now_up="${2:-$(_rv_now_uptime)}"
     rv_peek "$1" "$now_up"
     RV_FORFEITABLE=0
-    _rv_forfeited "$now_up" && RV_FORFEITABLE=$RV_REMAIN
+    if _rv_forfeited "$now_up"; then
+        RV_FORFEITABLE=$RV_REMAIN
+    elif [ "${RV_DEADLINE:-0}" -gt "${RV_FREEZE_UPTIME:-0}" ] && _rv_rebooted "$now_up"; then
+        # what a Resume right now would make of it: the caller shows RV_DEADLINE as "expires in"
+        RV_DEADLINE=$(( now_up + RV_DEADLINE - RV_FREEZE_UPTIME ))
+    fi
+    return 0
 }
 
 # Call whenever a session pauses (auto-pause, manual logout, admin kick) —
@@ -257,7 +271,7 @@ rv_freeze() {
     fi
 
     # Re-anchor deadline if freezing across a reboot
-    if [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] && [ "$pause_up" -lt "$RV_FREEZE_UPTIME" ]; then
+    if _rv_rebooted "$pause_up"; then
         if [ "${RV_DEADLINE:-0}" -gt "$RV_FREEZE_UPTIME" ]; then
             RV_DEADLINE=$(( pause_up + (RV_DEADLINE - RV_FREEZE_UPTIME) ))
         fi
@@ -270,7 +284,8 @@ rv_freeze() {
         return 0
     fi
     if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
-        printf '%s %d %d %d\n' "$mac" "$RV_REMAIN" "$pause_up" "${RV_DEADLINE:-0}" >> "${RV_FROZEN_FILE}.tmp"
+        _rv_tag
+        printf '%s %d %d %d%s\n' "$mac" "$RV_REMAIN" "$pause_up" "${RV_DEADLINE:-0}" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
         _rv_commit "$RV_FROZEN_FILE"
     fi
 }
@@ -299,7 +314,7 @@ rv_apply_resume() {
     fi
 
     # Across a reboot, re-anchor the deadline to the new boot's uptime:
-    if [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] && [ "$resume_up" -lt "$RV_FREEZE_UPTIME" ]; then
+    if _rv_rebooted "$resume_up"; then
         if [ "${RV_DEADLINE:-0}" -gt "$RV_FREEZE_UPTIME" ]; then
             RV_DEADLINE=$(( resume_up + (RV_DEADLINE - RV_FREEZE_UPTIME) ))
         fi
@@ -313,7 +328,8 @@ rv_apply_resume() {
 
     # 2. IMMEDIATELY record shadow row to persistent storage on Flash
     if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
-        printf '%s %d %d %d\n' "$mac" "$RV_REMAIN" "$resume_up" "${RV_DEADLINE:-0}" >> "${RV_FROZEN_FILE}.tmp"
+        _rv_tag
+        printf '%s %d %d %d%s\n' "$mac" "$RV_REMAIN" "$resume_up" "${RV_DEADLINE:-0}" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
         _rv_commit "$RV_FROZEN_FILE"
         sync
     fi
@@ -326,17 +342,17 @@ rv_apply_resume() {
 # RV_LIVE_FILE, so a "frozen" caller can never fold a live bucket into the
 # frozen file.
 _rv_load_frozen() {
-    local row _m remain freeze_up deadline
-    RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0
+    local row _m remain freeze_up deadline boot
+    RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0; RV_BOOT=""
     row=$(_rv_grep_row "$RV_FROZEN_FILE" "$1")
     [ -n "$row" ] || return 0
-    read -r _m remain freeze_up deadline <<EOT
+    read -r _m remain freeze_up deadline boot <<EOT
 $row
 EOT
     case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
     case "$freeze_up" in ''|*[!0-9]*) freeze_up=0 ;; esac
     case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
-    RV_REMAIN=$remain; RV_FREEZE_UPTIME=$freeze_up; RV_DEADLINE=$deadline
+    RV_REMAIN=$remain; RV_FREEZE_UPTIME=$freeze_up; RV_DEADLINE=$deadline; RV_BOOT=$boot
 }
 
 # Resolve-only half of rv_apply_resume: judges MAC $1's FROZEN bucket at uptime
@@ -357,12 +373,13 @@ rv_resolve_frozen() {
         return 0
     fi
 
-    if [ "${RV_FREEZE_UPTIME:-0}" -gt 0 ] && [ "$now_up" -lt "$RV_FREEZE_UPTIME" ]; then
+    if _rv_rebooted "$now_up"; then
         if [ "${RV_DEADLINE:-0}" -gt "$RV_FREEZE_UPTIME" ]; then
             RV_DEADLINE=$(( now_up + (RV_DEADLINE - RV_FREEZE_UPTIME) ))
         fi
         if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
-            printf '%s %d %d %d\n' "$mac" "$RV_REMAIN" "$now_up" "${RV_DEADLINE:-0}" >> "${RV_FROZEN_FILE}.tmp"
+            _rv_tag
+            printf '%s %d %d %d%s\n' "$mac" "$RV_REMAIN" "$now_up" "${RV_DEADLINE:-0}" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
             _rv_commit "$RV_FROZEN_FILE"
         fi
     fi
@@ -390,7 +407,8 @@ _rv_grant_frozen() {
     fi
 
     if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
-        printf '%s %d %d %d\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" >> "${RV_FROZEN_FILE}.tmp"
+        _rv_tag
+        printf '%s %d %d %d%s\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
         _rv_commit "$RV_FROZEN_FILE"
         sync
     fi
@@ -451,7 +469,8 @@ rv_grant() {
 
         # 2. IMMEDIATELY record shadow row to persistent storage on Flash
         if _rv_stage_excl "$RV_FROZEN_FILE" "$mac"; then
-            printf '%s %d %d %d\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" >> "${RV_FROZEN_FILE}.tmp"
+            _rv_tag
+            printf '%s %d %d %d%s\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
             _rv_commit "$RV_FROZEN_FILE"
             sync
         fi
@@ -459,6 +478,22 @@ rv_grant() {
         # This purchase itself carries no validity, but a pre-existing
         # expiring bucket must still be resolved rather than left stranded.
         rv_apply_resume "$mac" "$now_up" >/dev/null
+    fi
+}
+
+# Completes frozen rows that name no boot yet (see REBOOT POLICY). Call it at a start of the hotspot, inside _lock; $1 = uptime now.
+#   FREEZE_UPTIME above the uptime: from an earlier boot for sure. It gets an id that no boot has.
+#   else: taken as written in this boot, which is how it was judged before.
+# Without a readable boot id, or with nothing to complete, the file is not touched.
+rv_stamp_boot() {
+    [ -s "$RV_FROZEN_FILE" ] || return 0
+    _rv_tag; [ -n "$_RV_TAG" ] || return 0
+    $BB awk 'NF == 4 { f = 1 } END { exit !f }' "$RV_FROZEN_FILE" 2>/dev/null || return 0
+    if $BB awk -v now="$1" -v cur="${_RV_TAG# }" -v old="00000000-0000-0000-0000-000000000000" '
+        NF == 4 { print $0, ($3 + 0 > now + 0) ? old : cur; next } { print }' "$RV_FROZEN_FILE" > "${RV_FROZEN_FILE}.tmp" 2>/dev/null; then
+        _rv_commit "$RV_FROZEN_FILE"
+    else
+        rm -f "${RV_FROZEN_FILE}.tmp"
     fi
 }
 
@@ -540,7 +575,8 @@ rv_snapshot_live() {
         case "$boundary" in ''|*[!0-9]*) boundary=0 ;; esac
         remain=$(( boundary - now_up ))
         [ "$remain" -gt 0 ] || continue
-        printf '%s %d %d %d\n' "$mac" "$remain" "$now_up" "${deadline:-0}" >> "${RV_FROZEN_FILE}.tmp"
+        _rv_tag
+        printf '%s %d %d %d%s\n' "$mac" "$remain" "$now_up" "${deadline:-0}" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
     done < "$RV_LIVE_FILE"
 
     _rv_commit "$RV_FROZEN_FILE"

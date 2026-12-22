@@ -95,6 +95,17 @@ bot_running() {
     local pid; pid=$(cat /tmp/telegram_bot.pid)
     $BB kill -0 "$pid" 2>/dev/null
 }
+# The bot reads its settings only when it starts. $1 = the file as it was before the save, $2 = the file now: when they differ and the bot
+# runs, it is restarted. Prints true or false for the answer.
+bot_reload() {
+    local _ch=true
+    $BB cmp -s "$1" "$2" 2>/dev/null && _ch=false
+    rm -f "$1"
+    [ "$_ch" = true ] && bot_running && [ -f /lmepisowifi/www2/sh/notify.sh ] || { printf false; return; }
+    ( sh /lmepisowifi/www2/sh/notify.sh --bot-restart >/dev/null 2>&1 </dev/null & )
+    printf true
+}
+_bot_before() { ( umask 077; $BB cat "$1" > /tmp/tgbot_before.$$ ) 2>/dev/null; }   # holds the bot token
 hotspot_here() { if [ -f /lmepisowifi/lmehspt.sh ] && [ -d /lmepisowifi/hotspot ]; then printf true; else printf false; fi; }
 
 QS="$QUERY_STRING"
@@ -231,8 +242,13 @@ if echo "$QS" | $BB grep -q "action=notify_set"; then
         echo "NOTIFY_EVT_YEARLY_REPORT=\"$EVT_YEARLY_REPORT\""
         echo "NOTIFY_EVT_COIN_ERRORS=\"$EVT_COIN_ERRORS\""
     } > "$HDATA/notify.env.tmp"
+    # of this file the bot uses the token and the chat id
+    ( umask 077
+      $BB grep -E '^TG_(BOT_TOKEN|CHAT_ID)=' "$HDATA/notify.env" > /tmp/tgbot_before.$$
+      $BB grep -E '^TG_(BOT_TOKEN|CHAT_ID)=' "$HDATA/notify.env.tmp" > /tmp/tgbot_now.$$ ) 2>/dev/null
     $BB mv "$HDATA/notify.env.tmp" "$HDATA/notify.env"
-    ok_json "{\"ok\":true}"
+    BOT_RE=$(bot_reload /tmp/tgbot_before.$$ /tmp/tgbot_now.$$); rm -f /tmp/tgbot_now.$$
+    ok_json "{\"ok\":true,\"bot_restarted\":$BOT_RE}"
 fi
 
 # ================================================================
@@ -255,6 +271,7 @@ if echo "$QS" | $BB grep -q "action=notify_templates_get"; then
 \"new_sale\":\"$(esc_json "$TPL_NEW_SALE")\",\
 \"coins_inserted\":\"$(esc_json "$TPL_COINS_INSERTED")\",\
 \"anti_troll\":\"$(esc_json "$TPL_ANTI_TROLL")\",\
+\"voucher_anti_troll\":\"$(esc_json "$TPL_VOUCHER_ANTI_TROLL")\",\
 \"session_expired\":\"$(esc_json "$TPL_SESSION_EXPIRED")\",\
 \"session_paused\":\"$(esc_json "$TPL_SESSION_PAUSED")\",\
 \"session_resumed\":\"$(esc_json "$TPL_SESSION_RESUMED")\",\
@@ -297,6 +314,12 @@ if echo "$QS" | $BB grep -q "action=notify_templates_set"; then
         echo "TPL_NEW_SALE=\"$(san "$(fget new_sale)")\""
         echo "TPL_COINS_INSERTED=\"$(san "$(fget coins_inserted)")\""
         echo "TPL_ANTI_TROLL=\"$(san "$(fget anti_troll)")\""
+        # A page from before this field existed does not send it: keep what is there.
+        if printf '&%s' "$POST_DATA" | $BB grep -q '&voucher_anti_troll='; then
+            echo "TPL_VOUCHER_ANTI_TROLL=\"$(san "$(fget voucher_anti_troll)")\""
+        else
+            $BB grep '^TPL_VOUCHER_ANTI_TROLL=' "$HDATA/notify_templates.env" 2>/dev/null | $BB tail -n 1
+        fi
         echo "TPL_SESSION_EXPIRED=\"$(san "$(fget session_expired)")\""
         echo "TPL_SESSION_PAUSED=\"$(san "$(fget session_paused)")\""
         echo "TPL_SESSION_RESUMED=\"$(san "$(fget session_resumed)")\""
@@ -402,8 +425,10 @@ if echo "$QS" | $BB grep -q "action=bot_templates_set"; then
         echo "TPL_CMD_UNKNOWN=\"$(san "$(fget cmd_unknown)")\""
         echo "TPL_CMD_UNAUTHORIZED=\"$(san "$(fget cmd_unauthorized)")\""
     } > "$HDATA/bot_templates.env.tmp"
+    _bot_before "$HDATA/bot_templates.env"
     $BB mv "$HDATA/bot_templates.env.tmp" "$HDATA/bot_templates.env"
-    ok_json "{\"ok\":true}"
+    BOT_RE=$(bot_reload /tmp/tgbot_before.$$ "$HDATA/bot_templates.env")
+    ok_json "{\"ok\":true,\"bot_restarted\":$BOT_RE}"
 fi
 
 # ================================================================
@@ -411,8 +436,13 @@ fi
 # responses to their built-in defaults (deletes the override file)
 # ================================================================
 if echo "$QS" | $BB grep -q "action=bot_templates_reset"; then
-    rm -f "$HDATA/bot_templates.env"
-    ok_json "{\"ok\":true}"
+    BOT_RE=false
+    if [ -f "$HDATA/bot_templates.env" ]; then
+        _bot_before "$HDATA/bot_templates.env"
+        rm -f "$HDATA/bot_templates.env"
+        BOT_RE=$(bot_reload /tmp/tgbot_before.$$ /dev/null)
+    fi
+    ok_json "{\"ok\":true,\"bot_restarted\":$BOT_RE}"
 fi
 
 # Where the router-bot code lives on this device: notify.sh
@@ -600,8 +630,10 @@ if echo "$QS" | $BB grep -q "action=telegram_cmds_set"; then
 $(_tgbot_registry)
 EOF
     } > "$TGBOT_ENV.tmp"
+    _bot_before "$TGBOT_ENV"
     $BB mv "$TGBOT_ENV.tmp" "$TGBOT_ENV"
-    ok_json "{\"ok\":true}"
+    BOT_RE=$(bot_reload /tmp/tgbot_before.$$ "$TGBOT_ENV")
+    ok_json "{\"ok\":true,\"bot_restarted\":$BOT_RE}"
 fi
 
 err_json "unknown_action"

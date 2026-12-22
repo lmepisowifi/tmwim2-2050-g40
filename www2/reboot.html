@@ -235,7 +235,7 @@
                                 </div>
                                 <div class="field-hint">
                                     Device will reboot once uptime exceeds this threshold.
-                                    Checked every minute via cron.
+                                    Checked every 30 seconds.
                                 </div>
                             </div>
                         </div>
@@ -247,7 +247,7 @@
                                 <input type="time" class="form-control" id="tod-time"
                                        value="04:00" style="max-width:150px">
                                 <div class="field-hint">
-                                    A cron job will reboot the device at this time every day.
+                                    The device reboots at this time, every day or on the days below.
                                     Uses the device's local clock.
                                 </div>
                             </div>
@@ -552,27 +552,18 @@ function updateSchedBadge(mode, d) {
         badgeTxt.textContent = 'After ' + desc + ' uptime';
         summaryBox.innerHTML =
             '<div class="info-row"><span class="info-lbl">Type</span><span class="info-val">Uptime threshold</span></div>' +
-            '<div class="info-row"><span class="info-lbl">Threshold</span><span class="info-val">' + desc + '</span></div>' +
-            '<div class="info-row"><span class="info-lbl">Cron entry</span><span class="info-val"><code>* * * * * /lmepisowifi/www2/sh/reboot_sched.sh</code></span></div>';
+            '<div class="info-row"><span class="info-lbl">Threshold</span><span class="info-val">' + desc + '</span></div>';
     } else if (mode === 'time') {
         var t = (d && d.tod_time) ? d.tod_time : '04:00';
         var days_arr = (d && d.days) ? d.days : [];
         var day_desc = days_arr.length
             ? days_arr.map(function(x) { return DAYS[x]; }).join(', ')
             : 'Every day';
-        var cron_day = days_arr.length
-            ? days_arr.join(',')
-            : '*';
-        var hm = t.split(':');
-        var cron_min  = parseInt(hm[1] || 0);
-        var cron_hour = parseInt(hm[0] || 4);
         badgeTxt.textContent = 'Daily ' + t;
         summaryBox.innerHTML =
             '<div class="info-row"><span class="info-lbl">Type</span><span class="info-val">Time of day</span></div>' +
             '<div class="info-row"><span class="info-lbl">Time</span><span class="info-val">' + t + '</span></div>' +
-            '<div class="info-row"><span class="info-lbl">Days</span><span class="info-val">' + day_desc + '</span></div>' +
-            '<div class="info-row"><span class="info-lbl">Cron entry</span><span class="info-val"><code>' +
-            cron_min + ' ' + cron_hour + ' * * ' + cron_day + ' reboot</code></span></div>';
+            '<div class="info-row"><span class="info-lbl">Days</span><span class="info-val">' + day_desc + '</span></div>';
     }
 
     summary.style.display = '';

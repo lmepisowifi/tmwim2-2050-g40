@@ -3689,6 +3689,9 @@ hwnat_off          # D-17: keep hardware NAT off while the hotspot runs (silent 
 # this covers a hotspot started by hand, by ota.sh or by module_ctl.sh).
 $BB mkdir -p "${USERS_FILE%/*}" 2>/dev/null
 
+# Paused time with a "Valid" limit, saved by an older version: note which boot it belongs to, while the uptime can still tell
+if type rv_stamp_boot >/dev/null 2>&1; then _lock; rv_stamp_boot "$($BB awk '{print int($1)}' /proc/uptime)"; _unlock; fi
+
 if [ ! -f "$BOOT_MARKER" ]; then
     touch "$SESSION_FILE" 2>/dev/null
     _lock

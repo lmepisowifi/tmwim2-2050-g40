@@ -155,7 +155,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="col-sm-6">
                     <label class="form-label">Global Cap</label>
                     <div class="rate-row">
-                        <input type="number" class="form-control" id="r-global-val" placeholder="25" min="1" max="10000">
+                        <input type="number" class="form-control" id="r-global-val" placeholder="50" min="1" max="10000">
                         <select class="form-select rate-unit-sel" id="r-global-unit">
                             <option value="mbit">Mbit/s</option>
                             <option value="kbit">Kbit/s</option>
@@ -180,7 +180,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="col-sm-6">
                     <label class="form-label">Per-User Burst</label>
                     <div class="rate-row">
-                        <input type="number" class="form-control" id="r-burst-val" placeholder="64" min="1" max="99999">
+                        <input type="number" class="form-control" id="r-burst-val" placeholder="10" min="1" max="99999">
                         <select class="form-select rate-unit-sel" id="r-burst-unit">
                             <option value="k">Kbit</option>
                             <option value="mbit">Mbit</option>
@@ -192,7 +192,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="col-sm-6">
                     <label class="form-label">Unauthenticated Rate</label>
                     <div class="rate-row">
-                        <input type="number" class="form-control" id="r-unauth-val" placeholder="256" min="1" max="10000">
+                        <input type="number" class="form-control" id="r-unauth-val" placeholder="1000" min="1" max="10000">
                         <select class="form-select rate-unit-sel" id="r-unauth-unit">
                             <option value="kbit">Kbit/s</option>
                             <option value="mbit">Mbit/s</option>
@@ -289,7 +289,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                             <div class="wlan-toggle-knob"></div>
                         </div>
                     </div>
-                    <div class="field-hint">Off by default. Turn on only if some of your customers' phones keep the "Sign in to network" prompt open after paying — this forces a reload so the OS re-checks internet access.</div>
+                    <div class="field-hint">On for new installs. Some phones keep the "Sign in to network" prompt open after paying: the reload makes them check for internet again.</div>
                 </div>
             </div>
             <hr class="my-3" style="border-color:var(--border-color);">
@@ -337,7 +337,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 </div>
                 <div class="col-sm-6">
                     <label class="form-label">Suspension Cooldown <span class="field-hint d-inline">(seconds)</span></label>
-                    <input type="number" class="form-control" id="c-cooldown" placeholder="300" min="30">
+                    <input type="number" class="form-control" id="c-cooldown" placeholder="60" min="30">
                     <div class="field-hint">Duration of coinslot suspension after strikes reached</div>
                 </div>
             </div>
@@ -600,10 +600,10 @@ function loadConfig(){
         .then(function(d){
             if(!d.ok){toastr.error('Failed to load config');return;}
             _cfg=d; applyRunningUI(d.hotspot_running);
-            setRateField('r-global-val','r-global-unit', d.global_rate||'25mbit');
+            setRateField('r-global-val','r-global-unit', d.global_rate||'50mbit');
             setRateField('r-user-val',  'r-user-unit',   d.per_user_rate||'5mbit');
-            setRateField('r-burst-val', 'r-burst-unit',  d.per_user_burst||'64k');
-            setRateField('r-unauth-val','r-unauth-unit',  d.unauth_rate||'256kbit');
+            setRateField('r-burst-val', 'r-burst-unit',  d.per_user_burst||'10k');
+            setRateField('r-unauth-val','r-unauth-unit',  d.unauth_rate||'1000kbit');
             document.getElementById('r-inactivity').value = d.inactivity_timeout||'300';
             setAutoPauseUI(d.auto_pause_enabled===true||d.auto_pause_enabled==='1'||d.auto_pause_enabled===1);
             setAutoResumeUI(d.auto_resume_enabled===true||d.auto_resume_enabled==='1'||d.auto_resume_enabled===1);
