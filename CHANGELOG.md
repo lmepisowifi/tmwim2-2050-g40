@@ -31,6 +31,7 @@
 - **WLAN pages: 2.4 GHz and 5 GHz are tabs,** like Time and Data on Internet Rates, instead of a drop-down (WiFi Basic, Security, WPS, Advanced, MAC Filter, Site Survey, STA Info).
 - **Dashboard: the warnings (default password, default coin-slot PSK) no longer overlap the first card on a phone** and are as wide as the cards. Shorter text.
 - **TMWI > Software Update is shorter.** The button comes right after the versions, and the rarely needed certificate switch and the explanation are under "More".
+- **LAN Settings is more compact:** two fields next to each other on a phone too, Apply next to the DHCP mode, shorter texts. The DHCP server settings show only in the mode DHCP Server.
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
 - **Corrected texts:** Hotspot > Interfaces (changes apply within seconds), Controls (Reload Page is on for new installs, example values), Software Update (repository, place in the menu), Reboot (no cron job), DHCP Client and WAN Profiles (where to go).

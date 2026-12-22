@@ -68,6 +68,11 @@
         .lan-cfg { margin-top: 14px; padding: 12px 16px; border-radius: 8px; background: var(--lme-tint-1, rgba(255,255,255,.04)); }
         .lan-cfg[hidden] { display: none; }
         .lan-cfg-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; font-size: 13px; }
+        /* the forms: two fields next to each other, on a phone too */
+        .lan-form .form-label { margin-bottom: 5px; white-space: nowrap; }
+        .lan-form .form-check-label, #lan-opts-card .form-check-label, #dhcp-server-section .fw-semibold { font-size: 14px; }
+        .lan-form .form-text, #lan-opts-card .form-text, #dhcp-br0-wrap { font-size: 12px; line-height: 1.45; }
+        .lan-form .form-select { padding-right: 30px !important; }
     </style>
 </head>
 <body>
@@ -81,23 +86,23 @@
 
     <script src="/js/nav.js?v=1.0.0"></script>
 
-    <div class="container mt-5">
-        <div class="row justify-content-center g-4">
+    <div class="container mt-4">
+        <div class="row justify-content-center g-3">
 
             <!-- LAN IP Configuration card -->
             <div class="col-md-10">
                 <div class="card">
                     <div class="card-header">LAN IP Configuration</div>
                     <div class="card-body">
-                        <div class="row g-3">
-                            <div class="col-md-6">
+                        <div class="row g-2 lan-form">
+                            <div class="col-6">
                                 <label for="lan-ip" class="form-label">IP Address</label>
                                 <input type="text" class="form-control" id="lan-ip"
                                        maxlength="15" autocomplete="off"
                                        placeholder="e.g. 192.168.69.1">
                                 <div class="invalid-feedback" id="lan-ip-err" style="display:none"></div>
                             </div>
-                            <div class="col-md-6">
+                            <div class="col-6">
                                 <label for="lan-subnet" class="form-label">Subnet Mask</label>
                                 <input type="text" class="form-control" id="lan-subnet"
                                        maxlength="15" autocomplete="off"
@@ -107,7 +112,6 @@
                         </div>
                         <button type="button" class="btn btn-primary w-100 mt-3"
                                 id="lan-ip-save-btn" onclick="saveLanIp()">Save</button>
-                        <div style="font-size:12px; color:var(--text-secondary); margin-top:8px;">The DHCP range and gateway below move to the new network with it.</div>
                     </div>
                 </div>
             </div>
@@ -118,74 +122,75 @@
                 <div class="card">
                     <div class="card-header">DHCP</div>
                     <div class="card-body">
-                        <div class="row g-3">
-                            <div class="col-md-6">
+                        <div class="row g-2 lan-form">
+                            <div class="col-6">
                                 <label for="dhcp-mode" class="form-label">Mode</label>
                                 <select class="form-select" id="dhcp-mode" onchange="onDhcpModeChange()">
                                     <option value="2">DHCP Server</option>
                                     <option value="1">DHCP Relay</option>
-                                    <option value="3">DHCP Client (br0)</option>
+                                    <option value="3">DHCP Client</option>
                                     <option value="0">Disabled</option>
                                 </select>
                             </div>
-                            <div class="col-md-6" id="dhcp-relay-wrap" style="display:none">
+                            <div class="col-6 d-flex align-items-end">
+                                <button type="button" class="btn btn-primary w-100"
+                                        id="dhcp-mode-save-btn" onclick="saveDhcpMode()">Apply</button>
+                            </div>
+                            <div class="col-12" id="dhcp-relay-wrap" style="display:none">
                                 <label for="dhcp-relay-server" class="form-label">Relay Server</label>
                                 <input type="text" class="form-control" id="dhcp-relay-server"
                                        maxlength="15" autocomplete="off"
                                        placeholder="upstream DHCP server, e.g. 10.0.0.1">
                                 <div class="invalid-feedback" id="dhcp-relay-server-err" style="display:none"></div>
                             </div>
-                            <div class="col-12">
-                                <div class="form-text" id="dhcp-mode-hint"></div>
+                            <div class="col-12" id="dhcp-hint-wrap" style="display:none">
+                                <div class="form-text mt-0" id="dhcp-mode-hint"></div>
                             </div>
                             <div class="col-12" id="dhcp-br0-wrap" style="display:none">
                                 <span class="text-secondary">Current br0 address:</span>
                                 <strong id="dhcp-br0-addr">&mdash;</strong>
                             </div>
                         </div>
-                        <button type="button" class="btn btn-primary w-100 mt-3"
-                                id="dhcp-mode-save-btn" onclick="saveDhcpMode()">Apply</button>
 
                         <div id="dhcp-server-section" style="display:none">
                             <hr class="my-3" style="border-color:var(--border-color);">
-                            <div class="fw-semibold mb-3">DHCP Server settings <span id="dhcp-server-inactive" class="text-secondary"
-                                  style="font-size:0.85em; font-weight:400; display:none">(inactive in this mode)</span></div>
-                            <div class="row g-3">
-                                <div class="col-md-6">
+                            <div class="fw-semibold mb-3">DHCP Server settings</div>
+                            <div class="row g-2 lan-form">
+                                <div class="col-6">
                                     <label for="dhcp-pool-start" class="form-label">Pool Start</label>
                                     <input type="text" class="form-control" id="dhcp-pool-start"
                                            maxlength="15" autocomplete="off"
                                            placeholder="e.g. 192.168.1.100">
                                     <div class="invalid-feedback" id="dhcp-pool-start-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-6">
                                     <label for="dhcp-pool-end" class="form-label">Pool End</label>
                                     <input type="text" class="form-control" id="dhcp-pool-end"
                                            maxlength="15" autocomplete="off"
                                            placeholder="e.g. 192.168.1.200">
                                     <div class="invalid-feedback" id="dhcp-pool-end-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-6">
                                     <label for="dhcp-mask" class="form-label">Subnet Mask</label>
                                     <input type="text" class="form-control" id="dhcp-mask"
                                            maxlength="15" autocomplete="off"
                                            placeholder="e.g. 255.255.255.0">
                                     <div class="invalid-feedback" id="dhcp-mask-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-6">
                                     <label for="dhcp-gateway" class="form-label">Gateway</label>
                                     <input type="text" class="form-control" id="dhcp-gateway"
                                            maxlength="15" autocomplete="off"
                                            placeholder="e.g. 192.168.1.1">
                                     <div class="invalid-feedback" id="dhcp-gateway-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-6">
                                     <label for="dhcp-lease" class="form-label">Lease Time (seconds)</label>
                                     <input type="number" class="form-control" id="dhcp-lease"
                                            min="1" autocomplete="off" placeholder="e.g. 86400">
                                     <div class="invalid-feedback" id="dhcp-lease-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-6">
+                                <div class="col-6">
                                     <label for="dhcp-domain" class="form-label">Domain</label>
                                     <input type="text" class="form-control" id="dhcp-domain"
                                            maxlength="63" autocomplete="off" placeholder="e.g. bbrouter">
@@ -195,23 +200,23 @@
                                     <div class="form-check">
                                         <input class="form-check-input" type="checkbox" id="dhcp-dns-opt" onchange="syncDhcpDnsFields()">
                                         <label class="form-check-label" for="dhcp-dns-opt">
-                                            Use custom DNS servers (unchecked: hand out this router's own IP)
+                                            Use custom DNS servers (off: this router)
                                         </label>
                                     </div>
                                 </div>
-                                <div class="col-md-4 dhcp-dns-col" style="display:none">
+                                <div class="col-6 col-md-4 dhcp-dns-col" style="display:none">
                                     <label for="dhcp-dns1" class="form-label">DNS 1</label>
                                     <input type="text" class="form-control" id="dhcp-dns1"
                                            maxlength="15" autocomplete="off" placeholder="optional">
                                     <div class="invalid-feedback" id="dhcp-dns1-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-4 dhcp-dns-col" style="display:none">
+                                <div class="col-6 col-md-4 dhcp-dns-col" style="display:none">
                                     <label for="dhcp-dns2" class="form-label">DNS 2</label>
                                     <input type="text" class="form-control" id="dhcp-dns2"
                                            maxlength="15" autocomplete="off" placeholder="optional">
                                     <div class="invalid-feedback" id="dhcp-dns2-err" style="display:none"></div>
                                 </div>
-                                <div class="col-md-4 dhcp-dns-col" style="display:none">
+                                <div class="col-6 col-md-4 dhcp-dns-col" style="display:none">
                                     <label for="dhcp-dns3" class="form-label">DNS 3</label>
                                     <input type="text" class="form-control" id="dhcp-dns3"
                                            maxlength="15" autocomplete="off" placeholder="optional">
@@ -770,13 +775,9 @@
         // DHCP card, mode (server / relay / br0 client / off)
         // --------------------------------------------------------
         const DHCP_MODE_HINTS = {
-            '2': 'This device hands out addresses to LAN clients from the pool in the DHCP server settings below.',
-            '1': 'LAN clients\u2019 DHCP requests are forwarded to the upstream server. That server needs a scope '
-               + 'for this router\u2019s LAN subnet and a route back to it. The DHCP server settings are inactive in this mode.',
-            '3': 'br0 itself asks an upstream DHCP server for its address, so this device\u2019s address will change '
-               + 'and the LAN IP card and the DHCP server settings are inactive. Look the new address up on the upstream router. '
-               + 'The previous mode is restored after 90 s unless this page is opened at the new address.',
-            '0': 'No DHCP service on the LAN: clients need static addresses.'
+            '1': 'Requests go to that server. It needs an address range for this network and a route back to it.',
+            '3': 'This router gets its LAN address from your main router, so the address changes. Look it up there and open this page '
+               + 'at the new address within 90 seconds, or the old mode comes back.'
         };
 
         const DHCP_MODE_IDS = ['dhcp-mode', 'dhcp-relay-server', 'dhcp-mode-save-btn'];
@@ -794,13 +795,14 @@
             const m = document.getElementById('dhcp-mode').value;
             document.getElementById('dhcp-relay-wrap').style.display = (m === '1') ? '' : 'none';
             document.getElementById('dhcp-mode-hint').textContent = DHCP_MODE_HINTS[m] || '';
+            document.getElementById('dhcp-hint-wrap').style.display = DHCP_MODE_HINTS[m] ? '' : 'none';
         }
 
-        // The server settings (pool, mask, gateway, lease, domain, DNS) mean nothing while DHCP
-        // is disabled, so the whole section is hidden then. Keyed to the applied mode, so it
+        // The server settings (pool, mask, gateway, lease, domain, DNS) are used only in the mode
+        // "DHCP Server", so the whole section is hidden in the others. Keyed to the applied mode, so it
         // follows Apply / a page load rather than a not-yet-applied dropdown choice.
         function syncDhcpServerSection() {
-            document.getElementById('dhcp-server-section').style.display = (loadedDhcpMode === 0) ? 'none' : '';
+            document.getElementById('dhcp-server-section').style.display = (loadedDhcpMode === 2) ? '' : 'none';
         }
 
         // Fill every DHCP-related control from a dhcp_status response.
@@ -830,7 +832,6 @@
 
             dhcpServerInactive = (loadedDhcpMode === 1 || loadedDhcpMode === 3);
             lanIpInactive      = (loadedDhcpMode === 3);
-            document.getElementById('dhcp-server-inactive').style.display = dhcpServerInactive ? '' : 'none';
             syncDhcpServerSection();
         }
 
