@@ -788,7 +788,7 @@ wlan_iface_disabled() {
         *) printf '0'; return ;;
     esac
     WDIS=$(mib get "${WTBL}.${WIDX}.wlanDisabled" 2>/dev/null \
-        | $BB grep "=" | $BB cut -d'=' -f2- | $BB tr -d '\r\n')
+        | $BB grep "=" | $BB cut -d'=' -f2- | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [ -z "$WDIS" ] && WDIS=1
     printf '%s' "$WDIS"
 }
@@ -808,7 +808,7 @@ wlan_iface_is_client() {
         *) printf '0'; return ;;
     esac
     CMODE=$(mib get "${CTBL}.0.wlanMode" 2>/dev/null \
-        | $BB grep "=" | $BB cut -d'=' -f2- | $BB tr -d '\r\n')
+        | $BB grep "=" | $BB cut -d'=' -f2- | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
     [ -z "$CMODE" ] && CMODE=0
     printf '%s' "$CMODE"
 }

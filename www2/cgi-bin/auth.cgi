@@ -46,12 +46,13 @@ POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
 # 2. Extract and decode submitted credentials
 FORM_USER=$(echo "$POST_DATA" | busybox sed -n 's/.*username=\([^&]*\).*/\1/p')
 FORM_PASS=$(echo "$POST_DATA" | busybox sed -n 's/.*password=\([^&]*\).*/\1/p')
-FORM_USER=$(busybox httpd -d "$FORM_USER" | busybox tr -d '\r\n')
-FORM_PASS=$(busybox httpd -d "$FORM_PASS" | busybox tr -d '\r\n')
+# trimmed like the stored values below, so a space at the end (phone keyboards add one) cannot make the two differ
+FORM_USER=$(busybox httpd -d "$FORM_USER" | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+FORM_PASS=$(busybox httpd -d "$FORM_PASS" | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
 # 3. Get real credentials from MIB
-REAL_USER=$(mib get SUSER_NAME | grep "SUSER_NAME=" | busybox cut -d'=' -f2 | busybox tr -d '\r\n')
-REAL_PASS=$(mib get SUSER_PASSWORD | grep "SUSER_PASSWORD=" | busybox cut -d'=' -f2 | busybox tr -d '\r\n')
+REAL_USER=$(mib get SUSER_NAME | grep "^SUSER_NAME[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+REAL_PASS=$(mib get SUSER_PASSWORD | grep "^SUSER_PASSWORD[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
 # 4. Validate credentials
 if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$REAL_PASS" ]; then

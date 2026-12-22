@@ -215,49 +215,49 @@ get_ssid() {
     mib get WLAN1_MBSSIB_TBL.0.ssid \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_channel() {
     mib get WLAN1_CHANNEL \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_channelwidth() {
     mib get WLAN1_CHANNELWIDTH \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_disabled() {
     mib get WLAN1_MBSSIB_TBL.0.wlanDisabled \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_wlanband() {
     mib get WLAN1_MBSSIB_TBL.0.wlanBand \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_controlband() {
     mib get WLAN1_CONTROLBAND \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_txpower() {
     mib get WLAN1_RFPOWER_SCALE \
         | busybox grep "=" \
         | busybox cut -d'=' -f2- \
-        | busybox tr -d '\r\n'
+        | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
 get_channel_list() {
@@ -508,7 +508,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         MAX_STA=$(mib get WLAN_TOTAL_MAX_STA \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
         printf '{"maxsta":%s}' "$MAX_STA"
@@ -520,19 +520,19 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         HW_SERIAL=$(mib get HW_SERIAL_NO 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         MAC_RAW=$(mib get ELAN_MAC_ADDR 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         PON_MODE=$(mib get PON_MODE 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         PON_AUTO=$(mib get PON_MODE_AUTO_CHECK_ENABLE 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         WAN_PHY_PORT=$(mib get WAN_PHY_PORT 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
@@ -560,9 +560,9 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
     #     whether the admin password is still the factory default ---
     if qs_has "action=account_status"; then
         SUSER=$(mib get SUSER_NAME 2>/dev/null \
-            | busybox grep "SUSER_NAME=" \
+            | busybox grep "^SUSER_NAME[[:space:]]*=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         ESC_SUSER=$(printf '%s' "$SUSER" | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
 
         # Is the login password still the factory default? Compare the live
@@ -627,11 +627,11 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         LAN_IP=$(mib get LAN_IP_ADDR 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         LAN_SN=$(mib get LAN_SUBNET 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$LAN_IP" ] && LAN_IP="192.168.1.1"
         [ -z "$LAN_SN" ] && LAN_SN="255.255.255.0"
         printf "Status: 200 OK\r\n"
@@ -643,27 +643,27 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
     # --- action=dhcp_status: return current DHCP server settings as JSON ---
     if qs_has "action=dhcp_status"; then
         DHCP_MODE_VAL=$(mib get DHCP_MODE 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_POOL_START=$(mib get LAN_DHCP_POOL_START 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_POOL_END=$(mib get LAN_DHCP_POOL_END 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_MASK=$(mib get DHCP_SUBNET_MASK 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_GW=$(mib get LAN_DHCP_GATEWAY 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_LEASE=$(mib get LAN_DHCP_LEASE 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_DOMAIN=$(mib get LAN_DHCP_DOMAIN 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_DNS_OPT=$(mib get LAN_DHCP_DNS_OPT 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_DNS1=$(mib get DHCPS_DNS1 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_DNS2=$(mib get DHCPS_DNS2 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         DHCP_DNS3=$(mib get DHCPS_DNS3 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
         # "enabled" now means the DHCP *server* is the active mode; relay and
         # br0-client mode have their own values below. Unset/unknown = server,
@@ -727,27 +727,27 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         G_SN=$(mib get GPON_SN 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         G_LOID=$(mib get LOID 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         G_LOID_PW=$(mib get LOID_PASSWD 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         G_PLOAM=$(mib get GPON_PLOAM_PASSWD 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         G_PON_MODE=$(mib get PON_MODE 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         G_PON_AUTO=$(mib get PON_MODE_AUTO_CHECK_ENABLE 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$G_PON_MODE" ] && G_PON_MODE=1
         [ -z "$G_PON_AUTO" ] && G_PON_AUTO=1
         ESC_SN=$(printf '%s' "$G_SN"     | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
@@ -993,18 +993,18 @@ EOF_OMCI_FIELDS
         GPON_SN=$(mib get GPON_SN 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         MAC_RAW=$(mib get ELAN_MAC_ADDR 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         MAC=$(echo "$MAC_RAW" \
             | busybox sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/' \
             | busybox tr 'a-z' 'A-Z')
         HW_SN=$(mib get HW_SERIAL_NO 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         ESC_HW_SN=$(printf '%s' "$HW_SN" | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
@@ -1560,13 +1560,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # Read current PON settings BEFORE applying so we can detect changes
         CUR_PON_AUTO=$(mib get PON_MODE_AUTO_CHECK_ENABLE 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         CUR_PON_MODE=$(mib get PON_MODE 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         CUR_WAN_PHY_PORT=$(mib get WAN_PHY_PORT 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2 \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$CUR_PON_AUTO" ] && CUR_PON_AUTO=1
         [ -z "$CUR_PON_MODE" ] && CUR_PON_MODE=1
         [ -z "$CUR_WAN_PHY_PORT" ] && CUR_WAN_PHY_PORT=5
@@ -1660,7 +1660,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # Require the current password to authorise the change
         FORM_CURPASS=$(echo "$POST_DATA" | busybox sed 's/&/\n/g' \
             | busybox grep '^cur_passwd=' | busybox cut -d'=' -f2-)
-        FORM_CURPASS=$(busybox httpd -d "$FORM_CURPASS" | busybox tr -d '\r\n')
+        FORM_CURPASS=$(busybox httpd -d "$FORM_CURPASS" | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
         FORM_SUSER=$(echo "$POST_DATA" | busybox sed 's/&/\n/g' \
             | busybox grep '^suser_name=' | busybox cut -d'=' -f2-)
@@ -1672,9 +1672,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         # Verify current password matches what is stored
         REAL_PASS=$(mib get SUSER_PASSWORD 2>/dev/null \
-            | busybox grep "SUSER_PASSWORD=" \
+            | busybox grep "^SUSER_PASSWORD[[:space:]]*=" \
             | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         if [ "$FORM_CURPASS" != "$REAL_PASS" ]; then
             printf "Status: 403 Forbidden\r\n"
             printf "Content-Type: text/plain\r\n\r\n"
@@ -1767,10 +1767,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         CUR_IP=$(mib get LAN_IP_ADDR 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         CUR_SN=$(mib get LAN_SUBNET 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
         if [ "$FORM_IP" != "$CUR_IP" ] || [ "$FORM_SN" != "$CUR_SN" ]; then
             /bin/ifconfig br0 "$FORM_IP" netmask "$FORM_SN" mtu 1500
@@ -1943,7 +1943,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         esac
 
         OLD_MODE=$(mib get DHCP_MODE 2>/dev/null \
-            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
+            | busybox grep "=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         [ -z "$OLD_MODE" ] && OLD_MODE=0
 
         # Save rollback state
@@ -2125,7 +2125,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # Get current SN to detect change
         CUR_GPON_SN=$(mib get GPON_SN 2>/dev/null \
             | busybox grep "=" | busybox cut -d'=' -f2- \
-            | busybox tr -d '\r\n')
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
         SN_CHANGED=0
         [ "$FORM_SN" != "$CUR_GPON_SN" ] && SN_CHANGED=1
