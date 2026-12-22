@@ -19,46 +19,63 @@
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
-        .field-hint  { font-size:11.5px; color:var(--text-secondary); margin-top:3px; }
-        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 0; }
-
-        /* ── NodeMCU table ─────────────────────────────────────────────────── */
-        .nm-table { width:100%; border-collapse:collapse; font-size:13px; }
-        .nm-table th {
-            color:var(--text-secondary); font-size:11px; text-transform:uppercase;
-            letter-spacing:.06em; padding:6px 12px; border-bottom:1px solid var(--border-color); text-align:left;
+        /* The card list of the hotspot's Sessions page: one block per unit, so nothing is off-screen on a phone */
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        code { color:var(--text-soft, #ccc); font-size:12px; }
+        .status-pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+        .sess-search { margin-bottom:12px; }
+        .sess-search .form-control { min-height:44px; }
+        /* style.css gives .card-header a fixed height and .form-select its height and padding with !important, hence the !important here */
+        .sess-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; height:auto !important; min-height:38px; padding:3px 14px 2px !important; }
+        .sess-title { display:flex; align-items:center; gap:8px; flex:1 1 auto; min-width:0; }
+        .sess-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .sess-round {
+            position:relative; flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--border-color); background:transparent;
+            color:var(--text-primary); display:inline-flex; align-items:center; justify-content:center; cursor:pointer;
         }
-        .nm-table td { padding:8px 12px; border-bottom:1px solid var(--lme-tint-1, rgba(255,255,255,.04)); vertical-align:middle; }
-        .nm-table tr:last-child td { border-bottom:none; }
-        .nm-table tr:hover td { background:var(--bg-surface-hover); }
-        .nm-table tr.nm-dragging td { background:var(--bg-surface-hover); opacity:.5; }
-        .nm-table tr.nm-drop-target td { border-top:2px solid var(--accent-color); }
-        .nm-table code { color:var(--text-soft, #ccc); font-size:12px; }
-        .status-pill {
-            display:inline-block; padding:2px 9px; border-radius:3px; font-size:11px; font-weight:700; margin-right:4px;
+        .sess-round::after { content:""; position:absolute; top:-7px; right:-7px; bottom:-7px; left:-7px; }   /* 32 px to look at, 44 px to tap */
+        .sess-round:hover { background:var(--bg-surface-hover); }
+        .sess-round:focus-visible { outline:2px solid var(--focus-ring-color, var(--accent-color, #fff)); outline-offset:2px; }
+        @media (max-width:480px) { .sess-head { padding-left:10px !important; padding-right:10px !important; gap:6px; } }
+        .sess-card { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .sess-card:last-child { border-bottom:none; }
+        .sess-card[hidden], .sc-info [hidden] { display:none; }
+        .sc-info { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+        .sc-info code { font-size:13px; }
+        .sc-v { white-space:nowrap; }
+        .sc-lbl, .sc-ip { color:var(--text-secondary); }
+        .sc-name { font-weight:700; }
+        .sc-ip { font-size:12px; line-height:1.4; }
+        .sc-side { flex:none; }
+        .sc-side { display:flex; align-items:center; gap:8px; }
+        .sess-menu {
+            position:fixed; z-index:1060; min-width:180px; max-width:calc(100vw - 16px); background:var(--bg-surface); border:1px solid var(--border-color);
+            border-radius:8px; box-shadow:var(--shadow-lg, 0 8px 24px rgba(0,0,0,.4)); padding:4px;
         }
-        .status-pill.primary { background:rgba(61,111,214,.18); color:var(--lme-info, #7fa3ec); }
-        .status-pill.active  { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
-        .status-pill.off     { background:rgba(220,53,69,.18); color:var(--lme-danger, #e17e88); }
-
-        /* Reorder controls */
-        .nm-handle-cell { white-space:nowrap; width:1%; }
-        .nm-drag { color:var(--text-secondary); font-size:16px; cursor:grab; user-select:none; margin-right:4px; }
-        .nm-drag:active { cursor:grabbing; }
-        .nm-move-btn {
-            background:none; border:1px solid var(--border-color); color:var(--text-secondary);
-            border-radius:4px; width:22px; height:22px; font-size:11px; line-height:1; padding:0; cursor:pointer;
+        .sess-menu { max-height:calc(100vh - 16px); overflow-y:auto; }
+        .sess-menu[hidden], .sess-menu-item[hidden], .sess-search[hidden] { display:none; }
+        .sess-menu-item {
+            display:block; width:100%; min-height:44px; padding:10px 14px; border:0; border-radius:6px; background:transparent; text-align:left;
+            color:var(--text-primary); font-size:14px; cursor:pointer;
         }
-        .nm-move-btn:hover:not(:disabled) { border-color:var(--lme-border-strong, #888); color:var(--text-primary); }
-        .nm-move-btn:disabled { opacity:.25; cursor:default; }
-
-        /* Toolbar: Add NodeMCU / Refresh */
-        .nm-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
-        .nm-toolbar .btn { white-space:nowrap; }
-        @media (max-width:576px) {
-            .nm-toolbar { display:grid; grid-template-columns:1fr 1fr; justify-content:stretch; }
-            .nm-toolbar #nm-count { grid-column:1 / -1; text-align:left; }
-            .nm-toolbar .btn { width:100%; overflow:hidden; text-overflow:ellipsis; }
+        .sess-menu-item:hover { background:var(--bg-surface-hover); }
+        .sess-menu-item:focus-visible { outline:2px solid var(--focus-ring-color, var(--accent-color, #fff)); outline-offset:2px; }
+        .sess-menu-item.danger { color:var(--lme-danger, #dc3545); }
+        .sess-round:disabled, .sess-menu-item:disabled { opacity:.4; cursor:default; }
+        .field-hint { font-size:11.5px; color:var(--text-secondary); margin-top:3px; }
+        .nm-tag { display:inline-block; vertical-align:1px; margin-left:4px; padding:0 7px; border-radius:999px; font-size:11px; font-weight:700; background:rgba(61,111,214,.18); color:var(--lme-info, #7fa3ec); }
+        .nm-add { flex:none; height:32px; padding:0 14px; white-space:nowrap; }
+        .nm-add[aria-disabled="true"] { opacity:.5; }
+        .intro { font-size:12px; color:var(--text-secondary); margin:10px 2px 0; }
+        @media (max-width:400px) {
+            .sess-card { padding:10px; gap:6px; }
+            .sc-info { font-size:13px; }
+            .sc-info code { font-size:12px; }
+            .status-pill { padding:4px 8px; font-size:11px; }
+            .sc-side { gap:6px; }
         }
     </style>
 </head>
@@ -79,28 +96,45 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 
 <div class="container mt-4" style="max-width:960px;">
 
-    <div class="nm-toolbar">
-        <span id="nm-count" style="font-size:13px;color:var(--text-secondary);"></span>
-        <button class="btn btn-sm btn-outline-primary" id="nm-add-btn" onclick="openAddModal()">+ Add NodeMCU</button>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadNodemcus()">Refresh</button>
+    <div class="sess-search" id="search-wrap" hidden>
+        <input type="search" id="search" class="form-control" placeholder="Name/MAC/IP Search..." aria-label="Name/MAC/IP Search" autocomplete="off" oninput="applyView()">
     </div>
 
-    <div class="card mb-3">
-        <div class="card-body" style="display:flex;gap:12px;align-items:flex-start;">
+    <div class="card">
+        <div class="card-header sess-head">
+            <div class="sess-title">
+                <span class="sess-title-text">NodeMCUs<span id="count"></span></span>
+                <button type="button" class="sess-round" onclick="refresh(true)" aria-label="Refresh" title="Refresh">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 1.8v2.9h-2.9"/></svg>
+                </button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-primary nm-add" id="nm-add-btn" aria-label="Add NodeMCU" onclick="openAddModal()">+ Add</button>
+        </div>
+        <div class="card-body p-0">
+            <div class="empty-state" id="empty">Loading…</div>
+            <div id="list" hidden></div>
+        </div>
+    </div>
+    <!-- the "..." menu of a unit; one for all, never inside a card, so a refresh cannot close or move it -->
+    <div class="sess-menu" id="sess-menu" role="menu" hidden>
+        <button type="button" class="sess-menu-item" role="menuitem" id="mi-edit">Edit</button>
+        <button type="button" class="sess-menu-item" role="menuitem" id="mi-up">Move up</button>
+        <button type="button" class="sess-menu-item" role="menuitem" id="mi-down">Move down</button>
+        <button type="button" class="sess-menu-item" role="menuitem" id="mi-freq">CPU frequency</button>
+        <button type="button" class="sess-menu-item" role="menuitem" id="mi-reboot">Reboot</button>
+        <button type="button" class="sess-menu-item danger" role="menuitem" id="mi-reset">Reset</button>
+        <button type="button" class="sess-menu-item danger" role="menuitem" id="mi-delete">Delete</button>
+    </div>
+    <p class="intro" id="nm-order-hint" hidden>Customers see the coin slots in this order. Change it with Move up and Move down.</p>
+
+    <div class="card mt-3">
+        <div class="card-body" style="display:flex;gap:12px;align-items:flex-start;padding:12px 14px;">
             <div class="form-check form-switch mb-0" style="padding-top:2px;">
                 <input class="form-check-input" type="checkbox" role="switch" id="nm-auto-iface" onchange="setAutoIface(this)">
             </div>
             <div>
                 <label for="nm-auto-iface" class="fw-semibold" style="font-size:13px;cursor:pointer;">Pick the coin slot by interface</label>
-                <div class="field-hint" style="margin-top:2px;">
-                    When on, a customer connected through the same interface as one or more units
-                    (see the <b>Interface</b> column) is offered only those units, so a lone match
-                    skips the picker. If no unit shares their interface, or it can't be determined,
-                    they get the normal picker with every in-service unit. A NodeMCU is 2.4GHz only, so to
-                    also serve customers on the 5GHz radio, tick it in the unit's Edit dialog
-                    (<b>Interface group</b>). A dash in the column means
-                    the unit's interface is unknown right now (offline, or not seen recently on a wired port).
-                </div>
+                <div class="field-hint" style="margin-top:2px;">Customers see only the coin slots on their own WiFi or port, or all of them if there is none. For 5GHz customers, also tick that WiFi in the unit's Edit window.</div>
                 <div class="field-hint" id="nm-auto-iface-na" style="margin-top:4px;color:var(--lme-warn,#e0a73c);" hidden>
                     Interface detection isn't available on this install, so this switch has no effect.
                 </div>
@@ -108,33 +142,32 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
         </div>
     </div>
 
-    <div class="card">
-        <div class="card-header">NodeMCU Units</div>
-        <div class="card-body p-0">
-            <div style="padding:10px 14px 0;font-size:12px;color:var(--text-secondary);" id="nm-reorder-hint" hidden>
-                Drag <span style="color:var(--text-primary);">&#10303;</span> or use &#9650; &#9660; to set the order customers see in the coin-slot picker on the portal.
+</div>
+
+<!-- ── CPU frequency Modal ── -->
+<div class="modal fade" id="freqModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered" style="max-width:320px;margin-left:auto;margin-right:auto;">
+        <div class="modal-content" style="border:1px solid var(--border-color);">
+            <div class="modal-header py-2 px-3">
+                <div>
+                    <div class="fw-semibold" style="font-size:14px;">CPU frequency</div>
+                    <div id="fm-name" style="font-size:11px;color:var(--text-secondary);"></div>
+                </div>
+                <button type="button" class="btn-close btn-close-white ms-auto" data-bs-dismiss="modal" style="font-size:12px;"></button>
             </div>
-            <div style="overflow-x:auto; min-height:80px;" id="nm-wrap">
-                <div class="empty-state" id="nm-empty">Loading…</div>
-                <table class="nm-table" id="nm-table" style="display:none;">
-                    <thead>
-                        <tr>
-                            <th></th>
-                            <th>Title</th>
-                            <th>IP</th>
-                            <th>MAC</th>
-                            <th>Interface</th>
-                            <th>Status</th>
-                            <th>CPU Freq</th>
-                            <th></th>
-                        </tr>
-                    </thead>
-                    <tbody id="nm-tbody"></tbody>
-                </table>
+            <div class="modal-body px-3 pb-2 pt-3">
+                <select id="fm-freq" class="form-select" aria-label="CPU frequency">
+                    <option value="80">80 MHz (normal)</option>
+                    <option value="160">160 MHz</option>
+                </select>
+                <div class="field-hint mt-2 mb-2">The unit reboots to apply it. A coin session running on it is interrupted.</div>
+            </div>
+            <div class="modal-footer py-2 px-3" style="border-top:1px solid var(--border-color);">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                <button type="button" class="btn btn-sm btn-primary" id="fm-confirm" onclick="applyFreq()">Apply &amp; reboot</button>
             </div>
         </div>
     </div>
-
 </div>
 
 <!-- ── Add / Edit NodeMCU Modal ── -->
@@ -211,8 +244,6 @@ function formatMac(m){
     return m.length===12 ? m.replace(/(..)(?=.)/g,'$1:') : m;
 }
 
-function escHtml(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-
 var _nodemcus  = [];
 var _editingId = null;
 var _nmModal   = null;
@@ -220,37 +251,91 @@ var _maxUnits  = 0;
 var _autoIface = false;   // "pick by interface" switch; the interface group only exists while it is on
 var _ports     = [];      // member ports of the hotspot bridge (what a group is made of)
 
-function loadNodemcus(){
-    var empty = document.getElementById('nm-empty');
-    var tbl   = document.getElementById('nm-table');
-    var cnt   = document.getElementById('nm-count');
-    empty.textContent='Loading…'; empty.style.display='block'; tbl.style.display='none';
-
-    fetch('/cgi-bin/hotspot.cgi?action=nodemcus_get', { cache:'no-store' })
+function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
+function setPill(p, cls, text, title){
+    if (p.className !== 'status-pill ' + cls) p.className = 'status-pill ' + cls;
+    setText(p, text);
+    if (p.title !== (title || '')) p.title = title || '';
+}
+// Brings the cards in line with the list. Cards that stay are kept and only changed where something is different, so the scroll
+// position and a selected text stay as they are. fill() returns the text that the search looks in.
+function syncCards(list, key, inner, fill){
+    var box = document.getElementById('list'), at = box.firstElementChild, have = {}, keep = {};
+    list.forEach(function(x){ keep[key(x)] = true; });
+    Array.prototype.slice.call(box.children).forEach(function(c){
+        if (keep[c.dataset.key]) { have[c.dataset.key] = c; return; }
+        if (c === at) at = c.nextElementSibling;
+        box.removeChild(c);
+    });
+    list.forEach(function(x){
+        var c = have[key(x)];
+        if (!c){
+            c = document.createElement('div'); c.className = 'sess-card'; c.dataset.key = key(x);
+            c.innerHTML = '<div class="sc-info">' + inner + '</div><div class="sc-side"><span class="sc-pill"></span>' +
+                '<button type="button" class="sess-round sc-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="sess-menu">&hellip;</button></div>';
+            c.pill = c.querySelector('.sc-pill'); have[key(x)] = c;
+            c.querySelector('.sc-menu').addEventListener('click', function(){ toggleMenu(this, key(x)); });
+            c.querySelector('.sc-menu').setAttribute('aria-label', 'Actions for ' + unitName(x));
+        }
+        if (c === at) at = at.nextElementSibling;
+        else box.insertBefore(c, at);
+        c.find = fill(c, x).toLowerCase();
+    });
+}
+var _seq = 0, _loaded = false, _note = 'Loading…';    // _note: what is shown when there is nothing to list
+// Search: hides cards. The number in the title is "(1 of 3)": units and the most there can be, or units found and all units
+function applyView(){
+    var q = document.getElementById('search').value.trim().toLowerCase();
+    var cards = document.getElementById('list').children, n = 0, i;
+    var plain = q.replace(/[^0-9a-f]/g, ''), mac = /^[0-9a-f]{2}([:-]?[0-9a-f]{1,2})+$/.test(q) ? plain : '';    // a MAC without colons is found too
+    for (i = 0; i < cards.length; i++){
+        var c = cards[i], show = !q || c.find.indexOf(q) >= 0 || (mac !== '' && c.find.replace(/:/g, '').indexOf(mac) >= 0);
+        if (c.hidden === show) c.hidden = !show;
+        if (show) n++;
+    }
+    setText(document.getElementById('count'), !_loaded ? '' : ' (' + n + (q ? ' of ' + cards.length : _maxUnits ? ' of ' + _maxUnits : '') + ')');
+    var empty = document.getElementById('empty');
+    setText(empty, cards.length ? 'No NodeMCU matches' : _note);
+    empty.style.display = n ? 'none' : 'block';
+    document.getElementById('list').hidden = !n;
+    syncMenu();
+}
+// use(d) shows the answer. When a refresh fails, the last list stays.
+function load(action, manual, use){
+    var seq = ++_seq;    // an older answer that arrives late must not overwrite a newer one
+    return fetch('/cgi-bin/hotspot.cgi?action=' + action, { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            _maxUnits = (typeof d.max_nodemcus === 'number') ? d.max_nodemcus : 0;
-            var autoSw = document.getElementById('nm-auto-iface');
-            if (autoSw) autoSw.checked = !!d.auto_iface;
-            _autoIface = !!d.auto_iface;
-            _ports = Array.isArray(d.ports) ? d.ports : [];
-            document.getElementById('nm-auto-iface-na').hidden = (d.iface_detect !== false);
-            if (!d.ok || !d.nodemcus.length){
-                _nodemcus = [];
-                empty.textContent='No NodeMCUs configured'; empty.style.display='block';
-                tbl.style.display='none';
-                cnt.textContent = _maxUnits ? ('0 of ' + _maxUnits + ' units') : '';
-                document.getElementById('nm-reorder-hint').hidden = true;
-                updateAddBtn();
-                return;
-            }
-            _nodemcus = d.nodemcus;
-            cnt.textContent = d.nodemcus.length + (_maxUnits ? (' of ' + _maxUnits) : '') + ' unit'+((_maxUnits||d.nodemcus.length)>1?'s':'');
-            renderNodemcus();
-            updateAddBtn();
-            empty.style.display='none'; tbl.style.display='table';
+            if (seq !== _seq) return;
+            if (!d.ok) throw new Error('not ok');
+            _loaded = true; use(d); applyView();
         })
-        .catch(function(){ empty.textContent='Failed to load NodeMCUs'; tbl.style.display='none'; });
+        .catch(function(){
+            if (seq !== _seq) return;
+            if (!_loaded) { _note = 'Failed to load the list'; applyView(); }
+            else if (manual === true) toastr.error('Failed to load the list');
+        });
+}
+
+
+function keyOf(n){ return n.mac || 'id' + n.id; }
+function unitName(n){ return n.title || ('Slot ' + n.id); }
+function unitOf(key){ return _nodemcus.filter(function(n){ return keyOf(n) === key; })[0]; }
+
+// After opening the page, after every change, and from the Refresh button (manual)
+function refresh(manual){
+    return load('nodemcus_get', manual, function(d){
+        _maxUnits = (typeof d.max_nodemcus === 'number') ? d.max_nodemcus : 0;
+        _autoIface = !!d.auto_iface;
+        document.getElementById('nm-auto-iface').checked = _autoIface;
+        _ports = Array.isArray(d.ports) ? d.ports : [];
+        document.getElementById('nm-auto-iface-na').hidden = (d.iface_detect !== false);
+        _nodemcus = d.nodemcus || [];
+        _note = 'No NodeMCUs configured';
+        renderNodemcus();
+        updateAddBtn();
+        _nodemcus.forEach(function(n){ if (!_wait[keyOf(n)]) askLive(keyOf(n), 0); });
+    });
 }
 
 function setAutoIface(el){
@@ -272,11 +357,11 @@ function setAutoIface(el){
 
 function groupToArr(g){ return String(g||'').split(',').filter(function(x){ return x; }); }
 
-// Small "+ wlan0, wlan1" line under a unit's own interface; only while the switch is on.
-function groupNote(n){
-    if (!_autoIface || !n.group) return '';
-    return '<div style="font-size:11px;color:var(--text-secondary);" title="Interface group: this unit is also offered to customers on these interfaces">+ '
-        + escHtml(groupToArr(n.group).join(', ')) + '</div>';
+// "10.0.0.2 · wlan0 + wlan1": the address, the interface the unit is on and, while the switch is on, its interface group
+function whereText(n){
+    var t = n.ip || 'no address', g = _autoIface ? groupToArr(n.group) : [];
+    if (n.iface) t += ' · ' + n.iface; else if (_autoIface) t += ' · interface unknown';
+    return t + (g.length ? ' + ' + g.join(', ') : '');
 }
 
 // Interface-group field of the add/edit dialog. Hidden (and never saved) unless
@@ -312,76 +397,127 @@ function selectedGroup(){
     return Array.prototype.map.call(document.querySelectorAll('#nm-group-list input.nm-gp:checked'), function(c){ return c.value; });
 }
 
-// ── Render the table from the in-memory _nodemcus array ──────────────────────
+// ── The cards, from _nodemcus ────────────────────────────────────────────────
 function renderNodemcus(){
-    var tbody = document.getElementById('nm-tbody');
-    // Reorder is only meaningful with more than one unit.
-    document.getElementById('nm-reorder-hint').hidden = _nodemcus.length < 2;
-    tbody.innerHTML='';
-
-    _nodemcus.forEach(function(n, idx){
-        var pills = '';
-        if (n.primary) pills += '<span class="status-pill primary">Primary</span>';
-        pills += n.enabled
-            ? '<span class="status-pill active">In service</span>'
-            : '<span class="status-pill off">Out of service</span>';
-
-        // Every unit (primary included) gets the same Edit + Delete controls.
-// Every unit gets Reboot, Reset, Edit, and Delete controls
-// Every unit gets Reboot, Reset, Edit, and Delete controls in a single row
-        var actions =
-              '<div style="display:flex;gap:4px;align-items:center;white-space:nowrap;">'
-            +   '<button class="btn btn-sm btn-outline-secondary" style="font-size:12px;padding:2px 8px;" title="Reboot this unit" onclick="rebootNodemcu(' + n.id + ',this)">Reboot</button>'
-            +   '<button class="btn btn-sm btn-outline-warning" style="font-size:12px;padding:2px 8px;" title="Factory reset to setup AP" onclick="resetNodemcu(' + n.id + ',this)">Reset</button>'
-            +   '<button class="btn btn-sm btn-outline-secondary" style="font-size:12px;padding:2px 8px;" onclick=\'openEditModal(' + JSON.stringify(n) + ')\'>Edit</button>'
-            +   '<button class="btn btn-sm btn-outline-danger" style="font-size:12px;padding:2px 8px;" onclick="delNodemcu(' + n.id + ',this)">Delete</button>'
-            + '</div>';
-
-        // CPU frequency: no live readback stored in the router's own registry
-        // (that's the NodeMCU's own /cfg.txt, not something the portal tracks) —
-        // pick a value and Apply pushes+reboots that specific unit. Defaults to
-        // 80MHz (the firmware's own default) until changed.
-        var freqCtl =
-              '<div style="display:flex;gap:3px;align-items:center;">'
-            +   '<select class="form-select form-select-sm" style="width:auto;padding:2px 24px 2px 6px;font-size:12px;" id="nm-freq-' + n.id + '">'
-            +     '<option value="80">80 MHz</option>'
-            +     '<option value="160">160 MHz</option>'
-            +   '</select>'
-            +   '<button class="btn btn-sm btn-outline-secondary" title="Push this frequency and reboot the unit" onclick="applyFreq(' + n.id + ',this)">Apply</button>'
-            + '</div>';
-
-        var handle =
-              '<div style="display:flex;align-items:center;gap:2px;">'
-            +   '<span class="nm-drag" title="Drag to reorder">&#10303;</span>'
-            +   '<div style="display:flex;flex-direction:column;gap:2px;">'
-            +     '<button class="nm-move-btn" title="Move up" onclick="moveNode(' + idx + ',-1)"' + (idx===0?' disabled':'') + '>&#9650;</button>'
-            +     '<button class="nm-move-btn" title="Move down" onclick="moveNode(' + idx + ',1)"' + (idx===_nodemcus.length-1?' disabled':'') + '>&#9660;</button>'
-            +   '</div>'
-            + '</div>';
-
-        var tr=document.createElement('tr');
-        tr.setAttribute('data-id', n.id);
-        tr.setAttribute('draggable','true');
-        tr.innerHTML=
-            '<td class="nm-handle-cell">'+handle+'</td>'+
-            '<td>'+escHtml(n.title||('Slot '+n.id))+'</td>'+
-            '<td><code>'+escHtml(n.ip)+'</code></td>'+
-            '<td><code>'+escHtml(formatMac(n.mac))+'</code></td>'+
-            '<td>'+(n.iface ? '<code>'+escHtml(n.iface)+'</code>' : '<span style="color:var(--text-secondary);" title="Unknown right now">&mdash;</span>')+groupNote(n)+'</td>'+
-            '<td>'+pills+'</td>'+
-            '<td>'+freqCtl+'</td>'+
-            '<td>'+actions+'</td>';
-        tbody.appendChild(tr);
-        fetchNodeMcuLive(n.id);
-    });
-
-    attachDragHandlers();
+    var many = _nodemcus.length > 5;      // a search box for a few units would only take room
+    document.getElementById('search-wrap').hidden = !many;
+    if (!many) document.getElementById('search').value = '';
+    document.getElementById('nm-order-hint').hidden = _nodemcus.length < 2;
+    syncCards(_nodemcus, keyOf,
+        '<div><span class="sc-name"></span> <span class="nm-tag" hidden>Primary</span></div><div><span class="sc-lbl">MAC:</span> <code class="sc-v sc-mac"></code></div>' +
+        '<div class="sc-ip sc-where"></div><div class="sc-ip sc-live"></div>',
+        function(c, n){
+            setText(c.querySelector('.sc-name'), unitName(n));
+            c.querySelector('.nm-tag').hidden = !n.primary;
+            setText(c.querySelector('.sc-mac'), formatMac(n.mac) || '—');
+            setText(c.querySelector('.sc-where'), whereText(n));
+            setText(c.querySelector('.sc-live'), liveText(keyOf(n)));
+            setPill(c.pill, n.enabled ? 'ok' : 'bad', n.enabled ? 'In service' : 'Out of service');
+            c.querySelector('.sc-menu').setAttribute('aria-label', 'Actions for ' + unitName(n));
+            return [unitName(n), formatMac(n.mac), whereText(n)].join(' ');
+        });
+    applyView();
 }
 
-// ── Reorder: up/down buttons + drag-and-drop, persisted to the server ────────
+// ── What the unit itself answers: firmware and CPU frequency ─────────────────
+var _live = {}, _wait = {};      // key → answer (or false: no answer); key → timer while a unit restarts
+function liveText(key){
+    var l = _live[key];
+    if (_wait[key]) return 'Restarting…';
+    if (l === undefined) return 'Asking the unit…';
+    return l ? 'Firmware ' + (l.fw || '?') + (l.cpu_mhz ? ' · ' + l.cpu_mhz + '\u00a0MHz' : '') : 'Not answering';
+}
+function showLive(key){
+    Array.prototype.forEach.call(document.getElementById('list').children, function(c){
+        if (c.dataset.key === key) setText(c.querySelector('.sc-live'), liveText(key));
+    });
+}
+// again: how many more times to ask when there is no answer (a unit that restarts needs a moment)
+function askLive(key, again){
+    var n = unitOf(key);
+    if (!n) { delete _wait[key]; return; }
+    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_status&id=' + n.id, { cache:'no-store' })
+        .then(function(r){ return r.json(); })
+        .catch(function(){ return {}; })
+        .then(function(d){
+            if (!d.ok && again > 0) { _wait[key] = setTimeout(function(){ askLive(key, again - 1); }, 5000); return; }
+            delete _wait[key];
+            _live[key] = d.ok ? d : false;
+            showLive(key);
+        });
+}
+function restarting(key){
+    clearTimeout(_wait[key]);
+    _wait[key] = setTimeout(function(){ askLive(key, 4); }, 8000);
+    showLive(key);
+}
+
+// ── The "..." menu, as on the Sessions page ──────────────────────────────────
+var _menu = { open:false, key:'', trigger:null };
+function menuEl(){ return document.getElementById('sess-menu'); }
+function positionMenu(){
+    var menu = menuEl(), r = _menu.trigger.getBoundingClientRect(), mw = menu.offsetWidth, mh = menu.offsetHeight;
+    var top = r.bottom + 4; if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+    menu.style.left = Math.min(Math.max(8, r.right - mw), Math.max(8, window.innerWidth - mw - 8)) + 'px'; menu.style.top = top + 'px';
+}
+function closeMenu(refocus){
+    if (!_menu.open) return;
+    _menu.open = false; menuEl().hidden = true; _menu.trigger.setAttribute('aria-expanded', 'false');
+    if (refocus) _menu.trigger.focus();
+}
+function toggleMenu(trigger, key){
+    if (_menu.open && _menu.trigger === trigger) { closeMenu(true); return; }
+    closeMenu(false);
+    _menu = { open:true, key:key, trigger:trigger };
+    setMoves();
+    menuEl().hidden = false; trigger.setAttribute('aria-expanded', 'true'); positionMenu();
+    menuEl().firstElementChild.focus();
+}
+// After a refresh or a search: an open menu stays if its card is still there, else it closes
+function syncMenu(){
+    if (!_menu.open) return;
+    var c = _menu.trigger.closest('.sess-card');
+    if (!c.isConnected || c.hidden) closeMenu(false); else { setMoves(); positionMenu(); }
+}
+// Move up and Move down: only with more than one unit, and not past the ends
+function setMoves(){
+    var i = _nodemcus.indexOf(unitOf(_menu.key)), up = document.getElementById('mi-up'), down = document.getElementById('mi-down');
+    up.hidden = down.hidden = _nodemcus.length < 2;
+    up.disabled = i <= 0; down.disabled = i === _nodemcus.length - 1;
+}
+function menuItem(id, run){
+    document.getElementById(id).addEventListener('click', function(){
+        var n = unitOf(_menu.key), btn = _menu.trigger;
+        closeMenu(false);
+        if (n) run(n, btn);
+    });
+}
+menuItem('mi-edit',   function(n){ openEditModal(n); });
+menuItem('mi-up',     function(n){ moveNode(_nodemcus.indexOf(n), -1); });
+menuItem('mi-down',   function(n){ moveNode(_nodemcus.indexOf(n), 1); });
+menuItem('mi-freq',   function(n){ openFreqModal(n); });
+menuItem('mi-reboot', function(n, btn){ rebootNodemcu(n.id, btn); });
+menuItem('mi-reset',  function(n, btn){ resetNodemcu(n.id, btn); });
+menuItem('mi-delete', function(n, btn){ delNodemcu(n.id, btn); });
+document.addEventListener('click', function(e){
+    if (_menu.open && !menuEl().contains(e.target) && !_menu.trigger.contains(e.target)) closeMenu(false);
+}, true);
+document.addEventListener('keydown', function(e){
+    if (!_menu.open) return;
+    if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        var it = Array.prototype.filter.call(menuEl().children, function(b){ return !b.hidden && !b.disabled; });
+        it[(it.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : it.length - 1)) % it.length].focus();
+    }
+});
+window.addEventListener('resize', function(){ if (_menu.open) positionMenu(); });
+window.addEventListener('scroll', function(){ if (_menu.open) positionMenu(); }, true);
+
+// ── Order of the units, saved on the router ──────────────────────────────────
 function moveNode(idx, dir){
     var j = idx + dir;
-    if (j < 0 || j >= _nodemcus.length) return;
+    if (idx < 0 || j < 0 || j >= _nodemcus.length) return;
     var tmp = _nodemcus[idx]; _nodemcus[idx] = _nodemcus[j]; _nodemcus[j] = tmp;
     renderNodemcus();
     saveOrder();
@@ -398,29 +534,6 @@ function saveOrder(){
     .catch(function(){ toastr.error('Network error'); });
 }
 
-var _dragId = null;
-function attachDragHandlers(){
-    var rows = document.querySelectorAll('#nm-tbody tr');
-    rows.forEach(function(el){
-        el.addEventListener('dragstart', function(){ _dragId = el.getAttribute('data-id'); el.classList.add('nm-dragging'); });
-        el.addEventListener('dragend',   function(){ el.classList.remove('nm-dragging'); rows.forEach(function(r){ r.classList.remove('nm-drop-target'); }); });
-        el.addEventListener('dragover',  function(e){ e.preventDefault(); el.classList.add('nm-drop-target'); });
-        el.addEventListener('dragleave', function(){ el.classList.remove('nm-drop-target'); });
-        el.addEventListener('drop', function(e){
-            e.preventDefault(); el.classList.remove('nm-drop-target');
-            var dstId = el.getAttribute('data-id');
-            if (_dragId === null || _dragId === dstId) return;
-            var srcIdx = _nodemcus.findIndex(function(n){ return String(n.id) === String(_dragId); });
-            var dstIdx = _nodemcus.findIndex(function(n){ return String(n.id) === String(dstId); });
-            if (srcIdx < 0 || dstIdx < 0) return;
-            var moved = _nodemcus.splice(srcIdx, 1)[0];
-            _nodemcus.splice(dstIdx, 0, moved);
-            renderNodemcus();
-            saveOrder();
-        });
-    });
-}
-
 function _resetNmForm(){
     document.getElementById('nm-title').value='';
     document.getElementById('nm-mac').value='';
@@ -434,7 +547,7 @@ function updateAddBtn(){
     var btn = document.getElementById('nm-add-btn');
     if (!btn) return;
     var full = _maxUnits && _nodemcus.length >= _maxUnits;
-    btn.disabled = !!full;
+    btn.setAttribute('aria-disabled', full ? 'true' : 'false');      // still answers a press, and says why
     btn.title = full ? ('Maximum ' + _maxUnits + ' NodeMCUs (limited by the DHCP range)') : '';
 }
 
@@ -502,7 +615,7 @@ function submitNodemcu(){
             var finish = function(){
                 toastr.success(_editingId ? 'NodeMCU updated' : 'NodeMCU added');
                 if (_nmModal) _nmModal.hide();
-                loadNodemcus();
+                refresh();
             };
             if (!_autoIface){ finish(); return; }
             // The group is keyed by the unit's MAC and has its own endpoint, so it is
@@ -535,47 +648,53 @@ async function delNodemcu(id, btn, force){
             : 'Delete the PRIMARY NodeMCU? This clears the box\'s built-in coin acceptor config entirely — it will stop accepting coins until a unit is configured again.')
         : 'Delete this NodeMCU? Customers using it mid-session may lose their connection.';
     if (!force && !(await lmeConfirm(msg, {title:'Delete NodeMCU', okText:'Delete', danger:true}))) return;
-    btn.disabled=true; btn.textContent='…';
+    btn.disabled=true;
     fetch('/cgi-bin/hotspot.cgi?action=nodemcu_del',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+id+(force?'&force=1':'')})
     .then(function(r){ return r.json(); })
     .then(async function(d){
         if (d.ok){
+            btn.disabled=false;
             toastr.success(d.promoted ? ('Deleted \u2014 \u201c' + nextName + '\u201d is now the primary') : 'Deleted');
             // A promoted unit changes id (N -> 1), so an open edit form for it is stale.
             if(_editingId===id || (d.promoted && String(_editingId)===String(d.promoted))){ _editingId=null; if(_nmModal) _nmModal.hide(); }
-            loadNodemcus();
+            refresh();
         }
         else if (d.error === 'node_busy' && !force) {
-            btn.disabled=false; btn.textContent='Delete';
+            btn.disabled=false;
             if (await lmeConfirm('This unit has a coin session in progress or coins not yet credited. Deleting it now can lose those coins.\n\nDelete anyway?', {title:'Coins may be lost', okText:'Delete anyway', danger:true})) delNodemcu(id, btn, true);
         }
         else if (d.error === 'promote_busy' && !force) {
-            btn.disabled=false; btn.textContent='Delete';
+            btn.disabled=false;
             if (await lmeConfirm('The next unit (\u201c' + nextName + '\u201d) would become the primary, but it has a coin session in progress or coins not yet credited, and promoting it resets that state. Doing it now can lose those coins.\n\nDelete anyway?', {title:'Coins may be lost', okText:'Delete anyway', danger:true})) delNodemcu(id, btn, true);
         }
-        else { toastr.error('Delete failed: '+(d.error||'')); btn.disabled=false; btn.textContent='Delete'; }
+        else { toastr.error('Delete failed: '+(d.error||'')); btn.disabled=false; }
     })
-    .catch(function(){ toastr.error('Network error'); btn.disabled=false; btn.textContent='Delete'; });
+    .catch(function(){ toastr.error('Network error'); btn.disabled=false; });
 }
 
-async function applyFreq(id, btn){
-    var sel = document.getElementById('nm-freq-'+id);
-    var freq = sel ? sel.value : '80';
-    if (!(await lmeConfirm('Set this NodeMCU to '+freq+'MHz and reboot it now? Any active coin session on it will be interrupted.', {title:'Apply frequency', okText:'Apply & reboot'}))) return;
-    btn.disabled=true; sel.disabled=true; btn.textContent='…';
-fetch('/cgi-bin/hotspot.cgi?action=nodemcu_setfreq',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+id+'&freq='+freq})
+var _freqKey = '', _freqModal = null;
+function openFreqModal(n){
+    var l = _live[keyOf(n)];
+    _freqKey = keyOf(n);
+    document.getElementById('fm-name').textContent = unitName(n);
+    document.getElementById('fm-freq').value = l && l.cpu_mhz === 160 ? '160' : '80';
+    if (!_freqModal) _freqModal = new bootstrap.Modal(document.getElementById('freqModal'));
+    _freqModal.show();
+}
+function applyFreq(){
+    var n = unitOf(_freqKey), key = _freqKey, freq = document.getElementById('fm-freq').value, btn = document.getElementById('fm-confirm');
+    if (!n) { _freqModal.hide(); return; }
+    btn.disabled = true;
+    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_setfreq',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'id='+n.id+'&freq='+freq})
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ 
-            toastr.success('Applied — unit rebooting at '+freq+'MHz');
-            // Re-check live frequency after the NodeMCU finishes rebooting (~8 seconds)
-            setTimeout(function(){ fetchNodeMcuLive(id); }, 8000);
-        }
-        else if (d.error==='busy'){ toastr.error('Unit is mid-session — try again once it\'s idle'); }
-        else { toastr.error('Failed: '+(d.error||'')); }
-        btn.disabled=false; sel.disabled=false; btn.textContent='Apply';
+        btn.disabled = false;
+        if (d.ok){ _freqModal.hide(); toastr.success('Applied — unit rebooting at '+freq+'MHz'); restarting(key); }
+        else if (d.error === 'busy') toastr.error('Unit is mid-session — try again once it\'s idle');
+        else if (d.error === 'nodemcu_offline') toastr.error('NodeMCU is offline or unreachable');
+        else toastr.error('Failed: '+(d.error||''));
     })
-    .catch(function(){ toastr.error('Network error'); btn.disabled=false; sel.disabled=false; btn.textContent='Apply'; });
+    .catch(function(){ btn.disabled = false; toastr.error('Network error'); });
 }
 async function rebootNodemcu(id, btn){
     var n = _nodemcus.filter(function(x){ return String(x.id)===String(id); })[0];
@@ -583,7 +702,7 @@ async function rebootNodemcu(id, btn){
 
     if (!(await lmeConfirm('Reboot ' + name + ' now? Any active coin session will be interrupted.', {title:'Reboot NodeMCU', okText:'Reboot', danger:true}))) return;
 
-    btn.disabled = true; var orig = btn.textContent; btn.textContent = '…';
+    btn.disabled = true;
     fetch('/cgi-bin/hotspot.cgi?action=nodemcu_reboot', {
         method: 'POST',
         headers: {'Content-Type':'application/x-www-form-urlencoded'},
@@ -591,9 +710,10 @@ async function rebootNodemcu(id, btn){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        btn.disabled = false; btn.textContent = orig;
+        btn.disabled = false;
         if (d.ok){
             toastr.success('Reboot signal sent to ' + name);
+            if (n) restarting(keyOf(n));
         } else if (d.error === 'busy'){
             toastr.error('Unit is mid-session — try again once idle');
         } else if (d.error === 'nodemcu_offline'){
@@ -603,7 +723,7 @@ async function rebootNodemcu(id, btn){
         }
     })
     .catch(function(){
-        btn.disabled = false; btn.textContent = orig;
+        btn.disabled = false;
         toastr.error('Network error');
     });
 }
@@ -624,7 +744,7 @@ async function resetNodemcu(id, btn){
              + 'The coin slot will be completely offline until you connect your phone/PC to "PisoWifi-Setup" (192.168.4.1) and reconfigure it.';
     if (!(await lmeConfirm(msg2, {title:'Final confirmation', okText:'Factory reset', danger:true}))) return;
 
-    btn.disabled = true; var orig = btn.textContent; btn.textContent = '…';
+    btn.disabled = true;
     fetch('/cgi-bin/hotspot.cgi?action=nodemcu_reset', {
         method: 'POST',
         headers: {'Content-Type':'application/x-www-form-urlencoded'},
@@ -632,9 +752,10 @@ async function resetNodemcu(id, btn){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        btn.disabled = false; btn.textContent = orig;
+        btn.disabled = false;
         if (d.ok){
             toastr.warning('NodeMCU wiped and rebooting into setup AP');
+            if (n) restarting(keyOf(n));
         } else if (d.error === 'nodemcu_offline'){
             toastr.error('NodeMCU is offline or unreachable');
         } else {
@@ -642,23 +763,11 @@ async function resetNodemcu(id, btn){
         }
     })
     .catch(function(){
-        btn.disabled = false; btn.textContent = orig;
+        btn.disabled = false;
         toastr.error('Network error');
     });
 }
-function fetchNodeMcuLive(id){
-    var sel = document.getElementById('nm-freq-' + id);
-    fetch('/cgi-bin/hotspot.cgi?action=nodemcu_status&id=' + id, { cache: 'no-store' })
-        .then(function(r){ return r.json(); })
-        .then(function(d){
-            if (d.ok && d.cpu_mhz && sel){
-                sel.value = String(d.cpu_mhz);
-                sel.title = 'Active: ' + d.cpu_mhz + ' MHz (FW v' + (d.fw || '?') + ')';
-            }
-        })
-        .catch(function(){});
-}
-window.addEventListener('DOMContentLoaded', loadNodemcus);
+refresh();
 </script>
 </body>
 </html>
