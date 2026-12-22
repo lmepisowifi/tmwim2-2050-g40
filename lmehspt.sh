@@ -1106,6 +1106,7 @@ cleanup_old_hotspot() {
     teardown_anti_tether 2>/dev/null
     _qos_catchall_mark_del
     [ -f /tmp/hotspot_watchdog.pid ] && { kill -9 "$(cat /tmp/hotspot_watchdog.pid)" 2>/dev/null; rm -f /tmp/hotspot_watchdog.pid; }
+    _qos_user_marks_del             # after the watchdog is gone, which puts marks back
     MY_PID=$$
     for pid in $($BB ps ww | $BB grep "run_test.sh" | $BB grep -v grep | $BB awk '{print $1}'); do
         [ "$pid" -ne "$MY_PID" ] && kill -9 "$pid" 2>/dev/null
@@ -1950,6 +1951,22 @@ class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE bu
     [ "$use_batch" = "1" ] && [ -n "$batch" ] && printf '%s' "$batch" | tc -batch - 2>/dev/null
 }
 
+# Removes per-client upload marks (the rules add_user_qos puts at the top of mangle FORWARD): all of them, or only those of one MAC.
+# Every copy goes, whatever class id it carries. The kernel applies each matching MARK rule in turn and the LAST one wins, so an old
+# rule that stays below a new one decides the class: after a restart a client whose IP had changed was still counted in the class of
+# its old IP, which may by now be another client's. The rules are read back from the table, because the class id a client had
+# before is not known any more. With an iptables without -S nothing is listed, and the single -D of the callers is all there is.
+_qos_user_marks_del() {   # [MAC]
+    local _um_spec
+    iptables -t mangle -S FORWARD 2>/dev/null | $BB awk -v br="$HOTSPOT_BR" -v mac="$1" '
+        $1 == "-A" && $3 == "-i" && $4 == br && $5 == "-m" && $6 == "mac" && $7 == "--mac-source" && $9 == "-j" && $10 == "MARK" \
+            && (mac == "" || toupper($8) == toupper(mac)) { sub(/^-A FORWARD /, ""); print }' \
+    | while read -r _um_spec; do
+        iptables -t mangle -D FORWARD $_um_spec 2>/dev/null
+    done
+    return 0
+}
+
 add_user_qos() {
     local mac=$1 ip cid _rate
     ip=$(get_ip_for_mac "$mac")
@@ -2001,6 +2018,7 @@ add_user_qos() {
         _bulk_fq=$(_qos_fq_codel_args "$_rate_kbit" 128 256)
     fi
 
+    _qos_user_marks_del "$mac"      # a mark from an earlier IP or an earlier start must not stay below the new one
     iptables -t mangle -I FORWARD 1 -i $HOTSPOT_BR -m mac --mac-source "$mac" -j MARK --set-mark $cid 2>/dev/null
     
     # ============================================================
@@ -2077,6 +2095,7 @@ add_user_qos() {
 
 del_user_qos() {
     local mac=$1 ip cid
+    _qos_user_marks_del "$mac"      # needs no IP, so it comes before the returns below
     ip=$(get_ip_for_mac "$mac")
     [ -z "$ip" ] && ip=$($BB grep -i "^$mac " "$IP_MAP_FILE" 2>/dev/null | $BB awk '{print $2}')
     [ -z "$ip" ] && return
@@ -2481,6 +2500,7 @@ setup_qos() {
     # Cleared first so a rebuild never stacks a second rule. If the mark rule cannot
     # be added (no mark match), nothing else is created and 1:98 stays the default.
     _qos_catchall_mark_del
+    _qos_user_marks_del             # every class is new from here: restore_qos_sessions sets the marks again
     if [ "$QOS_WAN_SHARED" = "1" ] \
        && iptables -t mangle -A FORWARD -i "$HOTSPOT_BR" -m mark --mark 0 -j MARK --set-mark 0x97 2>/dev/null; then
         tc class add dev $QOS_WAN_INT parent 1:1 classid 1:97 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
@@ -2676,6 +2696,7 @@ pause_data_session() {
 # IP_MAP_FILE (a lock-free write must not touch shared files). Rules first: they are what stops the traffic. Keep the tc lines in step with del_user_qos.
 _data_cut_nolock() {   # $1 = MAC, $2 = CID
     _data_rules_del "$1"
+    _qos_user_marks_del "$1"
     [ -n "$2" ] || return 0
     iptables -t mangle -D FORWARD -i $HOTSPOT_BR -m mac --mac-source "$1" -j MARK --set-mark $2 2>/dev/null
     tc filter del dev $QOS_WAN_INT parent 1:0 prio $2 2>/dev/null

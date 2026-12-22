@@ -226,6 +226,20 @@ _resolve_iface_subnet() {
     [ -n "$_rip" ] && printf '%s' "$_rip" | busybox sed 's/\.[^.]*$/.0\/24/'
 }
 
+# ── Helper: put the NAT masquerade rule for TARGET_IFACE back if it is gone ──
+# The udhcpc handler adds it only on a new or renewed lease, but the vendor's
+# restartWAN() (a WAN-profile save, a PON reconnect) flushes the whole nat
+# table. The hotspot's own rule is put back by lmehspt.sh, so br1 went on
+# working while br0 clients had no internet until the next renewal. Returns 0
+# when it had to add the rule. An existing rule is left alone (no gap for new
+# connections); the -D keeps an iptables without -S from stacking copies.
+_fix_nat() {
+    iptables -t nat -S POSTROUTING 2>/dev/null \
+        | busybox awk -v i="$TARGET_IFACE" '$3 == "-o" && $4 == i && $5 == "-j" && $6 == "MASQUERADE" { f = 1 } END { exit !f }' && return 1
+    iptables -t nat -D POSTROUTING -o "$TARGET_IFACE" -j MASQUERADE 2>/dev/null
+    iptables -t nat -A POSTROUTING -o "$TARGET_IFACE" -j MASQUERADE 2>/dev/null
+}
+
 # ── Helper: current hotspot bridge name (falls back to "br1") ────────────────
 _hotspot_br() {
     _hb=$(grep -m1 '^HOTSPOT_BR=' /tmp/coin_config.env 2>/dev/null \
@@ -636,6 +650,10 @@ while true; do
                         "$(busybox date)" "$_GW" "$TARGET_IFACE" >> "$LOG"
                     ;;
             esac
+            if _fix_nat; then
+                printf '[%s] RESTORED NAT masquerade for %s (the rule was gone)\n' \
+                    "$(busybox date)" "$TARGET_IFACE" >> "$LOG"
+            fi
         fi
     fi
 
