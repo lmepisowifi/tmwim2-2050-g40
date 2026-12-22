@@ -1757,7 +1757,6 @@ function portalFlags(d) {
   f.timeUsable   = d.remaining > 0;
   f.dataUsable   = d.data_remaining > 0;
   f.running      = d.logged_in ? (d.mode === 'data' ? 'data' : 'time') : 'none';
-  f.selectorShown = f.bothEnabled || (f.timeUsable && f.dataUsable);
   // The Time / Data dropdown inside Pause / Resume: only while the customer holds
   // both balances. The running mode counts as held, so the dropdown does not
   // blink out for the poll in which the running balance reads 0 (rule 7).
@@ -1817,21 +1816,17 @@ function setMainLabel(viewId, text) {
   if (el) el.textContent = text;
 }
 
-/* 4.2 item 3: the other balance, one .session-row per view. */
+/* 4.2 item 3: the other balance, one .session-row per view, only while there is one (an empty one would only take up room). */
 function renderOtherBalance(d, f, selM) {
   var showData = (selM === 'time');            // time on screen -> the other one is data
   var usable   = showData ? f.dataUsable : f.timeUsable;
-  var show     = usable || f.selectorShown;
   ['l', 's'].forEach(function(prefix) {
     var row = document.getElementById(prefix + '-other-row');
     if (!row) return;
-    if (!show) { row.style.display = 'none'; return; }
+    if (!usable) { row.style.display = 'none'; return; }
     document.getElementById(prefix + '-other-k').textContent = showData ? 'Data balance' : 'Time balance';
-    var txt = 'none';
-    if (usable) {
-      txt = showData ? fmtBytes(d.data_remaining) : fmtCountdown(d.remaining);
-      if (d.logged_in) txt += ' (paused)';
-    }
+    var txt = showData ? fmtBytes(d.data_remaining) : fmtCountdown(d.remaining);
+    if (d.logged_in) txt += ' (paused)';
     document.getElementById(prefix + '-other-v').textContent = txt;
     row.style.display = 'flex';
   });
