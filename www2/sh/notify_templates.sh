@@ -184,6 +184,14 @@ get_cpu_usage_pct() {
     printf '%d' $(( (dt - di) * 100 / dt ))
 }
 
+# ── Estimated sales of this month (the universal *estmonthlyamt* token) ──────
+# hotspot/income.sh works it out from the sales so far. "-" without the Hotspot module (or with one too old to know it).
+estimated_month() {
+    local _e=""
+    [ -x /lmepisowifi/hotspot/income.sh ] && _e=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null | $BB sed -n 's/.*"est_month":\([0-9][0-9]*\).*/\1/p')
+    printf '%s' "${_e:--}"
+}
+
 # ── Renderer ──────────────────────────────────────────────────────────────
 # tpl_render <template> [<name1> <value1> ...]
 # Replaces every *name* token with its value (plain substring search, no
@@ -193,7 +201,8 @@ get_cpu_usage_pct() {
 # *currency* (the currency symbol, the peso sign unless changed),
 # *ramusage* (actual RAM used, e.g. "128 MB") and *cpuusage* (percentage,
 # e.g. "8%" — the "%" is already included, don't add your own or it can
-# break the Discord/Telegram send) are available in EVERY template
+# break the Discord/Telegram send) and *estmonthlyamt* (this month's
+# estimated hotspot sales, a bare number like *monthlyamt*) are available in EVERY template
 # automatically. They're computed lazily, only when the template actually
 # references them, since the CPU sample needs a short ~0.3s window.
 tpl_render() {
@@ -201,6 +210,8 @@ tpl_render() {
     case "$_t" in *'*ramusage*'*) set -- "$@" ramusage "$(get_ram_usage_mb) MB" ;; esac
     case "$_t" in *'*cpuusage*'*) set -- "$@" cpuusage "$(get_cpu_usage_pct)%" ;; esac
     case "$_t" in *'*currency*'*) set -- "$@" currency "$(currency_symbol)" ;; esac
+    # last, so a value the caller passed itself wins
+    case "$_t" in *'*estmonthlyamt*'*) set -- "$@" estmonthlyamt "$(estimated_month)" ;; esac
     while [ "$#" -ge 2 ]; do
         _t=$($BB awk -v t="$_t" -v ph="*$1*" -v val="$2" '
             BEGIN {

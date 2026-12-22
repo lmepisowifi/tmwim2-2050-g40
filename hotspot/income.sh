@@ -14,7 +14,8 @@
 # ============================================================
 # income.sh — persistent hotspot income counters
 #   income.sh add <pesos>   add a sale amount to all buckets
-#   income.sh get           print current income as JSON
+#   income.sh get           print current income as JSON ("est_month" is the
+#                           estimated total of this month, see est_month)
 #
 # Stored in /lmepisowifi/hotspot_data/income.env so it survives reboots.
 # Uses the (NTP-synced) wall clock to roll daily / monthly / yearly
@@ -53,9 +54,10 @@ mkdir -p "$DATA_DIR" 2>/dev/null
 # ---- defaults ----
 INCOME_DAY=""; INCOME_MONTH=""; INCOME_YEAR=""
 INCOME_DAILY=0; INCOME_MONTHLY=0; INCOME_YEARLY=0; INCOME_TOTAL=0
+INCOME_MONTH_FROM=""         # epoch at which this month's counter started, only when that was not the 1st (first run, manual reset)
 
 load() {
-    INCOME_DAY=""; INCOME_MONTH=""; INCOME_YEAR=""
+    INCOME_MONTH_FROM=""; INCOME_DAY=""; INCOME_MONTH=""; INCOME_YEAR=""
     INCOME_DAILY=0; INCOME_MONTHLY=0; INCOME_YEARLY=0; INCOME_TOTAL=0
     [ -f "$F" ] && . "$F" 2>/dev/null
     # coerce numerics
@@ -74,6 +76,7 @@ save() {
         echo "INCOME_MONTHLY=\"$INCOME_MONTHLY\""
         echo "INCOME_YEARLY=\"$INCOME_YEARLY\""
         echo "INCOME_TOTAL=\"$INCOME_TOTAL\""
+        [ -n "$INCOME_MONTH_FROM" ] && echo "INCOME_MONTH_FROM=\"$INCOME_MONTH_FROM\""
     } > "$F.tmp" 2>/dev/null
     mv "$F.tmp" "$F" 2>/dev/null
 }
@@ -100,7 +103,7 @@ roll_periods() {
 
     # initialize stamps on first trusted run (no rollover, no report)
     [ -z "$INCOME_DAY" ]   && { INCOME_DAY="$CUR_DAY";   CHANGED=1; }
-    [ -z "$INCOME_MONTH" ] && { INCOME_MONTH="$CUR_MON"; CHANGED=1; }
+    [ -z "$INCOME_MONTH" ] && { INCOME_MONTH="$CUR_MON"; INCOME_MONTH_FROM=$(date +%s 2>/dev/null); CHANGED=1; }
     [ -z "$INCOME_YEAR" ]  && { INCOME_YEAR="$CUR_YEAR"; CHANGED=1; }
 
     # On each period change: queue a report of the period that just ended
@@ -112,12 +115,31 @@ roll_periods() {
     fi
     if [ "$INCOME_MONTH" != "$CUR_MON" ]; then
         [ "${INCOME_MONTHLY:-0}" -gt 0 ] 2>/dev/null && RPT_MONTHLY="${INCOME_MONTH}|${INCOME_MONTHLY}"
-        INCOME_MONTHLY=0; INCOME_MONTH="$CUR_MON"; CHANGED=1
+        INCOME_MONTHLY=0; INCOME_MONTH="$CUR_MON"; INCOME_MONTH_FROM=""; CHANGED=1
     fi
     if [ "$INCOME_YEAR" != "$CUR_YEAR" ]; then
         [ "${INCOME_YEARLY:-0}" -gt 0 ] 2>/dev/null && RPT_YEARLY="${INCOME_YEAR}|${INCOME_YEARLY}"
         INCOME_YEARLY=0; INCOME_YEAR="$CUR_YEAR"; CHANGED=1
     fi
+}
+
+# Estimated total of this month: the sales so far, plus the average per day so far for the rest of the month. The average is taken over the
+# time that was really counted (since the 1st, or since INCOME_MONTH_FROM), and over at least one full day, so the first coin of a month does
+# not predict a fortune. Prints a whole number. When the clock is not in the month of the counter (no NTP yet), it prints the sales so far.
+est_month() {
+    if [ -z "$CUR_MON" ] || [ "$INCOME_MONTH" != "$CUR_MON" ]; then printf '%s' "${INCOME_MONTHLY:-0}"; return; fi
+    date '+%s %Y %m %d %H %M %S' 2>/dev/null | bb awk -v m="${INCOME_MONTHLY:-0}" -v from="$INCOME_MONTH_FROM" '
+        { y = $2 + 0; mo = $3 + 0; dim = 31
+          if (mo == 4 || mo == 6 || mo == 9 || mo == 11) dim = 30
+          if (mo == 2) dim = ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : 28
+          gone = ($4 - 1) * 86400 + $5 * 3600 + $6 * 60 + $7
+          left = dim * 86400 - gone
+          cnt = gone
+          if (from + 0 > 0 && $1 - from >= 0 && $1 - from < gone) cnt = $1 - from
+          if (cnt < 86400) cnt = 86400
+          if (left < 0) left = 0
+          e = m + m / cnt * left; ok = 1 }
+        END { printf "%.0f", ok ? e : m }'
 }
 
 # Send any queued rollover reports via notify.sh (which honours NOTIFY_ENABLED).
@@ -128,12 +150,17 @@ send_rollover_reports() {
     # period_emoji is the bar-chart glyph (UTF-8), peso is ₱
     if [ -n "$RPT_DAILY" ]; then
         _lbl=${RPT_DAILY%%|*}; _amt=${RPT_DAILY##*|}
-        _msg=$(tpl_render "$TPL_DAILY_REPORT" label "$_lbl" amount "$_amt")
+        # The report of a month's last day is sent in the new month: *estmonthlyamt* is then the finished month's real total, not a guess at the new one.
+        if [ -n "$RPT_MONTHLY" ] && [ "${_lbl%-*}" = "${RPT_MONTHLY%%|*}" ]; then
+            _msg=$(tpl_render "$TPL_DAILY_REPORT" label "$_lbl" amount "$_amt" estmonthlyamt "${RPT_MONTHLY##*|}")
+        else
+            _msg=$(tpl_render "$TPL_DAILY_REPORT" label "$_lbl" amount "$_amt")
+        fi
         ( "$NOTIFY" "$_msg" "" daily_report >/dev/null 2>&1 </dev/null & )
     fi
     if [ -n "$RPT_MONTHLY" ]; then
         _lbl=${RPT_MONTHLY%%|*}; _amt=${RPT_MONTHLY##*|}
-        _msg=$(tpl_render "$TPL_MONTHLY_REPORT" label "$_lbl" amount "$_amt")
+        _msg=$(tpl_render "$TPL_MONTHLY_REPORT" label "$_lbl" amount "$_amt" estmonthlyamt "$_amt")
         ( "$NOTIFY" "$_msg" "" monthly_report >/dev/null 2>&1 </dev/null & )
     fi
     if [ -n "$RPT_YEARLY" ]; then
@@ -179,6 +206,7 @@ case "$CMD" in
         case "$WHICH" in daily|monthly|yearly|total|all) ;; *) exit 1 ;; esac
         lock
         load
+        case "$WHICH" in monthly|all) INCOME_MONTH_FROM=""; is_ntp_synced && INCOME_MONTH_FROM=$(date +%s 2>/dev/null) ;; esac
         case "$WHICH" in
             daily)   INCOME_DAILY=0 ;;
             monthly) INCOME_MONTHLY=0 ;;
@@ -198,9 +226,9 @@ case "$CMD" in
         unlock
         send_rollover_reports
         SYNC_STR="false"; [ "$SYNCED" = "1" ] && SYNC_STR="true"
-        printf '{"daily":%s,"monthly":%s,"yearly":%s,"total":%s,"day":"%s","month":"%s","year":"%s","synced":%s}\n' \
+        printf '{"daily":%s,"monthly":%s,"yearly":%s,"total":%s,"day":"%s","month":"%s","year":"%s","synced":%s,"est_month":%s}\n' \
             "${INCOME_DAILY:-0}" "${INCOME_MONTHLY:-0}" "${INCOME_YEARLY:-0}" "${INCOME_TOTAL:-0}" \
-            "$INCOME_DAY" "$INCOME_MONTH" "$INCOME_YEAR" "$SYNC_STR"
+            "$INCOME_DAY" "$INCOME_MONTH" "$INCOME_YEAR" "$SYNC_STR" "$(est_month)"
         ;;
     *)
         echo "usage: income.sh {add <pesos>|get|reset <daily|monthly|yearly|total|all>}" >&2
