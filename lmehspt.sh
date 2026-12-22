@@ -3498,24 +3498,11 @@ hwnat_restore() {
 # notify.sh, ratevalidity.sh and datalib.sh once, at its start, so after an update it keeps running the OLD code (an old /kick would cut a data customer's
 # rules without a snapshot, an old /addtime would start a second live time session). notify.sh writes /tmp/telegram_bot.sum (sha256sum of those three files)
 # when the bot starts, from either launcher. Here that marker is compared with the files now on disk; a RUNNING bot whose marker is missing or different is
-# killed and started again exactly as hotspot.cgi's toggle starts it (notify.sh --bot, pid file rewritten). A checksum, not the version string: a hotspot
+# killed and started again. The check itself is `notify.sh --bot-refresh` (www2/sh), which ota.sh calls too. A checksum, not the version string: a hotspot
 # module update changes these files without changing VERSION. A bot that is not running, or a box without sha256sum, is left alone.
 restart_stale_bot() {
-    local _pid _now _was _i
-    [ -f /tmp/telegram_bot.pid ] || return 0
-    _pid=$($BB cat /tmp/telegram_bot.pid 2>/dev/null)
-    [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null || return 0
-    [ -f /lmepisowifi/hotspot/notify.sh ] || return 0
-    _now=$(sha256sum /lmepisowifi/hotspot/notify.sh /lmepisowifi/hotspot/ratevalidity.sh /lmepisowifi/hotspot/datalib.sh 2>/dev/null)
-    [ -n "$_now" ] || return 0
-    _was=$($BB cat /tmp/telegram_bot.sum 2>/dev/null)
-    [ "$_now" = "$_was" ] && return 0
-    logger -t lmehspt "telegram bot (pid $_pid) runs older code than the files on disk: restarting it" 2>/dev/null
-    kill -9 "$_pid" 2>/dev/null
-    _i=0
-    while kill -0 "$_pid" 2>/dev/null && [ "$_i" -lt 20 ]; do $BB sleep 0.1 2>/dev/null || $BB sleep 1; _i=$((_i + 1)); done
-    /lmepisowifi/hotspot/notify.sh --bot >/tmp/telegram_bot_start.log 2>&1 &
-    echo $! > /tmp/telegram_bot.pid
+    [ -f /lmepisowifi/www2/sh/notify.sh ] || return 0
+    sh /lmepisowifi/www2/sh/notify.sh --bot-refresh >/dev/null 2>&1
     return 0
 }
 

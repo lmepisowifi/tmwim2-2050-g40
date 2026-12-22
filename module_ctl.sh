@@ -662,6 +662,10 @@ do_uninstall() {
     # half the files gone, which nothing ever repaired).
     mod_prestop "$_id"
     mod_preremove "$_id"
+    # The Telegram bot is not part of the module (www2/sh/notify.sh): a boot line written by an older release still names the module's copy.
+    if [ "$_id" = hotspot ] && $BB grep -q '^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &' "$ROOT/www2/sh/startup.sh" 2>/dev/null; then
+        $BB sed -i 's#^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &#( sh /lmepisowifi/www2/sh/notify.sh --bot-autostart ) \&#' "$ROOT/www2/sh/startup.sh"
+    fi
     set_state "$_id" uninstalled
     rm -f "$MODDIR/$_id.version" 2>/dev/null
     remove_files "$_id"

@@ -415,7 +415,7 @@ _clear_pending() { rm -f "${COIN_PENDING_DIR}/${1}" "${COIN_PENDING_DIR}/${1}.tm
 # Routed through notify.sh (same transport, queueing, and config as every
 # other alert here) instead of a separate/hardcoded webhook, so it uses
 # whatever Telegram bot or Discord webhook the admin already set up on the
-# Income & Alerts page. Muted independently via that page's "Which alerts
+# TMWI > Telegram page. Muted independently via that page's "Which alerts
 # to send" list (event key "coin_errors" → NOTIFY_EVT_COIN_ERRORS in
 # notify.env) — leaving the master "Enable alerts" switch off silences
 # this too, same as every other event. Dedup key is "label:mac" so a

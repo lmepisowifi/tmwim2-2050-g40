@@ -135,8 +135,17 @@ now_ver() { [ -f "$VERSION_FILE" ] && tr -d ' \t\r\n' < "$VERSION_FILE" || echo 
 
 notify() {
     [ "$OTA_NOTIFY" = "1" ] || return 0
-    [ -x "$ROOT/hotspot/notify.sh" ] || return 0
-    ( "$ROOT/hotspot/notify.sh" "$1" >/dev/null 2>&1 </dev/null & )
+    [ -f "$ROOT/www2/sh/notify.sh" ] || return 0
+    ( sh "$ROOT/www2/sh/notify.sh" "$1" >/dev/null 2>&1 </dev/null & )
+}
+
+# The Telegram bot's boot line (www2/sh/startup.sh) as older releases wrote it runs hotspot/notify.sh, which is gone once the
+# Hotspot module is uninstalled. merge_startup_markers carries that line over an update as it is, so it is rewritten here.
+fix_bot_boot_line() {
+    _FBL="$ROOT/www2/sh/startup.sh"
+    grep -q '^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &' "$_FBL" 2>/dev/null || return 0
+    sed 's#^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &#( sh /lmepisowifi/www2/sh/notify.sh --bot-autostart ) \&#' "$_FBL" > "$_FBL.tmp" \
+        && [ -s "$_FBL.tmp" ] && chmod 755 "$_FBL.tmp" && mv "$_FBL.tmp" "$_FBL" || rm -f "$_FBL.tmp"
 }
 
 # Is the hotspot module installed? Hotspot is an optional module (see
@@ -633,7 +642,7 @@ do_apply() {
 
     # Restore runtime-persisted WAN-repurpose/reboot-sched/LAN-speed settings
     # into the freshly-swapped www2/sh/startup.sh (see function comment).
-    case "$_swapped" in *www2*) merge_startup_markers ;; esac
+    case "$_swapped" in *www2*) merge_startup_markers; fix_bot_boot_line ;; esac
 
     # Re-assert module install/uninstall state after the swap: the base bundle
     # always ships the hotspot files, so a device that had the hotspot module
@@ -660,6 +669,8 @@ do_apply() {
         # these backups (see "clear any stale backups" above).
         set_status "success"; log "OTA success — now on $_lat (previous version kept for rollback)"
         notify "OTA: updated to $_lat"
+        # a running Telegram bot goes on with the old code until it is restarted (lmehspt.sh does this too, but only with a hotspot)
+        [ -f "$ROOT/www2/sh/notify.sh" ] && sh "$ROOT/www2/sh/notify.sh" --bot-refresh >/dev/null 2>&1
         # Coin-slot firmware: version-gated, so a portal-only release that didn't
         # bump nodemcu_version is a no-op here. Never fails the portal OTA.
         sync_nodemcu
@@ -1333,6 +1344,11 @@ do_cron() {
     # in .ota_old backups by the pre-fix ota.sh run that delivered
     # this very script — see self_heal() for the full explanation.
     self_heal
+    fix_bot_boot_line
+    # Alerts that could not be sent wait in a queue which the hotspot's watchdog empties every minute; with no hotspot running, do it here.
+    if [ ! -f /tmp/hotspot_watchdog.pid ] && [ -f "$ROOT/www2/sh/notify.sh" ]; then
+        ( sh "$ROOT/www2/sh/notify.sh" --drain >/dev/null 2>&1 </dev/null & )
+    fi
 
     _json=$(do_check)
 
@@ -1410,7 +1426,7 @@ do_set_auto() {
 # ---- HTTPS certificate-check toggle (persists OTA_INSECURE_TLS in ota.env) ----
 # 1 = wget runs with --no-check-certificate (verification OFF); 0 = verify
 # against the CA bundle. The same key is honoured by module_ctl.sh and
-# hotspot/notify.sh, so this one switch covers updates, module installs and
+# www2/sh/notify.sh, so this one switch covers updates, module installs and
 # Telegram/Discord alerts. Driven from Admin > System > Software Update.
 do_get_insecure_tls() { [ "$OTA_INSECURE_TLS" = "1" ] && echo 1 || echo 0; }
 

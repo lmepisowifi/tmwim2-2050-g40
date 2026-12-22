@@ -96,6 +96,11 @@ jobs:
           #   Tailscale MODULE bundle: daemon+CLI binaries, its control script and
           #   its www2 page + cgi. /config state is device-local (never shipped).
           HS_PATHS=(hotspot lmehspt.sh sch iptables 'www2/hotspot*.html' www2/cgi-bin/hotspot.cgi)
+          # Base files the hotspot module also CARRIES: modules update by themselves even
+          # when the base update waits for the admin (OTA_AUTO=0), and the module's
+          # scripts forward their alerts to these. Not in HS_PATHS on purpose: that list
+          # is also what is removed from the default bundle and on uninstall.
+          HS_CARRY=(www2/telegram.html www2/cgi-bin/telegram.cgi www2/sh/notify.sh www2/sh/notify_templates.sh)
           TS_PATHS=(tailscale www2/tailscale.html www2/cgi-bin/tailscale.cgi)
 
           # --- Default (module-less) bundle -------------------------------------------
@@ -215,7 +220,7 @@ jobs:
             fi
           }
 
-          resolve_module hotspot   HS "${HS_PATHS[@]}"
+          resolve_module hotspot   HS "${HS_PATHS[@]}" "${HS_CARRY[@]}"
           resolve_module tailscale TS "${TS_PATHS[@]}"
 
           ASSET_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-$VER.tar.gz"
@@ -236,7 +241,7 @@ jobs:
           if [ "$HS_CHANGED" = 1 ]; then
             HS_VER="$VER"
             MODTAR="dist/lmepisowifi-hotspot-$VER.tar.gz"
-            tar -czf "$MODTAR" ${HS_PATHS[@]}   # unquoted on purpose: expands www2/hotspot*.html
+            tar -czf "$MODTAR" ${HS_PATHS[@]} ${HS_CARRY[@]}   # unquoted on purpose: expands www2/hotspot*.html
             HS_SIZE=$(wc -c < "$MODTAR" | tr -d ' ')
             HS_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-hotspot-$VER.tar.gz"
             ASSETS+=("$MODTAR")
