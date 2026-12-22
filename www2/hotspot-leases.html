@@ -61,7 +61,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 
     <div class="leases-toolbar">
         <span id="lease-count" style="font-size:13px;color:var(--text-secondary);"></span>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadLeases()">Refresh</button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="loadLeases(true)">Refresh</button>
     </div>
 
     <div class="card">
@@ -178,22 +178,29 @@ var _leases = [];       // last fetch, each {mac, ip, remaining, expired}
 var _capturedAt = 0;    // Date.now() when _leases was fetched, for local tick-down
 var _leasesSupported = true;
 var _pollTimer = null, _tickTimer = null;
+var _loadSeq = 0, _loadedOnce = false;
 
-function loadLeases(){
+// Runs every 15 s, after Renew and Delete, and from the Refresh button (manual). The table stays on screen meanwhile: hiding it
+// made the page short for a moment, and the browser lost the scroll position.
+function loadLeases(manual){
     var empty = document.getElementById('leases-empty');
     var tbl   = document.getElementById('leases-table');
     var cnt   = document.getElementById('lease-count');
-    empty.textContent='Loading…'; empty.style.display='block'; tbl.style.display='none';
+    var shown = tbl.style.display !== 'none';
+    function message(t){ empty.textContent = t; empty.style.display = 'block'; tbl.style.display = 'none'; }
+    if (!shown && (manual === true || !_loadedOnce)) message('Loading…');
 
+    var seq = ++_loadSeq;    // an older answer that arrives late must not overwrite a newer one
     fetch('/cgi-bin/hotspot.cgi?action=dhcp_leases', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            if (!d.ok){ empty.textContent='Failed to load leases'; return; }
+            if (seq !== _loadSeq) return;
+            if (!d.ok) throw new Error('not ok');
+            _loadedOnce = true;
             _leasesSupported = !!d.supported;
             if (!_leasesSupported){
                 cnt.textContent = '';
-                empty.textContent = "This device's busybox build doesn't include the DHCP lease tools this page needs.";
-                empty.style.display='block'; tbl.style.display='none';
+                message("This device's busybox build doesn't include the DHCP lease tools this page needs.");
                 if (_pollTimer) clearInterval(_pollTimer);
                 if (_tickTimer) clearInterval(_tickTimer);
                 return;
@@ -201,40 +208,52 @@ function loadLeases(){
             _leases = d.leases || [];
             _capturedAt = Date.now();
             cnt.textContent = _leases.length ? _leases.length + ' lease' + (_leases.length>1?'s':'') : '';
-            if (!_leases.length){
-                empty.textContent='No active DHCP leases'; empty.style.display='block'; tbl.style.display='none'; return;
-            }
             renderLeases();
+            if (!_leases.length){ message('No active DHCP leases'); return; }
             empty.style.display='none'; tbl.style.display='table';
         })
-        .catch(function(){ empty.textContent='Failed to load leases'; });
+        .catch(function(){
+            if (seq !== _loadSeq) return;
+            // Keep the last list: it still counts down, and the next poll tries again
+            if (!shown) message('Failed to load leases');
+            else if (manual === true) toastr.error('Failed to load leases');
+        });
 }
 
-// Full table rebuild — called after every fresh fetch (~15s) or when the
-// list itself changes (renew/delete). The 1s tick only patches countdown
-// text/status in place (see tickLeases) so the table doesn't flicker.
+// Brings the rows in line with _leases, called after every fetch. Existing rows are kept and only changed where something is
+// different, so the scroll position, a selected text and a button in use stay as they are.
 function renderLeases(){
-    var tbody = document.getElementById('leases-tbody');
-    tbody.innerHTML = '';
+    var tbody = document.getElementById('leases-tbody'), keep = {}, at = tbody.firstElementChild;
+    _leases.forEach(function(l){ keep[_rowId(l.mac)] = true; });
+    Array.prototype.slice.call(tbody.children).forEach(function(tr){
+        if (keep[tr.id]) return;
+        if (tr === at) at = tr.nextElementSibling;
+        tbody.removeChild(tr);
+    });
     _leases.forEach(function(l){
-        var rid = _rowId(l.mac);
-        var tr = document.createElement('tr');
-        tr.id = rid;
-        tr.innerHTML =
-            '<td><code>'+l.mac+'</code></td>'+
-            '<td><code>'+l.ip+'</code></td>'+
-            '<td id="'+rid+'-rem" style="white-space:nowrap;"></td>'+
-            '<td id="'+rid+'-status"></td>'+
-            '<td>'+
-                '<div style="display:flex;gap:3px;min-width:140px;">'+
-                    '<button class="btn btn-sm btn-outline-primary flex-fill" onclick="openRenewModal(\''+l.mac+'\')">Renew</button>'+
-                    '<button class="btn btn-sm btn-outline-danger flex-fill" onclick="deleteLease(\''+l.mac+'\',this)">Delete</button>'+
-                '</div>'+
-            '</td>';
-        tbody.appendChild(tr);
+        var rid = _rowId(l.mac), tr = document.getElementById(rid);
+        if (!tr){
+            tr = document.createElement('tr');
+            tr.id = rid;
+            tr.innerHTML =
+                '<td><code>'+l.mac+'</code></td>'+
+                '<td><code id="'+rid+'-ip"></code></td>'+
+                '<td id="'+rid+'-rem" style="white-space:nowrap;"></td>'+
+                '<td id="'+rid+'-status"></td>'+
+                '<td>'+
+                    '<div style="display:flex;gap:3px;min-width:140px;">'+
+                        '<button class="btn btn-sm btn-outline-primary flex-fill" onclick="openRenewModal(\''+l.mac+'\')">Renew</button>'+
+                        '<button class="btn btn-sm btn-outline-danger flex-fill" onclick="deleteLease(\''+l.mac+'\',this)">Delete</button>'+
+                    '</div>'+
+                '</td>';
+        }
+        if (tr === at) at = at.nextElementSibling;
+        else tbody.insertBefore(tr, at);
+        setText(document.getElementById(rid+'-ip'), l.ip);
     });
     tickLeases();
 }
+function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
 
 // Runs every second: recompute each row's remaining time locally from the
 // last fetch (no network call) so the countdown actually counts down
@@ -249,8 +268,8 @@ function tickLeases(){
         if (!remCell || !stCell) return;
         var live = Math.max(0, l.remaining - elapsed);
         var isExpired = l.expired || live <= 0;
-        remCell.textContent = isExpired ? '—' : fmtTime(live);
-        stCell.innerHTML = isExpired
+        setText(remCell, isExpired ? '—' : fmtTime(live));
+        if (stCell.textContent !== (isExpired ? 'Expired' : 'Active')) stCell.innerHTML = isExpired
             ? '<span class="status-pill expired">Expired</span>'
             : '<span class="status-pill active">Active</span>';
     });
