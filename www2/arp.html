@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .net-table { width:100%; border-collapse:collapse; font-size:13px; }
+        .net-table th {
+            color:var(--text-secondary); font-size:11px; text-transform:uppercase; white-space:nowrap;
+            letter-spacing:.06em; padding:6px 12px; border-bottom:1px solid var(--border-color); text-align:left;
+        }
+        .net-table td { padding:8px 12px; border-bottom:1px solid var(--lme-tint-1, rgba(255,255,255,.04)); vertical-align:middle; white-space:nowrap; }
+        .net-table td.name { white-space:normal; overflow-wrap:anywhere; min-width:110px; }
+        .net-table tr:last-child td { border-bottom:none; }
+        .net-table tr:hover td { background:var(--bg-surface-hover); }
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        .intro { font-size:12px; color:var(--text-secondary); margin:10px 12px 0; }
+        code { color:var(--text-soft, #ccc); font-size:12px; }
+        .status-pill { display:inline-block; padding:2px 9px; border-radius:3px; font-size:11px; font-weight:700; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.07)); color:var(--text-secondary); }
+        .net-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
+        .net-toolbar .btn { white-space:nowrap; }
+        #count { font-size:13px; color:var(--text-secondary); }
+        @media (max-width:576px) { .net-toolbar #count { flex:1 1 100%; text-align:left; } }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:960px;">
+
+    <div class="net-toolbar">
+        <span id="count"></span>
+        <select id="dev" class="form-select form-select-sm" style="width:auto;" aria-label="Interface" onchange="render()"><option value="">All interfaces</option></select>
+        <button class="btn btn-sm btn-outline-secondary" onclick="refresh(true)">Refresh</button>
+    </div>
+
+    <div class="card">
+        <div class="card-header">ARP Table</div>
+        <div class="card-body p-0">
+            <p class="intro">Devices the router has recently talked to on each network, with fixed addresses too. A device can stay in the list for a while after it leaves.</p>
+            <div style="overflow-x:auto; min-height:80px;" id="wrap">
+                <div class="empty-state" id="empty">Loading…</div>
+                <table class="net-table" id="table" style="display:none;">
+                    <thead><tr><th>IP</th><th>MAC</th><th>Interface</th><th>Status</th></tr></thead>
+                    <tbody id="tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+
+function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
+function setPill(td, cls, text, title){
+    var p = td.firstElementChild;
+    if (!p){ p = document.createElement('span'); td.appendChild(p); }
+    if (p.className !== 'status-pill ' + cls) p.className = 'status-pill ' + cls;
+    setText(p, text);
+    if (p.title !== (title || '')) p.title = title || '';
+}
+// Brings the rows in line with the list. Rows that stay are kept and only changed where something is different, so the
+// scroll position and a selected text stay as they are.
+function syncRows(list, key, cells, fill){
+    var tbody = document.getElementById('tbody'), at = tbody.firstElementChild, have = {}, keep = {};
+    list.forEach(function(x){ keep[key(x)] = true; });
+    Array.prototype.slice.call(tbody.children).forEach(function(tr){
+        if (keep[tr.dataset.key]) { have[tr.dataset.key] = tr; return; }
+        if (tr === at) at = tr.nextElementSibling;
+        tbody.removeChild(tr);
+    });
+    list.forEach(function(x){
+        var tr = have[key(x)];
+        if (!tr){
+            tr = document.createElement('tr'); tr.dataset.key = key(x); tr.innerHTML = cells;
+            have[key(x)] = tr;
+        }
+        if (tr === at) at = at.nextElementSibling;
+        else tbody.insertBefore(tr, at);
+        fill(tr, x);
+    });
+}
+function ipNum(ip){ return ip.split('.').reduce(function(a, b){ return a * 256 + (+b); }, 0); }
+var _seq = 0, _loaded = false;
+function message(t){
+    document.getElementById('empty').textContent = t; document.getElementById('empty').style.display = 'block';
+    document.getElementById('table').style.display = 'none';
+}
+function showTable(){ document.getElementById('empty').style.display = 'none'; document.getElementById('table').style.display = 'table'; }
+// use(d) shows the answer. When a refresh fails, the last list stays.
+function load(action, manual, use){
+    var seq = ++_seq;    // an older answer that arrives late must not overwrite a newer one
+    return fetch('/cgi-bin/lme.cgi?action=' + action, { cache:'no-store' })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (seq !== _seq) return;
+            if (!d.ok) throw new Error('not ok');
+            use(d); _loaded = true;
+        })
+        .catch(function(){
+            if (seq !== _seq) return;
+            if (!_loaded) message('Failed to load the list');
+            else if (manual === true) toastr.error('Failed to load the list');
+        });
+}
+
+var _entries = [];
+var STATES = {
+    REACHABLE:  ['ok',   'Active',   'Answered in the last seconds'],
+    DELAY:      ['ok',   'Active',   'Being checked again'],
+    PROBE:      ['ok',   'Active',   'Being checked again'],
+    STALE:      ['idle', 'Idle',     'No traffic for a while. It may still be connected.'],
+    PERMANENT:  ['idle', 'Fixed',    'Set by hand, never expires'],
+    INCOMPLETE: ['bad',  'No reply', 'The router asked for this address and got no answer'],
+    FAILED:     ['bad',  'No reply', 'The router asked for this address and got no answer']
+};
+function devName(d){ return d === 'br0' ? 'LAN (br0)' : d === 'br1' ? 'Hotspot (br1)' : d; }
+
+function refresh(manual){
+    load('arp_table', manual, function(d){
+        _entries = (d.entries || []).sort(function(a, b){ return a.dev < b.dev ? -1 : a.dev > b.dev ? 1 : ipNum(a.ip) - ipNum(b.ip); });
+        var sel = document.getElementById('dev'), was = sel.value, names = [];
+        _entries.forEach(function(e){ if (names.indexOf(e.dev) < 0) names.push(e.dev); });
+        if (was && names.indexOf(was) < 0) names.push(was);
+        if (names.join() !== sel.dataset.names){
+            sel.dataset.names = names.join();
+            while (sel.options.length > 1) sel.remove(1);
+            names.forEach(function(n){ sel.add(new Option(devName(n), n)); });
+            sel.value = was;
+        }
+        render();
+    });
+}
+
+function render(){
+    var dev = document.getElementById('dev').value;
+    var list = _entries.filter(function(e){ return !dev || e.dev === dev; }), n = list.length;
+    setText(document.getElementById('count'), n ? n + (n > 1 ? ' entries' : ' entry') : '');
+    syncRows(list, function(e){ return e.dev + ' ' + e.ip; },
+        '<td><code></code></td><td><code></code></td><td></td><td></td>',
+        function(tr, e){
+            var s = STATES[e.state] || ['idle', 'Known', ''];
+            setText(tr.cells[0].firstElementChild, e.ip);
+            setText(tr.cells[1].firstElementChild, e.mac || '—');
+            setText(tr.cells[2], devName(e.dev));
+            setPill(tr.cells[3], s[0], s[1], s[2]);
+        });
+    if (n) showTable(); else message(dev ? 'No devices on this interface' : 'The ARP table is empty');
+}
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

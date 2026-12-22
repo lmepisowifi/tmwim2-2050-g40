@@ -226,7 +226,11 @@ setInterval(function () {
             { label: 'Access Limit',  href: '/wlanlimit.html'     },
             { label: 'STA Info',  href: '/wlansta.html'     },
         ]},
-        { label: 'LAN',     href: '/lan.html' },
+        { label: 'LAN', children: [
+            { label: 'LAN Settings', href: '/lan.html'        },
+            { label: 'DHCP Leases',  href: '/lan-leases.html' },
+            { label: 'ARP Table',    href: '/arp.html'        },
+        ]},
         { label: 'Interfaces', children: [
             { label: 'WAN Profiles', href: '/wan-profile.html' },
             { label: 'DHCP Client', href: '/wan-repurpose.html' },

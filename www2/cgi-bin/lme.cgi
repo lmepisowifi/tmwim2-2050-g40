@@ -713,6 +713,102 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         exit 0
     fi
 
+    # --- action=lan_leases: the addresses that the vendor's DHCP server (/bin/udhcpd) has given out, read-only ---
+    # The server keeps its leases in memory and writes the file only when it gets SIGUSR1, which is also how the
+    # stock web page does it. One record: MAC (16 bytes), IP (4), seconds left (4; 0 = expired, all ones = no end),
+    # interface (4; 1 = Wi-Fi), device name (64), then fields that differ per build: 96 bytes in total on the
+    # PGN6401V, 100 on the M2-2050-G40. The size is told by the first number of the IP, which must be the same in
+    # every record; a layout that does not fit gives supported:false instead of wrong rows.
+    if qs_has "action=lan_leases"; then
+        LL_FILE=/var/udhcpd/udhcpd.leases
+        LL_MODE=$(mib get DHCP_MODE 2>/dev/null | busybox sed -n 's/^[^=]*=[[:space:]]*\([0-9]*\).*/\1/p')
+        case "$LL_MODE" in 0|1|3) ;; *) LL_MODE=2 ;; esac
+        LL_RUN=false; LL_OUT='"supported":true,"leases":[]'
+        if [ "$LL_MODE" = 2 ]; then
+            LL_PID=$(busybox tr -cd '0-9' < /var/run/udhcpd.pid 2>/dev/null)
+            # the signal would end any other program that has got this number since
+            if [ -n "$LL_PID" ] && busybox grep -q udhcpd "/proc/$LL_PID/cmdline" 2>/dev/null; then
+                LL_RUN=true
+                kill -USR1 "$LL_PID" 2>/dev/null
+                LL_I=0; LL_OLD=-1
+                while [ "$LL_I" -lt 6 ]; do
+                    busybox usleep 100000 2>/dev/null || sleep 1
+                    LL_SZ=$(busybox wc -c < "$LL_FILE" 2>/dev/null)
+                    [ "${LL_SZ:-0}" -gt 0 ] && [ "$LL_SZ" = "$LL_OLD" ] && break
+                    LL_OLD=$LL_SZ; LL_I=$((LL_I + 1))
+                done
+                LL_OUT=$(busybox od -A n -v -t u1 "$LL_FILE" 2>/dev/null | busybox awk -v size="${LL_SZ:-0}" '
+                    { for (i = 1; i <= NF; i++) b[n++] = $i + 0 }
+                    function fits(s,   r) {
+                        if (n % s || b[16] < 1 || b[16] > 223) return 0
+                        for (r = s; r < n; r += s) if (b[r + 16] != b[16]) return 0
+                        return 1
+                    }
+                    END {
+                        if (n && fits(96)) s = 96
+                        else if (n && fits(100)) s = 100
+                        else if (n) for (t = 104; t <= 320 && !s; t += 4) if (fits(t)) s = t
+                        if ((n && !s) || (!n && size > 0)) { printf "\"supported\":false,\"leases\":[]"; exit }
+                        printf "\"supported\":true,\"leases\":["
+                        for (r = 0; r < n; r += s) {
+                            mac = ""; z = 0
+                            for (i = 0; i < 6; i++) { mac = mac (i ? ":" : "") sprintf("%02x", b[r + i]); z += b[r + i] }
+                            if (!z) continue        # an address the server found in use by another device
+                            left = b[r+20] * 16777216 + b[r+21] * 65536 + b[r+22] * 256 + b[r+23]
+                            if (left >= 4294967295) left = -1
+                            name = ""
+                            for (i = 28; i < 91 && b[r + i]; i++) {
+                                c = b[r + i]
+                                if (c == 34 || c == 92) name = name "\\" sprintf("%c", c)
+                                else name = name (c > 31 && c < 127 ? sprintf("%c", c) : "?")
+                            }
+                            printf "%s{\"mac\":\"%s\",\"ip\":\"%d.%d.%d.%d\",\"name\":\"%s\",\"remaining\":%.0f,\"wifi\":%s}", \
+                                sep, mac, b[r+16], b[r+17], b[r+18], b[r+19], name, left, (b[r+27] == 1 ? "true" : "false")
+                            sep = ","
+                        }
+                        printf "]"
+                    }')
+                [ -n "$LL_OUT" ] || LL_OUT='"supported":false,"leases":[]'
+            fi
+        fi
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+        printf '{"ok":true,"mode":%s,"running":%s,%s}' "$LL_MODE" "$LL_RUN" "$LL_OUT"
+        exit 0
+    fi
+
+    # --- action=lan_opts: IGMP snooping and Ethernet to Wireless blocking, as on the stock LAN page (null: not in this firmware) ---
+    if qs_has "action=lan_opts"; then
+        LO_MP=$(mib get MP_MODE 2>/dev/null | busybox sed -n 's/^[^=]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+        LO_BL=$(mib get WLAN_BLOCK_ETH2WIR 2>/dev/null | busybox sed -n 's/^[^=]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+        LO_I=null; LO_B=null
+        if [ -n "$LO_MP" ]; then LO_I=false; [ $((LO_MP & 4)) -ne 0 ] && LO_I=true; fi
+        if [ -n "$LO_BL" ]; then LO_B=false; [ "$LO_BL" != 0 ] && LO_B=true; fi
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+        printf '{"ok":true,"igmp":%s,"block":%s}' "$LO_I" "$LO_B"
+        exit 0
+    fi
+
+    # --- action=arp_table: the router's IPv4 neighbours, read-only ---
+    # /proc/net/arp has the list; `ip neigh` adds how recently the device answered (REACHABLE, STALE, ...).
+    if qs_has "action=arp_table"; then
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+        { ip -4 neigh show 2>/dev/null; echo "=="; cat /proc/net/arp 2>/dev/null; } | busybox awk '
+            BEGIN { printf "{\"ok\":true,\"entries\":[" }
+            $1 == "==" { list = 1; next }
+            !list { if ($2 == "dev" && $NF ~ /^[A-Z]+$/) st[$1 " " $3] = $NF; next }
+            $1 !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { next }
+            {
+                dev = $NF; gsub(/[^A-Za-z0-9._:@-]/, "", dev); mac = tolower($4); s = st[$1 " " $NF]
+                if (mac !~ /^[0-9a-f:]+$/) mac = ""
+                if (s == "") s = ($3 == "0x0" ? "INCOMPLETE" : ($3 == "0x6" ? "PERMANENT" : ""))
+                if ($3 == "0x0" || mac == "00:00:00:00:00:00") mac = ""
+                printf "%s{\"ip\":\"%s\",\"mac\":\"%s\",\"dev\":\"%s\",\"state\":\"%s\"}", sep, $1, mac, dev, s
+                sep = ","
+            }
+            END { printf "]}" }'
+        exit 0
+    fi
+
     # --- action=dhcp_confirm: client acknowledged, cancel the DHCP enable/disable revert ---
     if qs_has "action=dhcp_confirm"; then
         rm -f "$DHCP_REVERT_PENDING" "$DHCP_REVERT_MODE" "$DHCP_REVERT_START" "$DHCP_REVERT_RELAY"
@@ -1773,6 +1869,98 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             print "ok", t(s), t(e), t(g)
         }'
     }
+
+    # lan_snoop_apply 0|1: switch IGMP/MLD snooping now, with the same steps as the vendor's rtk_multicast_snooping() (libmib.so).
+    # At every start the vendor does this itself from MP_MODE.
+    lan_snoop_apply() {
+        for LS_F in /proc/br_igmpsnoop /proc/br_igmpquery /proc/br_mldsnoop /proc/br_mldquery; do
+            [ -e "$LS_F" ] && echo "$1" > "$LS_F" 2>/dev/null
+        done
+        for LS_F in /sys/devices/virtual/net/br0/brif/*; do
+            [ -d "$LS_F" ] || continue
+            echo "$1" > "$LS_F/multicast_fast_leave" 2>/dev/null
+            LS_R=1
+            case "${LS_F##*/}" in eth0.*|wlan*) ;; *) [ "$1" = 1 ] && LS_R=2 ;; esac
+            echo "$LS_R" > "$LS_F/multicast_router" 2>/dev/null
+        done
+        echo "$1" > /sys/devices/virtual/net/br0/bridge/multicast_snooping 2>/dev/null || return 1
+        # Realtek's snooping module has its own switch per LAN port: igmpConfig for IPv4, igmp6Config for IPv6. It drops the last
+        # character of the line, so the line must end with a newline.
+        for LS_P in eth0.2.0 eth0.3.0 eth0.4.0 eth0.5.0; do
+            [ -d "/sys/class/net/$LS_P" ] || continue
+            for LS_F in /proc/igmp/ctrl/igmpConfig /proc/igmp/ctrl/igmp6Config; do
+                [ -e "$LS_F" ] && echo "DEVIFNAME $LS_P SNOOPING_DISABLE $((1 - $1))" > "$LS_F" 2>/dev/null
+            done
+        done
+        # While snooping is on, membership reports of one LAN device are not passed to the others (block_br_lan_igmp_mld_rules()).
+        LS_6="-p IPv6 --ip6-proto ipv6-icmp --ip6-icmp-type"
+        for LS_R in "-p IPv4 --ip-proto igmp" "$LS_6 143:143/0:255" "$LS_6 130:132/0:255"; do
+            ebtables -D br_lan_forward $LS_R -j BR_IGMP_MLD_DROP 2>/dev/null
+        done
+        ebtables -F BR_IGMP_MLD_DROP 2>/dev/null; ebtables -X BR_IGMP_MLD_DROP 2>/dev/null
+        if [ "$1" = 1 ]; then
+            ebtables -N BR_IGMP_MLD_DROP 2>/dev/null; ebtables -P BR_IGMP_MLD_DROP RETURN 2>/dev/null
+            for LS_R in "-i eth+ -o eth+" "-i eth+ -o wlan+" "-i wlan+ -o eth+" "-i wlan+ -o wlan+"; do
+                ebtables -A BR_IGMP_MLD_DROP $LS_R -j DROP 2>/dev/null
+            done
+            for LS_R in "-p IPv4 --ip-proto igmp" "$LS_6 143:143/0:255" "$LS_6 130:132/0:255"; do
+                ebtables -A br_lan_forward $LS_R -j BR_IGMP_MLD_DROP 2>/dev/null
+            done
+        fi
+        return 0
+    }
+    # lan_block_apply 0|1: Ethernet to Wireless blocking now. The vendor (setup_wlan_block()) empties the chain and fills it again. It
+    # can also hold the rules that keep WiFi names apart, so here only the two rules of this setting are touched.
+    lan_block_apply() {
+        for LB_R in "-i wlan+ -o eth0.+" "-i eth0.+ -o wlan+"; do
+            LB_I=0
+            while [ "$LB_I" -lt 8 ] && ebtables -D wlan_block $LB_R -j DROP 2>/dev/null; do LB_I=$((LB_I + 1)); done
+        done
+        if [ "$1" = 1 ]; then
+            if ! ebtables -L wlan_block >/dev/null 2>&1; then
+                ebtables -N wlan_block -P RETURN 2>/dev/null
+                ebtables -A FORWARD -j wlan_block 2>/dev/null
+            fi
+            ebtables -A wlan_block -i wlan+ -o eth0.+ -j DROP 2>/dev/null || return 1
+            ebtables -A wlan_block -i eth0.+ -o wlan+ -j DROP 2>/dev/null || return 1
+        fi
+        [ -e /proc/fastbridge ] && echo 2 > /proc/fastbridge 2>/dev/null    # forget the connections that bypass the rules
+        return 0
+    }
+
+    # --- action=lan_opts_save: igmp=0|1 and/or block=0|1 ---
+    if qs_has "action=lan_opts_save"; then
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n"
+        LO_BAD=""; LO_SET=0; LO_I=""; LO_B=""
+        case "&$POST_DATA&" in *"&igmp=0&"*) LO_I=0 ;; *"&igmp=1&"*) LO_I=1 ;; esac
+        case "&$POST_DATA&" in *"&block=0&"*) LO_B=0 ;; *"&block=1&"*) LO_B=1 ;; esac
+        if [ -z "$LO_I$LO_B" ]; then printf '{"ok":false,"error":"Nothing to save"}'; exit 0; fi
+        if [ -n "$LO_I" ]; then
+            LO_MP=$(mib_val MP_MODE)
+            case "$LO_MP" in ''|*[!0-9]*) printf '{"ok":false,"error":"This firmware has no IGMP Snooping setting"}'; exit 0 ;; esac
+            # bit 2 = IGMP, bit 3 = MLD (the same for IPv6). The stock page sets both. The other bits belong to other features.
+            if [ "$LO_I" = 1 ]; then LO_NEW=$((LO_MP | 12)); else LO_NEW=$((LO_MP & ~12)); fi
+            if [ "$LO_NEW" != "$LO_MP" ]; then
+                mib set MP_MODE "$LO_NEW" >/dev/null 2>&1; LO_SET=1
+                [ "$(mib_val MP_MODE)" = "$LO_NEW" ] || { printf '{"ok":false,"error":"IGMP Snooping could not be saved"}'; exit 0; }
+            fi
+        fi
+        if [ -n "$LO_B" ]; then
+            LO_BL=$(mib_val WLAN_BLOCK_ETH2WIR)
+            case "$LO_BL" in
+                ''|*[!0-9]*) LO_BAD='{"ok":false,"error":"This firmware has no Ethernet to Wireless Blocking setting"}'; LO_B="" ;;
+                "$LO_B") ;;
+                *)  mib set WLAN_BLOCK_ETH2WIR "$LO_B" >/dev/null 2>&1; LO_SET=1
+                    [ "$(mib_val WLAN_BLOCK_ETH2WIR)" = "$LO_B" ] || { LO_BAD='{"ok":false,"error":"Ethernet to Wireless Blocking could not be saved"}'; LO_B=""; } ;;
+            esac
+        fi
+        [ "$LO_SET" = 1 ] && mib commit >/dev/null 2>&1
+        LO_LIVE=true
+        if [ -n "$LO_I" ]; then lan_snoop_apply "$LO_I" || LO_LIVE=false; fi
+        if [ -n "$LO_B" ]; then lan_block_apply "$LO_B" || LO_LIVE=false; fi
+        if [ -n "$LO_BAD" ]; then printf '%s' "$LO_BAD"; else printf '{"ok":true,"live":%s}' "$LO_LIVE"; fi
+        exit 0
+    fi
 
     # --- action=lan_ip_save: apply LAN IP address and subnet mask ---
     if qs_has "action=lan_ip_save"; then

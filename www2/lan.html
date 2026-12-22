@@ -225,6 +225,27 @@
                 </div>
             </div>
 
+            <!-- LAN Options card: IGMP Snooping and Ethernet to Wireless Blocking of the stock LAN page. Hidden if the firmware has neither. -->
+            <div class="col-md-10" id="lan-opts-card" style="display:none">
+                <div class="card">
+                    <div class="card-header">LAN Options</div>
+                    <div class="card-body">
+                        <div id="opt-igmp-row" class="form-check form-switch mb-3">
+                            <input class="form-check-input" type="checkbox" role="switch" id="opt-igmp">
+                            <label class="form-check-label" for="opt-igmp">IGMP Snooping</label>
+                            <div class="form-text">Sends IPTV and other multicast video only to the devices that watch it. Normally on.</div>
+                        </div>
+                        <div id="opt-block-row" class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" id="opt-block">
+                            <label class="form-check-label" for="opt-block">Ethernet to Wireless Blocking</label>
+                            <div class="form-text">WiFi and cable devices can no longer reach each other. Both keep the router and its internet.
+                                Leave it off if the internet or the DHCP server is on a LAN port.</div>
+                        </div>
+                        <button type="button" class="btn btn-primary w-100 mt-3" id="opt-save-btn" onclick="saveLanOpts()">Save</button>
+                    </div>
+                </div>
+            </div>
+
             <!-- LAN Ports card: the status page's port tiles, with the settings of the selected port under them -->
             <div class="col-md-10">
                 <div class="card">
@@ -934,6 +955,41 @@
         // --------------------------------------------------------
         // Page init
         // --------------------------------------------------------
+        // --------------------------------------------------------
+        // LAN Options card
+        // --------------------------------------------------------
+        function loadLanOpts() {
+            return fetch('/cgi-bin/lme.cgi?action=lan_opts', { cache: 'no-store' }).then(r => r.json()).then(d => {
+                [['igmp', d.igmp], ['block', d.block]].forEach(([k, v]) => {
+                    document.getElementById('opt-' + k + '-row').style.display = typeof v === 'boolean' ? '' : 'none';
+                    document.getElementById('opt-' + k).checked = v === true;
+                });
+                document.getElementById('lan-opts-card').style.display = (typeof d.igmp === 'boolean' || typeof d.block === 'boolean') ? '' : 'none';
+            });
+        }
+        function saveLanOpts() {
+            const btn = document.getElementById('opt-save-btn');
+            const body = ['igmp', 'block'].filter(k => document.getElementById('opt-' + k + '-row').style.display !== 'none')
+                .map(k => k + '=' + (document.getElementById('opt-' + k).checked ? 1 : 0)).join('&');
+            btn.disabled = true;
+            fetch('/cgi-bin/lme.cgi?action=lan_opts_save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body
+            })
+            .then(r => r.json())
+            .then(d => {
+                if (!d.ok) throw new Error(d.error || 'not saved');
+                if (d.live) toastr['success']('LAN options saved.');
+                else toastr['warning']('Saved, but it could not be applied now. Reboot the router to apply it.');
+            })
+            .catch(err => {
+                toastr['warning']('Error: ' + (err.message || 'unknown'), 'Error');
+                loadLanOpts().catch(() => {});    // show what is really set
+            })
+            .then(() => { btn.disabled = false; });
+        }
+
         window.addEventListener('DOMContentLoaded', () => {
             lockAll();
             lockIpCard();
@@ -942,6 +998,7 @@
             showOverlay('Loading\u2026');
 
             fetchLanLink();
+            loadLanOpts().catch(() => {});    // without an answer the card stays hidden
             setInterval(() => {
                 if (document.hidden || overlay.classList.contains('visible')) return;
                 fetchLanLink();

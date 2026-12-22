@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .net-table { width:100%; border-collapse:collapse; font-size:13px; }
+        .net-table th {
+            color:var(--text-secondary); font-size:11px; text-transform:uppercase; white-space:nowrap;
+            letter-spacing:.06em; padding:6px 12px; border-bottom:1px solid var(--border-color); text-align:left;
+        }
+        .net-table td { padding:8px 12px; border-bottom:1px solid var(--lme-tint-1, rgba(255,255,255,.04)); vertical-align:middle; white-space:nowrap; }
+        .net-table td.name { white-space:normal; overflow-wrap:anywhere; min-width:110px; }
+        .net-table tr:last-child td { border-bottom:none; }
+        .net-table tr:hover td { background:var(--bg-surface-hover); }
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        .intro { font-size:12px; color:var(--text-secondary); margin:10px 12px 0; }
+        code { color:var(--text-soft, #ccc); font-size:12px; }
+        .status-pill { display:inline-block; padding:2px 9px; border-radius:3px; font-size:11px; font-weight:700; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.07)); color:var(--text-secondary); }
+        .net-toolbar { margin-bottom:14px; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; align-items:center; }
+        .net-toolbar .btn { white-space:nowrap; }
+        #count { font-size:13px; color:var(--text-secondary); }
+        @media (max-width:576px) { .net-toolbar #count { flex:1 1 100%; text-align:left; } }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:960px;">
+
+    <div class="net-toolbar">
+        <span id="count"></span>
+        <button class="btn btn-sm btn-outline-secondary" onclick="refresh(true)">Refresh</button>
+    </div>
+
+    <div class="card">
+        <div class="card-header">DHCP Leases</div>
+        <div class="card-body p-0">
+            <p class="intro">Devices that got their address from this router's LAN. Hotspot customers are on Hotspot &rsaquo; DHCP Leases.
+                After a restart of the DHCP service, a device is listed again when it reconnects or renews its address.</p>
+            <div style="overflow-x:auto; min-height:80px;" id="wrap">
+                <div class="empty-state" id="empty">Loading…</div>
+                <table class="net-table" id="table" style="display:none;">
+                    <thead><tr><th>Device name</th><th>IP</th><th>MAC</th><th>Connection</th><th>Time left</th><th>Status</th></tr></thead>
+                    <tbody id="tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+
+function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
+function setPill(td, cls, text, title){
+    var p = td.firstElementChild;
+    if (!p){ p = document.createElement('span'); td.appendChild(p); }
+    if (p.className !== 'status-pill ' + cls) p.className = 'status-pill ' + cls;
+    setText(p, text);
+    if (p.title !== (title || '')) p.title = title || '';
+}
+// Brings the rows in line with the list. Rows that stay are kept and only changed where something is different, so the
+// scroll position and a selected text stay as they are.
+function syncRows(list, key, cells, fill){
+    var tbody = document.getElementById('tbody'), at = tbody.firstElementChild, have = {}, keep = {};
+    list.forEach(function(x){ keep[key(x)] = true; });
+    Array.prototype.slice.call(tbody.children).forEach(function(tr){
+        if (keep[tr.dataset.key]) { have[tr.dataset.key] = tr; return; }
+        if (tr === at) at = tr.nextElementSibling;
+        tbody.removeChild(tr);
+    });
+    list.forEach(function(x){
+        var tr = have[key(x)];
+        if (!tr){
+            tr = document.createElement('tr'); tr.dataset.key = key(x); tr.innerHTML = cells;
+            have[key(x)] = tr;
+        }
+        if (tr === at) at = at.nextElementSibling;
+        else tbody.insertBefore(tr, at);
+        fill(tr, x);
+    });
+}
+function ipNum(ip){ return ip.split('.').reduce(function(a, b){ return a * 256 + (+b); }, 0); }
+var _seq = 0, _loaded = false;
+function message(t){
+    document.getElementById('empty').textContent = t; document.getElementById('empty').style.display = 'block';
+    document.getElementById('table').style.display = 'none';
+}
+function showTable(){ document.getElementById('empty').style.display = 'none'; document.getElementById('table').style.display = 'table'; }
+// use(d) shows the answer. When a refresh fails, the last list stays.
+function load(action, manual, use){
+    var seq = ++_seq;    // an older answer that arrives late must not overwrite a newer one
+    return fetch('/cgi-bin/lme.cgi?action=' + action, { cache:'no-store' })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (seq !== _seq) return;
+            if (!d.ok) throw new Error('not ok');
+            use(d); _loaded = true;
+        })
+        .catch(function(){
+            if (seq !== _seq) return;
+            if (!_loaded) message('Failed to load the list');
+            else if (manual === true) toastr.error('Failed to load the list');
+        });
+}
+
+var _leases = [], _at = 0;    // last answer and when it came, for the countdown
+
+function fmtTime(s){
+    s = Math.max(0, Math.floor(s));
+    var d=Math.floor(s/86400), h=Math.floor((s%86400)/3600), m=Math.floor((s%3600)/60), sec=s%60;
+    if (d>0) return d+'d '+h+'h '+m+'m';
+    if (h>0) return h+'h '+m+'m';
+    if (m>0) return m+'m '+sec+'s';
+    return sec+'s';
+}
+
+function refresh(manual){
+    load('lan_leases', manual, function(d){
+        _leases = (d.leases || []).sort(function(a, b){ return ipNum(a.ip) - ipNum(b.ip); });
+        _at = Date.now();
+        var n = _leases.length, off = { 0:'The DHCP service is disabled', 1:'DHCP Relay is on: another server gives the addresses',
+            3:'DHCP Client is on: your main router gives the addresses' }[d.mode];
+        setText(document.getElementById('count'), n ? n + ' lease' + (n > 1 ? 's' : '') : '');
+        syncRows(_leases, function(l){ return l.mac + ' ' + l.ip; },
+            '<td class="name"></td><td><code></code></td><td><code></code></td><td></td><td></td><td></td>',
+            function(tr, l){
+                setText(tr.cells[0], l.name || '—');
+                setText(tr.cells[1].firstElementChild, l.ip);
+                setText(tr.cells[2].firstElementChild, l.mac);
+                setText(tr.cells[3], l.wifi ? 'WiFi' : 'Cable');
+            });
+        tick();
+        if (off) message(off + '. You can change this on LAN \u203a LAN Settings.');
+        else if (!d.running) message('The DHCP server is not running');
+        else if (!d.supported) message("The lease list of this firmware's DHCP server has an unknown format");
+        else if (!n) message('No DHCP leases yet');
+        else showTable();
+    });
+}
+
+// Every second: count down from the last answer, without asking the router
+function tick(){
+    var gone = Math.floor((Date.now() - _at) / 1000), rows = document.getElementById('tbody').children;
+    _leases.forEach(function(l, i){
+        var tr = rows[i], left = l.remaining - gone, end = l.remaining >= 0 && left <= 0;
+        if (!tr) return;
+        setText(tr.cells[4], l.remaining < 0 ? 'No limit' : end ? '—' : fmtTime(left));
+        setPill(tr.cells[5], end ? 'bad' : 'ok', end ? 'Expired' : 'Active');
+    });
+}
+
+refresh();
+setInterval(refresh, 15000);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
