@@ -99,19 +99,6 @@
         /* ── Controls row ── */
         .controls-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
         .status-txt   { font-size: 12px; color: var(--text-secondary); margin-left: auto; }
-        /* ── Scanning spinner ── */
-        .btn-spinner {
-            display: inline-block;
-            width: 11px; height: 11px;
-            border: 2px solid rgba(255,107,107,.35);
-            border-top-color: var(--lme-danger, #ff6b6b);
-            border-radius: 50%;
-            animation: spin .75s linear infinite;
-            margin-right: 5px;
-            vertical-align: middle;
-            position: relative; top: -1px;
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
         /* ── Empty / error states ── */
         .empty-state { text-align: center; color: var(--text-secondary); font-size: 13px; padding: 36px 0; }
         /* ── Channel util header ── */

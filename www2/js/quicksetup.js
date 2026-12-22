@@ -145,9 +145,7 @@
             '#qsModal .qs-ap:hover{background:var(--bg-surface-hover)}' +
             '#qsModal .qs-ap.sel{border-color:var(--accent-color);background:var(--bg-surface-hover)}' +
             '#qsModal .qs-ap small{color:var(--text-secondary)}' +
-            '#qsModal .qs-bind{display:flex;flex-wrap:wrap;gap:6px 16px}' +
-            '#qsModal .qs-spin{display:inline-block;width:18px;height:18px;border:2px solid var(--border-color);border-top-color:var(--accent-color);border-radius:50%;animation:qsr .8s linear infinite;vertical-align:-4px;margin-right:8px}' +
-            '@keyframes qsr{to{transform:rotate(360deg)}}';
+            '#qsModal .qs-bind{display:flex;flex-wrap:wrap;gap:6px 16px}';
         document.head.appendChild(st);
 
         var wrap = document.createElement('div');

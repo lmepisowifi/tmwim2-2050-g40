@@ -36,7 +36,6 @@
     /* Used by style.css itself in both modes (the light block below overrides them) */
     --accent-contrast: #111111;                 /* text on an accent-coloured fill (.btn-primary) */
     --focus-ring-color: rgba(255, 255, 255, 0.08);
-    --spinner-track: rgba(255, 255, 255, 0.2);
     --shadow-lg: rgba(0, 0, 0, 0.5);
     --navbar-collapse-bg: rgba(30, 30, 30, 0.75);
 
@@ -96,7 +95,6 @@
 
     --accent-contrast: #ffffff;
     --focus-ring-color: rgba(17, 17, 17, 0.12);
-    --spinner-track: rgba(0, 0, 0, 0.12);
     --shadow-lg: rgba(0, 0, 0, 0.14);
     --navbar-collapse-bg: rgba(255, 255, 255, 0.95);
 
@@ -430,21 +428,6 @@ body {
     align-items: center;
     justify-content: center;
     gap: 10px;
-}
-
-#overlay-spinner {
-    width: 22px;
-    height: 22px;
-    border: 2px solid var(--spinner-track);
-    border-top-color: var(--accent-color);
-    border-radius: 50%;
-    animation: spin 0.75s linear infinite;
-}
-
-@keyframes spin {
-    to {
-        transform: rotate(360deg);
-    }
 }
 
 #overlay-text {
@@ -793,22 +776,29 @@ input:-webkit-autofill:focus {
     gap: 12px;
 }
 
-#overlay-spinner {
-    /* Increased from 24px to 32px */
-    width: 32px !important;
-    height: 32px !important;
-    
-    /* Keep the border proportional (increase to 3px if it looks too thin) */
-    border: 3px solid var(--spinner-track) !important;
-    border-top-color: var(--accent-color) !important;
-    border-radius: 50%;
-    animation: spin 0.75s linear infinite;
+/* The loading spinner: / - \ | as in a terminal. The four characters stand below each other in ::before and the box
+   shows one of them; every step moves on by one line. For all spinners of the admin pages. */
+#overlay-spinner, .btn-spinner, .spin-sm, .qs-spin {
+    display: inline-block;
+    width: 1ch;
+    height: 1.2em;
+    overflow: hidden;
+    line-height: 1.2;
+    font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    font-weight: 700;
+    vertical-align: text-bottom;
 }
-
-
-@keyframes spin {
-    to { transform: rotate(360deg); }
+#overlay-spinner { font-size: 34px; color: var(--text-primary); text-shadow: 0 1px 8px rgba(0, 0, 0, 0.4); }
+.btn-spinner, .qs-spin { margin-right: 7px; }
+.spin-sm { margin-left: 5px; }
+#overlay-spinner::before, .btn-spinner::before, .spin-sm::before, .qs-spin::before {
+    content: "/\A -\A \\\A |";
+    display: block;
+    white-space: pre;
+    animation: term-spin 0.5s steps(4) infinite;
 }
+@keyframes term-spin { to { transform: translateY(-100%); } }
+
 
 #overlay-text {
     color: var(--text-primary);
