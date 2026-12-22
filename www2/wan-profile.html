@@ -154,8 +154,6 @@
                         <div class="svc-box" id="portmap-box">
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-0" value="0"><label class="form-check-label" for="pm-0">LAN1</label></div>
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-1" value="1"><label class="form-check-label" for="pm-1">LAN2</label></div>
-                            <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-2" value="2"><label class="form-check-label" for="pm-2">LAN3</label></div>
-                            <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-3" value="3"><label class="form-check-label" for="pm-3">LAN4</label></div>
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-4" value="4"><label class="form-check-label" for="pm-4">wlan0</label></div>
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-5" value="5"><label class="form-check-label" for="pm-5">wlan0-vap0</label></div>
                             <div class="form-check"><input class="form-check-input pm" type="checkbox" id="pm-6" value="6"><label class="form-check-label" for="pm-6">wlan0-vap1</label></div>
@@ -257,7 +255,7 @@
                             Saving writes the profile, commits the MIB and applies it to the running WAN, so the
                             connection drops for a few seconds. If the live-apply helper is unavailable the change
                             takes effect after a reboot instead. A copy of
-                            <code>/config/config.xml</code> is kept as <code>config.xml.wanprofile.bak</code> first.
+                            the configuration is kept first; <a href="/mibconfig.html">MIB Configuration</a> can restore it.
                         </div>
                     </div>
                 </div>
@@ -307,7 +305,7 @@ function serviceText(app) {
 function portMapText(mask) {
     var n = [];
     for (var b = 0; b < 14; b++) {
-        if (!(mask & (1 << b))) continue;
+        if (!(mask & (1 << b)) || b === 2 || b === 3) continue;   // LAN3 and LAN4: this router has two LAN ports
         if (b < 4) n.push('LAN' + (b + 1));
         else if (b === 4) n.push('wlan0');
         else if (b <= 8) n.push('wlan0-vap' + (b - 5));
@@ -556,6 +554,10 @@ function syncVisibility() {
     showAll('.dns-on', E('f-dnsmode').value === '0');
     showAll('.idle-on', cm === 2 && E('f-pppctype').value === '1');
     E('f-mtu').max = (cm === 2) ? 1492 : 1500;
+    // A new profile: the usual MTU of the chosen type, unless another one was typed. PPPoE never takes more than 1492.
+    var mtu = parseInt(E('f-mtu').value, 10);
+    if (cm === 2 && mtu > 1492) E('f-mtu').value = '1492';
+    else if (createMode && cm !== 2 && mtu === 1492) E('f-mtu').value = '1500';
 }
 
 function chk(id) { return E(id).checked ? '1' : '0'; }

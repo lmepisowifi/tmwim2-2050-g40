@@ -85,6 +85,11 @@ path_for() {
         current) printf '/config/config.xml' ;;
         hs)      printf '/config/config_hs.xml' ;;
         default) printf '/config/config_custom_default.xml' ;;
+        # copies made before a change: by this page, WAN Profiles and Quick Setup
+        currentbak) printf '/config/config.xml.bak' ;;
+        wanbak)     printf '/config/config.xml.wanprofile.bak' ;;
+        quickbak)   printf '/config/config.xml.quicksetup.bak' ;;
+        hsbak)      printf '/config/config_hs.xml.bak' ;;
         *)       printf '' ;;
     esac
 }
@@ -101,7 +106,7 @@ case "${CONTENT_LENGTH:-0}" in *[!0-9]*|"") CONTENT_LENGTH=0 ;; esac
 # ================================================================
 if echo "$QS" | $BB grep -q "action=list"; then
     OUT="{"; SEP=""
-    for KEY in current hs default; do
+    for KEY in current hs default currentbak wanbak quickbak hsbak; do
         P=$(path_for "$KEY")
         if [ -f "$P" ]; then
             SZ=$($BB stat -c '%s' "$P" 2>/dev/null); [ -z "$SZ" ] && SZ=0
@@ -117,7 +122,7 @@ if echo "$QS" | $BB grep -q "action=list"; then
 fi
 
 # ================================================================
-# GET ?action=download&file=current|hs|default
+# GET ?action=download&file=current|hs|default|currentbak|wanbak|quickbak|hsbak
 # ================================================================
 if echo "$QS" | $BB grep -q "action=download"; then
     FILEKEY=$(echo "$QS" | $BB sed -n 's/.*file=\([^&]*\).*/\1/p' | $BB tr -cd 'a-z')
@@ -205,6 +210,43 @@ if echo "$QS" | $BB grep -q "action=upload"; then
 
     # Response must go out before the background job fires - ok_json()
     # exits immediately, which would skip the reboot trigger if it ran first.
+    printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"target\":\"$TARGET\",\"rebooting\":true}"
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
+    exit 0
+fi
+
+# ================================================================
+# POST ?action=restore   body: from=currentbak|wanbak|quickbak|hsbak
+# Puts one of the copies back and reboots, like an upload. The configuration it replaces becomes the .bak copy, so a restore
+# can be undone the same way (also a restore of the .bak copy itself: the two change places).
+# ================================================================
+if echo "$QS" | $BB grep -q "action=restore"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    FROM=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*from=\([a-z]*\).*/\1/p')
+    case "$FROM" in
+        currentbak|wanbak|quickbak) TARGET=current ;;
+        hsbak)                      TARGET=hs ;;
+        *) err_json "bad_target" ;;
+    esac
+    SRC=$(path_for "$FROM"); TARGET_PATH=$(path_for "$TARGET"); TMP="${TARGET_PATH}.upload.tmp"
+    [ -f "$SRC" ] || err_json "no_copy"
+
+    # The same check as for an upload, plus the end of the file: a copy that was cut off (full flash, power cut) must not be started from.
+    $BB head -c 4096 "$SRC" | $BB grep -q "Config_Information_File" && $BB tail -c 256 "$SRC" | $BB grep -q "</Config_Information_File" \
+        || err_json "not_a_mib_config"
+    _av_kb=$($BB df -k /config 2>/dev/null | $BB awk 'NR==2 && $2+0 > 0 {print $4+0}')
+    _need=$($BB wc -c < "$SRC" 2>/dev/null | $BB tr -d ' ')
+    # room for both files plus 1 MB; when df says nothing, the comparison after the copy decides
+    [ -n "$_av_kb" ] && [ $(( _av_kb * 1024 - 2 * ${_need:-0} )) -lt 1048576 ] && err_json "insufficient_space"
+
+    cp "$SRC" "$TMP" 2>/dev/null && $BB cmp -s "$SRC" "$TMP" || { rm -f "$TMP"; err_json "copy_failed"; }
+    if [ -f "$TARGET_PATH" ]; then
+        cp "$TARGET_PATH" "${TARGET_PATH}.bak.tmp" 2>/dev/null && $BB mv "${TARGET_PATH}.bak.tmp" "${TARGET_PATH}.bak" \
+            || { rm -f "$TMP" "${TARGET_PATH}.bak.tmp"; err_json "copy_failed"; }
+    fi
+    $BB mv "$TMP" "$TARGET_PATH"
+    sync
+
     printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"target\":\"$TARGET\",\"rebooting\":true}"
     ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
     exit 0

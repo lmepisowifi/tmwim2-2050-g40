@@ -73,9 +73,15 @@
             setTimeout(unlockForm, 350);
         }
 
+        function fail(msg) {
+            hideOverlay();
+            toastr["warning"](msg, 'Access Limit', { timeOut: 12000 });
+        }
+
+        // WiFi restarts after a save, so a browser on WiFi is away for a while
         function pollUntilSaved(expected, retries) {
             retries = (retries === undefined) ? 15 : retries;
-            fetch('/cgi-bin/lme.cgi?action=devicelimit')
+            fetch('/cgi-bin/lme.cgi?action=devicelimit', { cache: 'no-store' })
                 .then(r => r.json())
                 .then(data => {
                     if (data.maxsta !== expected) throw new Error('not yet');
@@ -84,11 +90,8 @@
                     setTimeout(hideOverlay, 1200);
                 })
                 .catch(() => {
-                    if (retries > 0) {
-                        setTimeout(() => pollUntilSaved(expected, retries - 1), 2000);
-                    } else {
-                        toastr["warning"](" ", "the")                    
-                    }
+                    if (retries > 0) setTimeout(() => pollUntilSaved(expected, retries - 1), 2000);
+                    else fail('The router did not confirm the new limit. If you use its WiFi, join it again, then reload this page to see which limit is set.');
                 });
         }
 
@@ -96,7 +99,8 @@
             const raw = input.value.trim();
             const val = parseInt(raw, 10);
 
-            if (raw === '' || isNaN(val) || val < 0 || val > 64) {
+            if (!/^\d+$/.test(raw) || val > 64) {
+                toastr["warning"]('Enter a whole number from 0 to 64. 0 means no limit.', 'Access Limit');
                 input.focus();
                 return;
             }
@@ -104,13 +108,16 @@
             lockForm();
             showOverlay('Applying Changes.');
 
+            let refused = false;
             fetch('/cgi-bin/lme.cgi?action=devicelimit', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                 body: 'maxsta=' + val
-            }).catch(() => {});
+            }).then(r => {
+                if (!r.ok) { refused = true; fail('The router refused this value. Nothing was changed.'); }
+            }).catch(() => {});   // the answer can get lost when WiFi restarts: the poll finds out
 
-            setTimeout(() => pollUntilSaved(val), 2000);
+            setTimeout(() => { if (!refused) pollUntilSaved(val); }, 2000);
         }
 
         // Allow Enter key to save
@@ -132,8 +139,7 @@
                     hideOverlay();
                 })
                 .catch(() => {
-                    overlay.classList.remove('visible');
-                    toastr["warning"](" ", "error")                
+                    fail('The current limit could not be read. Reload the page to try again.');
                 });
         });
     </script>

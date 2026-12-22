@@ -1982,7 +1982,9 @@ if echo "$QS" | $BB grep -q "action=users_import"; then
     # data may be many lines - unlike fget's single-value fields this one
     # must NOT be truncated to the first line, so it's pulled out by hand.
     RAW=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^data=" | $BB sed 's/^data=//' | urldecode)
-    [ -z "$RAW" ] && err_json "no_data"
+    # empty_ok=1: "Overwrite all" with a full export in which nobody has this kind of balance
+    EMPTY_OK=0; [ "$MODE" = "overwrite" ] && [ "$(fget empty_ok)" = "1" ] && EMPTY_OK=1
+    [ -z "$RAW" ] && [ "$EMPTY_OK" = "0" ] && err_json "no_data"
 
     # Sanitize: keep only well-formed "mac ... remaining total ..." rows,
     # normalize the MAC to lowercase, dedup by MAC (last occurrence in the
@@ -2003,7 +2005,7 @@ if echo "$QS" | $BB grep -q "action=users_import"; then
     ' > "$IMPORT_TMP"
 
     IMPORTED_COUNT=$($BB grep -c '.' "$IMPORT_TMP" 2>/dev/null); [ -z "$IMPORTED_COUNT" ] && IMPORTED_COUNT=0
-    if [ "$IMPORTED_COUNT" -eq 0 ]; then
+    if [ "$IMPORTED_COUNT" -eq 0 ] && [ "$EMPTY_OK" = "0" ]; then
         rm -f "$IMPORT_TMP"
         err_json "no_valid_rows"
     fi
@@ -2115,7 +2117,9 @@ if echo "$QS" | $BB grep -q "action=data_import"; then
 
     # data may be many lines: pulled out by hand, not through fget (first line only).
     RAW=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^data=" | $BB sed 's/^data=//' | urldecode)
-    [ -z "$RAW" ] && err_json "no_data"
+    # empty_ok=1: "Overwrite all" with a full export in which nobody has this kind of balance
+    EMPTY_OK=0; [ "$MODE" = "overwrite" ] && [ "$(fget empty_ok)" = "1" ] && EMPTY_OK=1
+    [ -z "$RAW" ] && [ "$EMPTY_OK" = "0" ] && err_json "no_data"
 
     for _f in data_lock data_unlock _data_file_commit data_pause_all data_pause_mac; do
         type "$_f" >/dev/null 2>&1 || err_json "data_unavailable"
@@ -2139,7 +2143,7 @@ if echo "$QS" | $BB grep -q "action=data_import"; then
     ' > "$IMPORT_TMP"
 
     IMPORTED_COUNT=$($BB grep -c '.' "$IMPORT_TMP" 2>/dev/null); [ -z "$IMPORTED_COUNT" ] && IMPORTED_COUNT=0
-    if [ "$IMPORTED_COUNT" -eq 0 ]; then
+    if [ "$IMPORTED_COUNT" -eq 0 ] && [ "$EMPTY_OK" = "0" ]; then
         rm -f "$IMPORT_TMP"
         err_json "no_valid_rows"
     fi
@@ -2198,6 +2202,68 @@ if echo "$QS" | $BB grep -q "action=data_import"; then
     rm -f "$IMPORT_TMP" "$DROP_TMP"
     _unlock
 
+    ok_json "{\"ok\":true,\"mode\":\"$MODE\",\"imported\":$IMPORTED_COUNT,\"skipped\":$SKIPPED_COUNT}"
+fi
+
+# ================================================================
+# GET  ?action=coins_export
+# POST ?action=coins_import   body: mode=overwrite|merge & data=<coin_bank.txt text>
+# The saved coins ("MAC PESOS", one row per MAC): too few for a rate, kept for the customer's next coins. Same rules as
+# users_import: only well-formed rows, the last row of a MAC wins, merge replaces the rows of the imported MACs only.
+# ================================================================
+if echo "$QS" | $BB grep -q "action=coins_export"; then
+    printf "Status: 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n"
+    [ -f "$COIN_BANK_FILE" ] && $BB cat "$COIN_BANK_FILE" 2>/dev/null
+    exit 0
+fi
+
+if echo "$QS" | $BB grep -q "action=coins_import"; then
+    read -n "$CONTENT_LENGTH" POST_DATA
+    _ci() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | urldecode; }
+    MODE=$(_ci mode | $BB tr -cd 'a-z')
+    case "$MODE" in overwrite|merge) ;; *) err_json "bad_mode" ;; esac
+    EMPTY_OK=0; [ "$MODE" = "overwrite" ] && [ "$(_ci empty_ok)" = "1" ] && EMPTY_OK=1
+    RAW=$(_ci data)
+    [ -z "$RAW" ] && [ "$EMPTY_OK" = "0" ] && err_json "no_data"
+
+    IMPORT_TMP=$(mktemp /tmp/coins_import.XXXXXX)
+    TOTAL_LINES=$(printf '%s\n' "$RAW" | $BB tr -d '\r' | $BB grep -c '[^[:space:]]')
+    printf '%s\n' "$RAW" | $BB tr -d '\r' | $BB awk '
+        {
+            mac = tolower($1)
+            if (mac !~ /^[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]$/) next
+            if ($2 !~ /^[0-9]+$/ || length($2) > 7 || $2 + 0 < 1) next
+            val[mac] = mac " " ($2 + 0)
+        }
+        END { for (m in val) print val[m] }
+    ' > "$IMPORT_TMP"
+    IMPORTED_COUNT=$($BB grep -c '.' "$IMPORT_TMP" 2>/dev/null); [ -z "$IMPORTED_COUNT" ] && IMPORTED_COUNT=0
+    if [ "$IMPORTED_COUNT" -eq 0 ] && [ "$EMPTY_OK" = "0" ]; then
+        rm -f "$IMPORT_TMP"
+        err_json "no_valid_rows"
+    fi
+    SKIPPED_COUNT=$(( TOTAL_LINES - IMPORTED_COUNT )); [ "$SKIPPED_COUNT" -lt 0 ] && SKIPPED_COUNT=0
+
+    # The same lock that coin.sh and coin_result.sh hold while they change this file
+    _lock
+    mkdir -p "$HDATA"; _CI_OK=1
+    if [ "$MODE" = "merge" ] && [ -f "$COIN_BANK_FILE" ]; then
+        $BB awk -v importf="$IMPORT_TMP" '
+            BEGIN { while ((getline line < importf) > 0) { split(line, a, " "); skip[a[1]] = 1 } }
+            { if (!($1 in skip)) print }
+        ' "$COIN_BANK_FILE" > "${COIN_BANK_FILE}.tmp" 2>/dev/null || _CI_OK=0
+    else
+        : > "${COIN_BANK_FILE}.tmp" || _CI_OK=0
+    fi
+    [ "$_CI_OK" = "1" ] && { $BB cat "$IMPORT_TMP" >> "${COIN_BANK_FILE}.tmp" || _CI_OK=0; }
+    if [ "$_CI_OK" = "1" ] && $BB mv "${COIN_BANK_FILE}.tmp" "$COIN_BANK_FILE"; then
+        $BB chmod 600 "$COIN_BANK_FILE" 2>/dev/null; sync
+    else
+        _CI_OK=0; rm -f "${COIN_BANK_FILE}.tmp"
+    fi
+    rm -f "$IMPORT_TMP"
+    _unlock
+    [ "$_CI_OK" = "1" ] || err_json "write_failed"
     ok_json "{\"ok\":true,\"mode\":\"$MODE\",\"imported\":$IMPORTED_COUNT,\"skipped\":$SKIPPED_COUNT}"
 fi
 

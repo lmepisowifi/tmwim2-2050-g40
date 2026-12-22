@@ -122,6 +122,66 @@
                     </div>
                 </div>
 
+                <!-- ─── Copies kept on the router ─── -->
+                <div class="card mb-4" id="copies-card">
+                    <div class="card-header">Copies kept on this router</div>
+                    <div class="card-body">
+                        <div class="file-row-meta" id="copies-none">No copies yet. One is made before a change in WAN Profiles, before Quick Setup and before an upload here.</div>
+                        <div class="file-row" data-key="wanbak" data-copy style="display:none">
+                            <div class="file-row-info">
+                                <div class="file-row-name">Before the last change in WAN Profiles</div>
+                                <div class="file-row-path">/config/config.xml.wanprofile.bak</div>
+                                <div class="file-row-meta" data-meta></div>
+                            </div>
+                            <div class="file-row-actions">
+                                <span class="status-pill" data-pill style="display:none"></span>
+                                <a class="btn btn-sm btn-outline-secondary" data-dl
+                                   href="/cgi-bin/mibconfig.cgi?action=download&file=wanbak" download>Download</a>
+                                <button class="btn btn-sm btn-outline-primary" onclick="restoreCopy('wanbak')">Restore</button>
+                            </div>
+                        </div>
+                        <div class="file-row" data-key="quickbak" data-copy style="display:none">
+                            <div class="file-row-info">
+                                <div class="file-row-name">Before the last Quick Setup</div>
+                                <div class="file-row-path">/config/config.xml.quicksetup.bak</div>
+                                <div class="file-row-meta" data-meta></div>
+                            </div>
+                            <div class="file-row-actions">
+                                <span class="status-pill" data-pill style="display:none"></span>
+                                <a class="btn btn-sm btn-outline-secondary" data-dl
+                                   href="/cgi-bin/mibconfig.cgi?action=download&file=quickbak" download>Download</a>
+                                <button class="btn btn-sm btn-outline-primary" onclick="restoreCopy('quickbak')">Restore</button>
+                            </div>
+                        </div>
+                        <div class="file-row" data-key="currentbak" data-copy style="display:none">
+                            <div class="file-row-info">
+                                <div class="file-row-name">Before the last upload or restore</div>
+                                <div class="file-row-path">/config/config.xml.bak</div>
+                                <div class="file-row-meta" data-meta></div>
+                            </div>
+                            <div class="file-row-actions">
+                                <span class="status-pill" data-pill style="display:none"></span>
+                                <a class="btn btn-sm btn-outline-secondary" data-dl
+                                   href="/cgi-bin/mibconfig.cgi?action=download&file=currentbak" download>Download</a>
+                                <button class="btn btn-sm btn-outline-primary" onclick="restoreCopy('currentbak')">Restore</button>
+                            </div>
+                        </div>
+                        <div class="file-row" data-key="hsbak" data-copy style="display:none">
+                            <div class="file-row-info">
+                                <div class="file-row-name">Hardware Configuration before the last upload</div>
+                                <div class="file-row-path">/config/config_hs.xml.bak</div>
+                                <div class="file-row-meta" data-meta></div>
+                            </div>
+                            <div class="file-row-actions">
+                                <span class="status-pill" data-pill style="display:none"></span>
+                                <a class="btn btn-sm btn-outline-secondary" data-dl
+                                   href="/cgi-bin/mibconfig.cgi?action=download&file=hsbak" download>Download</a>
+                                <button class="btn btn-sm btn-outline-primary" onclick="restoreCopy('hsbak')">Restore</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- ─── Upload Configuration ─── -->
                 <div class="card" id="upload-card">
                     <div class="card-header">Upload Configuration</div>
@@ -170,7 +230,7 @@
                         This will overwrite <code id="up-modal-path"></code> with
                         <code id="up-modal-filename"></code> and <strong>reboot the device immediately</strong>.
                     </p>
-                    <p class="field-hint mb-0">The file currently on the device is backed up to the same path with a <code>.bak</code> suffix first.</p>
+                    <p class="field-hint mb-0">The file currently on the device is kept as a copy first. You can restore it on this page.</p>
                 </div>
                 <div class="modal-footer py-2 px-3" style="border-top:1px solid var(--border-color);">
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Cancel</button>
@@ -234,6 +294,10 @@ function loadFileList() {
                 var pill = row.querySelector('[data-pill]');
                 var meta = row.querySelector('[data-meta]');
                 var dl   = row.querySelector('[data-dl]');
+                if (row.hasAttribute('data-copy')) {   // a copy is only listed when there is one
+                    row.style.display = info.exists ? '' : 'none';
+                    if (info.exists) document.getElementById('copies-none').style.display = 'none';
+                }
                 if (info.exists) {
                     pill.textContent = 'present';
                     pill.classList.add('present');
@@ -288,6 +352,7 @@ function confirmUpload() {
 
     document.getElementById('download-card').style.display = 'none';
     document.getElementById('upload-card').style.display = 'none';
+    document.getElementById('copies-card').style.display = 'none';
     document.getElementById('reboot-countdown-wrap').style.display = '';
     document.getElementById('reboot-sub').textContent = 'Uploading configuration\u2026';
 
@@ -312,8 +377,28 @@ function confirmUpload() {
     _upFileText = null; _upFileName = null; _upTarget = null;
 }
 
+/* ── Put a copy back ── */
+var RESTORE_ERR = { no_copy: 'that copy no longer exists', not_a_mib_config: 'the copy is damaged or incomplete', insufficient_space: 'there is not enough free storage', copy_failed: 'the file could not be written' };
+async function restoreCopy(key) {
+    var row = document.querySelector('.file-row[data-key="' + key + '"]');
+    if (!(await lmeConfirm(row.querySelector('.file-row-name').textContent + ' (' + row.querySelector('[data-meta]').textContent + ')\n\n' +
+        'All router settings go back to that copy, also the WiFi names, their passwords and the login password of this page. The hotspot\'s customers, vouchers, income and rates stay as they are.\n\n' +
+        'The router reboots at once. The settings you have now are kept as "Before the last upload or restore".', {title:'Restore this copy?', okText:'Restore & reboot', danger:true}))) return;
+    ['download-card', 'upload-card', 'copies-card'].forEach(function(id){ document.getElementById(id).style.display = 'none'; });
+    document.getElementById('reboot-countdown-wrap').style.display = '';
+    document.getElementById('reboot-sub').textContent = 'Restoring the copy\u2026';
+    fetch('/cgi-bin/mibconfig.cgi?action=restore', { method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: 'from=' + key })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (d.ok) startRebootCountdown();
+            else showUploadFailure('Nothing was changed: ' + (RESTORE_ERR[d.error] || d.error || 'unknown error'));
+        })
+        .catch(function(){ startRebootCountdown(); });   // the connection drops as the router reboots
+}
+
 function showUploadFailure(msg) {
     document.getElementById('reboot-countdown-wrap').style.display = 'none';
+    document.getElementById('copies-card').style.display = '';
     document.getElementById('download-card').style.display = '';
     document.getElementById('upload-card').style.display = '';
     toastr.error(msg);

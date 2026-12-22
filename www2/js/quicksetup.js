@@ -54,13 +54,13 @@
         open: { enc: 0, uc: 0, u2c: 2 }, wpa: { enc: 2, uc: 3, u2c: 2 }, wpa12: { enc: 6, uc: 3, u2c: 2 },
         wpa2: { enc: 4, uc: 0, u2c: 2 }, wpa2wpa3: { enc: 20, uc: 0, u2c: 2 }, wpa3: { enc: 16, uc: 0, u2c: 2 }
     };
-    // itfGroup bits (see wan-profile.html): LAN1-4, wlan0 (5 GHz) + 4 VAPs, wlan1 (2.4 GHz) + 4 VAPs
+    // itfGroup bits (see wan-profile.html): LAN1-2, wlan0 (5 GHz) + 4 VAPs, wlan1 (2.4 GHz) + 4 VAPs
     var BIND_GROUPS = [
-        { title: 'LAN ports', items: [[0, 'LAN 1'], [1, 'LAN 2'], [2, 'LAN 3'], [3, 'LAN 4']] },
+        { title: 'LAN ports', items: [[0, 'LAN 1'], [1, 'LAN 2']] },
         { title: '5 GHz WiFi', items: [[4, 'Main'], [5, 'Guest 1'], [6, 'Guest 2'], [7, 'Guest 3'], [8, 'Guest 4']] },
         { title: '2.4 GHz WiFi', items: [[9, 'Main'], [10, 'Guest 1'], [11, 'Guest 2'], [12, 'Guest 3'], [13, 'Guest 4']] }
     ];
-    var BIND_ALL = 16383;
+    var BIND_ALL = 16371;   // without bits 2 and 3 (LAN3, LAN4): this router has two LAN ports
 
     // ── small helpers ────────────────────────────────────────────────────────
     function esc(s) {
@@ -497,7 +497,7 @@
     R.upstream = function () {
         var u = S.up, ponSel = u.type === 'pon', rjSel = u.type === 'rj45';
         var ponExtra = select('Fiber mode', 'up.pon', [['auto', 'Auto-detect (recommended)'], ['1', 'GPON'], ['2', 'EPON'], ['3', 'Fiber Ethernet']], { cls: 'mb-0' });
-        var rjExtra = select('Which LAN port is plugged into your ISP?', 'up.port', [[0, 'LAN 1'], [1, 'LAN 2'], [2, 'LAN 3'], [3, 'LAN 4']], { cls: 'mb-0' }) +
+        var rjExtra = select('Which LAN port is plugged into your ISP?', 'up.port', [[0, 'LAN 1'], [1, 'LAN 2']], { cls: 'mb-0' }) +
             '<div class="qs-hint">That port becomes the WAN port and stops working as a LAN port.</div>';
         return '<p style="font-size:13px;color:var(--text-secondary);">Where does your internet come from?</p>' +
             radioCard('up.type', 'pon', 'Fiber (PON)', 'The fiber cable from your ISP is plugged into this device\'s PON port.', { extra: ponExtra }) +
@@ -756,7 +756,7 @@
         var a = S.apply, h = '';
         if (a.phase === 'failed') {
             h += '<div class="qs-err"><strong>Setup stopped.</strong><br>' + esc(a.msg || 'Something went wrong.') + '</div>' +
-                '<div class="qs-hint">The previous configuration is backed up on the device (config.xml.quicksetup.bak) and can be restored from System › MIB Configuration. ' +
+                '<div class="qs-hint">The previous configuration is kept on the device. To go back to it: System › MIB Configuration › Before the last Quick Setup. ' +
                 'Nothing after the failing step was applied.</div>';
         } else {
             h += '<div class="text-center py-3"><div style="font-size:34px;line-height:1;">✓</div><div class="fw-semibold mt-2" style="font-size:16px;">' +

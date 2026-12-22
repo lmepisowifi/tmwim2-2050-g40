@@ -360,7 +360,7 @@ if [ "$MODE" != "extender" ]; then
         pon)
             case "$(fg up_pon)" in auto|1|2|3) ;; *) err_json "bad_upstream" "choose a fiber mode (auto-detect, GPON, EPON or Fiber Ethernet)" ;; esac ;;
         rj45)
-            is_uint "$(fg up_port)" 0 3 || err_json "bad_upstream" "choose which LAN port is the WAN uplink" ;;
+            is_uint "$(fg up_port)" 0 1 || err_json "bad_upstream" "choose which LAN port is the WAN uplink" ;;
         *) err_json "bad_upstream" "choose where the internet comes from (fiber or an RJ45 port)" ;;
     esac
 

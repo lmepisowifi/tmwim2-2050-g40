@@ -272,7 +272,7 @@ function readDataAmount(entry){
     return m>0?{mb:m}:{err:'the amount must be more than 0'};
 }
 
-/* ── Time rate rows (unchanged behaviour: tokens "PESO:MINUTES:VALIDITY_MIN", 0 = no expiry) ── */
+/* ── Time rate rows (tokens "PESO:MINUTES:VALIDITY_MIN", 0 = no expiry) ── */
 function updateRateSummary(entry){
     if(entry.classList.contains('data-rate-entry')){ updateDataSummary(entry); return; }
     var total=dhmToMins(
@@ -307,15 +307,19 @@ function buildRateRows(rateStr){
     }
     toggleEmptyState();
 }
+/* Returns {tokens:'p:min:v …'} or {err:'Time rate row N: …'}, by the same rules as collectDataRates: an unfilled row is skipped,
+   a half-filled one is an error. */
 function collectRates(){
-    var pairs=[];
-    document.querySelectorAll('#coin-rate-rows .coin-rate-entry').forEach(function(entry){
-        var p=entry.querySelector('.cr-peso').value.trim();
-        var total=dhmToMins(entry.querySelector('.cr-days').value,entry.querySelector('.cr-hours').value,entry.querySelector('.cr-mins').value);
-        var validity=entryValidity(entry);
-        if(p&&total>0) pairs.push(p+':'+total+':'+validity);
-    });
-    return pairs.join(' ');
+    var out=[], rows=document.querySelectorAll('#coin-rate-rows .coin-rate-entry'), i, entry, p, t, v;
+    for(i=0;i<rows.length;i++){
+        entry=rows[i]; p=entry.querySelector('.cr-peso').value.trim(); v=entryValidity(entry);
+        t=dhmToMins(entry.querySelector('.cr-days').value,entry.querySelector('.cr-hours').value,entry.querySelector('.cr-mins').value);
+        if(!p && !(t>0) && !(v>0)) continue;
+        if(!/^\d{1,6}$/.test(p)||parseInt(p,10)<1) return {err:'Time rate row '+(i+1)+': '+(p?'the peso must be a whole number from 1 to 999999':'enter how many pesos')};
+        if(!(t>0)) return {err:'Time rate row '+(i+1)+': enter the time'};
+        out.push(parseInt(p,10)+':'+t+':'+v);
+    }
+    return {tokens:out.join(' ')};
 }
 
 /* ── Data rate rows: tokens "PESO:MB:VALIDITY_MIN" (whole MB; 0 = no window) ── */
@@ -376,7 +380,8 @@ function collectDataRates(){
    the importer never reads a data token into the time list or the reverse. A file with no marker
    (every export made before data rates existed) is a time list. */
 function exportRates(){
-    var time=collectRates(), d=collectDataRates();
+    var t=collectRates(), time=t.tokens, d=collectDataRates();
+    if(t.err){ toastr.error(t.err); return; }
     if(d.err){ toastr.error(d.err); return; }
     if(!time && !d.tokens){ toastr.warning('No rates to export'); return; }
     var text='# time\n'+(time?time.split(' ').join('\n')+'\n':'')+'# data\n'+(d.tokens?d.tokens.split(' ').join('\n')+'\n':'');
@@ -474,7 +479,9 @@ async function saveRates(kind){
         if(d.err){ toastr.error(d.err); return; }
         tokens=d.tokens; other=SRV.time; label='data'; field='data_rates';
     } else {
-        tokens=collectRates(); other=SRV.data; label='time'; field='coin_rates';
+        var t=collectRates();
+        if(t.err){ toastr.error(t.err); return; }
+        tokens=t.tokens; other=SRV.data; label='time'; field='coin_rates';
     }
     var body;
     if(!tokens){

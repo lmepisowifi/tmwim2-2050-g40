@@ -300,11 +300,11 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="d-flex flex-column gap-2">
                     <button type="button" class="btn btn-sm btn-outline-primary text-start" onclick="confirmImport('merge')">
                         <strong>Merge / keep existing</strong><br>
-                        <span style="font-size:11px;font-weight:400;">Add new users from the file. A user that exists in both is overwritten with the imported value.</span>
+                        <span style="font-size:11px;font-weight:400;">Add the customers from the file. The time, data or saved coins of a customer that exists in both are replaced by the value in the file.</span>
                     </button>
                     <button type="button" class="btn btn-sm btn-outline-danger text-start" onclick="confirmImport('overwrite')">
                         <strong>Overwrite all</strong><br>
-                        <span style="font-size:11px;font-weight:400;">Delete every current user (kicking anyone active) and replace them with the file's contents.</span>
+                        <span style="font-size:11px;font-weight:400;">Delete the time, data and saved coins of every current customer (kicking anyone active) and replace them with the file.</span>
                     </button>
                 </div>
             </div>
@@ -923,12 +923,25 @@ function confirmDataModal() {
     .catch(function(){ toastr.error('Network error'); btn.disabled = false; btn.textContent = orig; });
 }
 
-/* ── Export / Import ── */
+/* ── Export / Import: ONE .txt with everything a customer has ──
+   First line EXPORT_MARK, then the time rows exactly as before ("MAC status seconds total ..."), then "data MAC left total mode"
+   and "coins MAC pesos". The words in front keep an older version from reading a data row as time: it skips those rows.
+   A file without the mark is an export from before: time only. */
+var EXPORT_MARK = '# TMWI customers: time, data, coins';
+function getText(action) {
+    return fetch('/cgi-bin/hotspot.cgi?action=' + action, { cache: 'no-store' }).then(function(r){
+        if (!r.ok || r.redirected) throw new Error(action);
+        return r.text();
+    });
+}
+function fileLines(t) { return (t || '').split(/\r\n|\r|\n/).map(function(l){ return l.trim(); }).filter(Boolean); }
 function exportUsers() {
-    fetch('/cgi-bin/hotspot.cgi?action=users_export', { cache: 'no-store' })
-        .then(function(r){ return r.text(); })
-        .then(function(text){
-            var blob = new Blob([text], { type: 'text/plain' });
+    Promise.all([getText('users_export'), getText('data_export'), getText('coins_export')])
+        .then(function(p){
+            var out = [EXPORT_MARK].concat(fileLines(p[0]),
+                fileLines(p[1]).map(function(l){ return 'data ' + l; }), fileLines(p[2]).map(function(l){ return 'coins ' + l; }));
+            if (out.length === 1) { toastr.warning('There are no customers to export'); return; }
+            var blob = new Blob([out.join('\n') + '\n'], { type: 'text/plain' });
             var url = URL.createObjectURL(blob);
             var a = document.createElement('a');
             var ts = new Date().toISOString().slice(0,19).replace(/[:T]/g,'-');
@@ -939,25 +952,34 @@ function exportUsers() {
             document.body.removeChild(a);
             URL.revokeObjectURL(url);
         })
-        .catch(function(){ toastr.error('Export failed'); });
+        .catch(function(){ toastr.error('Export failed. Reload the page and try again.'); });
 }
 
 var _imModal = null;
-var _imFileText = null;
-var _imFileName = null;
+var _im = null;
+
+function parseUsersFile(text) {
+    var f = { full: false, time: [], data: [], coins: [] };
+    fileLines(text).forEach(function(l){
+        if (l === EXPORT_MARK) { f.full = true; return; }
+        if (l.charAt(0) === '#') return;
+        var m = l.match(/^(data|coins)\s+(.*)$/);
+        if (m) f[m[1]].push(m[2]); else f.time.push(l);
+    });
+    return f;
+}
 
 function handleImportFile(input) {
     var file = input.files && input.files[0];
     if (!file) return;
-    _imFileName = file.name;
 
     var reader = new FileReader();
     reader.onload = function(e) {
-        _imFileText = e.target.result;
-        var lines = _imFileText.split(/\r\n|\r|\n/).filter(function(l){ return l.trim().length > 0; });
-
-        document.getElementById('im-filename').textContent = _imFileName;
-        document.getElementById('im-linecount').textContent = lines.length + ' line' + (lines.length !== 1 ? 's' : '') + ' in file';
+        _im = parseUsersFile(e.target.result);
+        document.getElementById('im-filename').textContent = file.name;
+        document.getElementById('im-linecount').textContent = 'Customers with time: ' + _im.time.length +
+            (_im.full ? ', with data: ' + _im.data.length + ', with saved coins: ' + _im.coins.length
+                      : '. This is an older export: it has no data and no saved coins, and those on this router stay as they are.');
 
         if (!_imModal) _imModal = new bootstrap.Modal(document.getElementById('importModal'));
         _imModal.show();
@@ -969,30 +991,35 @@ function handleImportFile(input) {
     input.value = '';
 }
 
-function confirmImport(mode) {
-    if (!_imFileText) { toastr.error('No file loaded'); return; }
+/* The three lists are sent one after the other; the first failure stops the rest and says what is done. */
+async function confirmImport(mode) {
+    var f = _im; _im = null;
+    if (!f) { toastr.error('No file loaded'); return; }
     _imModal.hide();
     showOverlay(mode === 'overwrite' ? 'Overwriting users…' : 'Merging users…');
-
-    fetch('/cgi-bin/hotspot.cgi?action=users_import', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'mode=' + encodeURIComponent(mode) + '&data=' + encodeURIComponent(_imFileText)
-    })
-    .then(function(r){ return r.json(); })
-    .then(function(d){
-        hideOverlay();
-        if (d.ok) {
-            var msg = 'Imported ' + d.imported + ' user' + (d.imported !== 1 ? 's' : '');
-            if (d.skipped) msg += ' (' + d.skipped + ' skipped)';
-            toastr.success(msg);
-            loadSessions();
-        } else {
-            toastr.error('Import failed: ' + (d.error || ''));
-        }
-        _imFileText = null; _imFileName = null;
-    })
-    .catch(function(){ hideOverlay(); toastr.error('Network error'); _imFileText = null; _imFileName = null; });
+    var parts = [['time', 'users_import', f.time], ['data', 'data_import', f.data], ['saved coins', 'coins_import', f.coins]];
+    var done = [], skipped = 0, err = '';
+    for (var i = 0; i < parts.length && !err; i++) {
+        var rows = parts[i][2];
+        // "Overwrite all" with a full export also clears a list that is empty in the file. Nothing else sends an empty list.
+        if (!rows.length && !(mode === 'overwrite' && f.full)) continue;
+        try {
+            var r = await fetch('/cgi-bin/hotspot.cgi?action=' + parts[i][1], {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: 'mode=' + mode + (rows.length ? '' : '&empty_ok=1') + '&data=' + encodeURIComponent(rows.join('\n'))
+            });
+            var d = await r.json();
+            if (d.ok) { done.push(parts[i][0] + ': ' + d.imported); skipped += d.skipped || 0; }
+            else if (!(d.error === 'data_unavailable' && !rows.length)) err = parts[i][0] + ': ' + (d.error || 'failed');
+        } catch (e) { err = parts[i][0] + ': network error'; }
+    }
+    hideOverlay();
+    var msg = done.length ? 'Imported ' + done.join(', ') + (skipped ? ' (' + skipped + ' skipped)' : '') : '';
+    if (err) toastr.error('Import stopped at ' + err + (msg ? '. ' + msg : '. Nothing was changed.'));
+    else if (msg) toastr.success(msg);
+    else toastr.warning('There are no customers in this file');
+    loadSessions();
 }
 
 async function removeUser(mac, btn){

@@ -107,6 +107,7 @@
                         </div>
                         <button type="button" class="btn btn-primary w-100 mt-3"
                                 id="lan-ip-save-btn" onclick="saveLanIp()">Save</button>
+                        <div style="font-size:12px; color:var(--text-secondary); margin-top:8px;">The DHCP range and gateway below move to the new network with it.</div>
                     </div>
                 </div>
             </div>
@@ -584,6 +585,9 @@
         // --------------------------------------------------------
         // LAN IP card — save
         // --------------------------------------------------------
+        // This page at another address of the router, on the port it is open on now
+        function lanUrl(ip) { return 'http://' + ip + (location.port ? ':' + location.port : '') + '/lan.html'; }
+
         function saveLanIp() {
             const ipVal     = document.getElementById('lan-ip').value.trim();
             const subnetVal = document.getElementById('lan-subnet').value.trim();
@@ -617,15 +621,14 @@
                 spinner.style.display = 'none';
 
                 if (ipChanged) {
-                    // Device IP changed — the browser must navigate to the new address.
+                    // Device IP changed — the browser must navigate to the new address (and the same port: TMWI is not on port 80).
+                    const url = lanUrl(ipVal);
                     overlayTxt.innerHTML =
-                        'IP address changed to <strong>' + ipVal + '</strong>.<br>'
-                        + 'Navigate to <a href="http://' + ipVal + '/lan.html" '
-                        + 'style="color:var(--accent-color, #fff)">http://' + ipVal + '/lan.html</a>';
-                    // Offer auto-redirect after 4 seconds
-                    setTimeout(() => {
-                        window.location.href = 'http://' + ipVal + '/lan.html';
-                    }, 4000);
+                        '<div style="background:var(--bg-surface); border:1px solid var(--border-color); border-radius:8px; padding:16px 20px; line-height:1.7;">The router\'s address is now <strong>' + ipVal + '</strong>.<br>'
+                        + (data.moved && data.pool_start ? 'DHCP range: ' + data.pool_start + ' to ' + data.pool_end + '. Gateway: ' + data.gateway + '.<br>' : '')
+                        + '<a href="' + url + '" style="color:var(--accent-color, #fff)">' + url + '</a> opens in a moment.<br>'
+                        + 'If it does not, reconnect your cable or WiFi so that your device gets a new address.</div>';
+                    setTimeout(() => { window.location.href = url; }, 8000);
                 } else {
                     overlayTxt.textContent = 'Changes Applied.';
                     setTimeout(() => {
@@ -842,7 +845,7 @@
 
         function showLeaveClientNotice(lanIp) {
             spinner.style.display = 'none';
-            const url = 'http://' + lanIp + '/lan.html';
+            const url = lanUrl(lanIp);
             overlayTxt.innerHTML =
                 'Leaving DHCP client mode. This device returns to its configured address <strong>'
                 + lanIp + '</strong>.<br>Navigate to <a href="' + url + '" style="color:var(--accent-color, #fff)">' + url + '</a>';

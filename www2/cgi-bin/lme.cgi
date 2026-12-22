@@ -511,7 +511,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        printf '{"maxsta":%s}' "$MAX_STA"
+        printf '{"maxsta":%s}' "${MAX_STA:-0}"
         exit 0
     fi
 
@@ -1727,6 +1727,53 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         exit 0
     fi
 
+    # mib_val KEY  → the value, without the spaces some builds print around it
+    mib_val() {
+        mib get "$1" 2>/dev/null | busybox grep "=" | busybox head -n 1 | busybox cut -d'=' -f2- \
+            | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+    }
+    # lan_plan IP MASK OLDIP OLDMASK POOL_START POOL_END GATEWAY HOTSPOT_IP HOTSPOT_BITS
+    #   → "ok START END GATEWAY" for the new LAN, or the reason why the address can't be used. All arithmetic in awk (addresses don't fit
+    #     the shell's 32 bits). The range and a foreign gateway keep their position in the network; the router as gateway stays the router.
+    lan_plan() {
+        busybox awk -v ip="$1" -v mask="$2" -v oip="$3" -v omask="$4" -v ps="$5" -v pe="$6" -v gw="$7" -v hip="$8" -v hbits="$9" '
+        function n(s,  a, k) {
+            if (split(s, a, ".") != 4) return -1
+            for (k = 1; k <= 4; k++) if (a[k] !~ /^[0-9]+$/ || a[k] + 0 > 255) return -1
+            return ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4]
+        }
+        function t(x) { return int(x / 16777216) "." int(x / 65536) % 256 "." int(x / 256) % 256 "." x % 256 }
+        function bad(m) { print m; stop = 1; exit }
+        BEGIN {
+            x = n(ip); m = n(mask); if (x < 0 || m < 0) bad("Invalid address or subnet mask.")
+            size = 4294967296 - m; p = 1; while (p < size) p *= 2
+            if (p != size || size < 8 || size > 16777216) bad("The subnet mask must be between 255.0.0.0 and 255.255.255.248.")
+            net = x - x % size; last = net + size - 2; a1 = int(x / 16777216)
+            if (a1 == 0 || a1 == 127 || a1 >= 224) bad("That address cannot be used for a LAN. Use a private range such as 192.168.x.x or 10.x.x.x.")
+            if (x == net || x > last) bad("That address is the network or broadcast address of its subnet.")
+            h = n(hip)
+            if (h > 0) {
+                hs = 2 ^ (32 - hbits); hn = h - h % hs
+                if (!(hn + hs - 1 < net || hn > net + size - 1))
+                    bad("That network overlaps the hotspot network (" t(hn) "/" hbits "). Choose another address, or change the hotspot first under Hotspot > DHCP Settings.")
+            }
+            o = n(oip); om = n(omask); os = (o >= 0 && om >= 0) ? 4294967296 - om : 0; on = os > 0 ? o - o % os : -1
+            s = n(ps); e = n(pe); g = n(gw)
+            # The range stays if it is in the new network already, else it moves there with its position. One that was in neither is replaced by the whole new one.
+            if (!(s > net && e <= last && s <= e)) {
+                if (on >= 0 && s > on && s < on + size - 1 && e < on + os && s <= e) { s = net + (s - on); e = net + (e - on) } else { s = net + 1; e = last }
+            }
+            if (e > last) e = last
+            if (s > e) { s = net + 1; e = last }
+            # the router itself may not be in the range: keep the bigger side
+            if (x >= s && x <= e) { if (x - s > e - x) e = x - 1; else s = x + 1 }
+            if (g == o || g <= 0) g = x
+            else if (!(g > net && g <= last) && on >= 0 && g > on && g < on + os - 1) g = net + (g - on)
+            if (g <= net || g > last) g = x
+            print "ok", t(s), t(e), t(g)
+        }'
+    }
+
     # --- action=lan_ip_save: apply LAN IP address and subnet mask ---
     if qs_has "action=lan_ip_save"; then
         # br0 client mode: the address comes from the upstream DHCP server, so a
@@ -1772,20 +1819,51 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             | busybox grep "=" | busybox cut -d'=' -f2- \
             | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
-        if [ "$FORM_IP" != "$CUR_IP" ] || [ "$FORM_SN" != "$CUR_SN" ]; then
-            /bin/ifconfig br0 "$FORM_IP" netmask "$FORM_SN" mtu 1500
+        # Not onto the hotspot's network, or the router no longer knows where to send what. Read as text: globals.env holds more than this.
+        _HS_IP=""; _HS_BITS=""
+        if [ -f /lmepisowifi/lmehspt.sh ]; then
+            _HS_IP=$(busybox sed -n 's/^PORTAL_IP="\{0,1\}\([0-9.]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | busybox tail -n 1)
+            _HS_BITS=$(busybox sed -n 's/^PORTAL_BITS="\{0,1\}\([0-9]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | busybox tail -n 1)
         fi
+        POOL_S=$(mib_val LAN_DHCP_POOL_START); POOL_E=$(mib_val LAN_DHCP_POOL_END); POOL_GW=$(mib_val LAN_DHCP_GATEWAY)
+        PLAN=$(lan_plan "$FORM_IP" "$FORM_SN" "$CUR_IP" "$CUR_SN" "$POOL_S" "$POOL_E" "$POOL_GW" "$_HS_IP" "${_HS_BITS:-24}")
+        case "$PLAN" in
+            "ok "*) ;;
+            *)
+                printf "Status: 400 Bad Request\r\n"
+                printf "Content-Type: text/plain\r\n\r\n"
+                printf '%s' "${PLAN:-The address could not be checked. Nothing was changed.}"
+                exit 0 ;;
+        esac
+
         mib set LAN_IP_ADDR "$FORM_IP"
         mib set LAN_SUBNET "$FORM_SN"
+        LAN_MOVED=0
+        if [ "$FORM_IP" != "$CUR_IP" ] || [ "$FORM_SN" != "$CUR_SN" ]; then
+            LAN_MOVED=1
+            # The DHCP range and gateway follow: same positions in the new network (lan_plan)
+            if [ -n "$POOL_S" ] && [ -n "$POOL_E" ]; then
+                read -r _ POOL_S POOL_E POOL_GW <<PLAN_EOT
+$PLAN
+PLAN_EOT
+                mib set LAN_DHCP_POOL_START "$POOL_S"
+                mib set LAN_DHCP_POOL_END "$POOL_E"
+                mib set LAN_DHCP_GATEWAY "$POOL_GW"
+                mib set DHCP_SUBNET_MASK "$FORM_SN"
+            fi
+        fi
         mib commit
 
-        # LAN IP just changed -- udhcpd.conf's "server" line is now stale, rebuild + restart it.
-        sh /lmepisowifi/www2/sh/dhcp_control.sh restart
-
-        # Return new IP so the client can redirect if it changed
+        # Answer first: once the address is changed, the browser's connection is gone.
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        printf '{"ip":"%s"}' "$FORM_IP"
+        printf '{"ip":"%s","moved":%s,"pool_start":"%s","pool_end":"%s","gateway":"%s"}' "$FORM_IP" "$LAN_MOVED" "$POOL_S" "$POOL_E" "$POOL_GW"
+        (
+            sleep 1
+            [ "$LAN_MOVED" = "1" ] && /bin/ifconfig br0 "$FORM_IP" netmask "$FORM_SN" mtu 1500
+            # udhcpd.conf holds the address, the range and the gateway: rebuild it and restart the server.
+            sh /lmepisowifi/www2/sh/dhcp_control.sh restart
+        ) >/dev/null 2>&1 </dev/null &
         exit 0
     fi
 
