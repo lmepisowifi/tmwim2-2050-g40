@@ -713,6 +713,101 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         exit 0
     fi
 
+    # --- action=wlan_card: what the dashboard's WLAN card shows, both bands in one answer ---
+    # The card used wlanbasic.cgi?action=status (every setting of every WiFi name, one `mib get` with four helpers each): over 900
+    # programs every 10 s, the large CPU spikes while the dashboard was open. Here one mib and one awk do it.
+    # `mib get` takes many names. The PGN6401V prints "TABLE.N:" above each value, the M2-2050-G40 only "ssid=...", so the record
+    # number is told by the order: ssid is asked first for every record, and a WLAN1_ name comes before the 2.4 GHz table.
+    if qs_has "action=wlan_card"; then
+        WC_Q=""
+        for WC_B in "" 1; do
+            WC_Q="$WC_Q ${WC_B:+WLAN${WC_B}_}CHANNEL ${WC_B:+WLAN${WC_B}_}AUTO_CHANNEL"
+            for WC_I in 0 1 2 3 4 5; do
+                WC_T="WLAN${WC_B}_MBSSIB_TBL.$WC_I"
+                WC_Q="$WC_Q $WC_T.ssid $WC_T.wlanDisabled $WC_T.encrypt"
+            done
+        done
+        # live values of the driver; a file that is not there is left out (awk would stop at it)
+        set --; WC_HAVE=" "
+        for WC_B in 0 1; do
+            for WC_F in mib_rf mib_11n; do
+                [ -r "/proc/wlan$WC_B/$WC_F" ] && set -- "$@" "/proc/wlan$WC_B/$WC_F"
+            done
+            for WC_F in mib_bssdesc mib_auth; do
+                [ -r "/proc/wlan$WC_B-vxd/$WC_F" ] && set -- "$@" "/proc/wlan$WC_B-vxd/$WC_F"
+            done
+            for WC_I in "" -vap0 -vap1 -vap2 -vap3; do
+                WC_F="wlan$WC_B$WC_I"
+                [ -r "/proc/$WC_F/sta_info" ] && { set -- "$@" "/proc/$WC_F/sta_info"; WC_HAVE="$WC_HAVE$WC_F "; }
+            done
+        done
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+        mib get $WC_Q 2>/dev/null | busybox awk -v have="$WC_HAVE" '
+            function esc(s,   i, c, o) {
+                for (i = 1; i <= length(s); i++) {
+                    c = substr(s, i, 1)
+                    if (c == "\\" || c == "\"") o = o "\\" c
+                    else o = o (c < " " ? " " : c)
+                }
+                return o
+            }
+            function int0(v, d) { return v ~ /^-?[0-9]+$/ ? v + 0 : d }
+            BEGIN { b = 0; k[0] = k[1] = -1 }
+            { sub(/\r$/, "") }
+            FILENAME == "-" || FILENAME == "" {
+                if ($0 ~ /^WLAN1_/) b = 1
+                p = index($0, "="); if (!p) next
+                key = substr($0, 1, p - 1); val = substr($0, p + 1)
+                sub(/[ \t]+$/, "", key); sub(/^[ \t]+/, "", val); sub(/[ \t]+$/, "", val)
+                if (key == "ssid") k[b]++
+                sub(/^WLAN1_/, "", key); m[b, k[b], key] = val
+                if (key == "CHANNEL" || key == "AUTO_CHANNEL") m[b, "r", key] = val
+                next
+            }
+            {
+                split(FILENAME, f, "/"); w = f[3]
+                if (f[4] == "sta_info") {
+                    if ($0 ~ /^[ \t]*hwaddr:/) { v = $0; sub(/^[^:]*:[ \t]*/, "", v); gsub(/[^0-9a-fA-F]/, "", v); if (length(v) == 12) sta[w]++ }
+                    next
+                }
+                p = index($0, ":"); if (!p) next
+                key = substr($0, 1, p - 1); sub(/^[ \t]+/, "", key)
+                if ((w, f[4], key) in l) next           # the first one counts
+                val = substr($0, p + 1); sub(/^[ \t]+/, "", val); l[w, f[4], key] = val
+            }
+            END {
+                printf "{\"ok\":true"
+                for (b = 0; b < 2; b++) {
+                    if (k[b] < 0) continue              # no answer for this band: the card shows that
+                    w = "wlan" b; x = w "-vxd"
+                    bw = l[w, "mib_11n", "currBW(op)"]; sub(/[^0-9].*/, "", bw)
+                    printf ",\"%s\":{\"channel\":%d,\"autoChannel\":%d,\"curChannel\":%d,\"curBw\":%d,\"stas\":[", (b ? "24" : "5"), \
+                        int0(m[b, "r", "CHANNEL"], 6), int0(m[b, "r", "AUTO_CHANNEL"], 0), int0(l[w, "mib_rf", "dot11channel"], 0), int0(bw, 0)
+                    for (i = 0; i < 5; i++) {
+                        v = w (i ? "-vap" (i - 1) : "")
+                        printf "%s%d", (i ? "," : ""), (index(have, " " v " ") ? sta[v] + 0 : -1)
+                    }
+                    printf "],\"ifaces\":["
+                    for (i = 0; i < 6; i++) {
+                        dis[i] = int0(m[b, i, "wlanDisabled"], 1)
+                        printf "%s{\"idx\":%d,\"ssid\":\"%s\",\"disabled\":%d,\"encrypt\":%d}", (i ? "," : ""), i, esc(m[b, i, "ssid"]), dis[i], int0(m[b, i, "encrypt"], 0)
+                    }
+                    printf "]"
+                    if (dis[5] == 0) {
+                        v = l[x, "mib_bssdesc", "bssid"]; a = l[x, "mib_auth", "4-way status"]; sub(/[ \t]+$/, "", a)
+                        t = a == "" ? "Unknown" : a == "0" ? "OK" : a == "14" ? "Wrong password (MIC failure)" : \
+                            a == "15" ? "Handshake timeout (no reply from AP)" : "Failed (reason " a ")"
+                        printf ",\"rep\":{\"connected\":%s,\"ssid\":\"%s\",\"channel\":%d,\"rssi\":%d,\"authStatus\":%d,\"authFinished\":%d,\"authText\":\"%s\"}", \
+                            (v == "" || v ~ /^0+$/ ? "false" : "true"), esc(l[x, "mib_bssdesc", "ssid"]), l[x, "mib_bssdesc", "channel"] + 0, \
+                            l[x, "mib_bssdesc", "rssi"] + 0, int0(a, -1), l[x, "mib_auth", "4-way finished"] + 0, esc(t)
+                    }
+                    printf "}"
+                }
+                printf "}"
+            }' - "$@"
+        exit 0
+    fi
+
     # --- action=lan_leases: the addresses that the vendor's DHCP server (/bin/udhcpd) has given out, read-only ---
     # The server keeps its leases in memory and writes the file only when it gets SIGUSR1, which is also how the
     # stock web page does it. One record: MAC (16 bytes), IP (4), seconds left (4; 0 = expired, all ones = no end),

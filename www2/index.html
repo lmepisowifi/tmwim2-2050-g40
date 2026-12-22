@@ -633,7 +633,7 @@ if(d.disk_avail_mb !== undefined){
     // length of the WEP key.
     var WLAN_ENC_SHORT = {0:'Open', 1:'WEP', 2:'WPA', 4:'WPA2', 6:'WPA/WPA2', 16:'WPA3', 20:'WPA2/WPA3'};
 
-    // Live channel label. `d` is the action=status payload: curChannel is what the
+    // Live channel label. `d` is one band of the action=wlan_card answer: curChannel is what the
     // driver is actually running (works in auto mode, where the MIB channel is 0);
     // channel/autoChannel are the saved settings. In auto mode show "(auto)"; if
     // the driver hasn't picked a channel yet (curChannel 0) show "auto" alone.
@@ -819,7 +819,7 @@ if(d.disk_avail_mb !== undefined){
 
     function _wlanSecLabel(iface) { return WLAN_ENC_SHORT[iface.encrypt] || 'Unknown'; }
 
-    // State of an AP / VAP from its entry in the action=status ifaces list (d = the whole payload, for the channel).
+    // State of an AP / VAP from its entry in the ifaces list (d = its band of the answer, for the channel).
     function _wlanIfaceState(iface, d) {
         if (!iface) return { st: 'err' };
         if (iface.disabled !== 0) return { st: 'off' };
@@ -828,49 +828,39 @@ if(d.disk_avail_mb !== undefined){
                  bw: d && d.curBw > 0 ? d.curBw : 0, sta: typeof n === 'number' ? n : -1 };
     }
 
-    function _wlanSetRep(n, vxdIface, band, bw) {
-        if (!vxdIface || vxdIface.disabled !== 0) { _wlData[n] = { st: 'off' }; renderWlan(); return; }
-        // VXD enabled — fetch its live connection/auth status
-        fetch('/cgi-bin/wlanbasic.cgi?band=' + band + '&action=vxd_status', {cache:'no-store'})
-            .then(function(r){ return r.json(); })
-            .then(function(vs){
-                if (vs.connected) {
-                    var authOk = vs.authFinished === 1 && vs.authStatus === 0;
-                    _wlData[n] = { st: authOk ? 'up' : 'auth', ssid: vs.ssid || '', rssi: vs.rssi,
-                                   ch: vs.channel > 0 ? vs.channel : 0, bw: bw, authText: vs.authText || '' };
-                } else {
-                    _wlData[n] = { st: 'nc' };
-                }
-                renderWlan();
-            })
-            .catch(function(){ _wlData[n] = { st: 'err' }; renderWlan(); });
+    // The repeater: its saved on/off setting, and while it is on its live connection (rep)
+    function _wlanRepState(vxdIface, vs, bw) {
+        if (!vxdIface || vxdIface.disabled !== 0) return { st: 'off' };
+        if (!vs || !vs.connected) return { st: 'nc' };
+        var authOk = vs.authFinished === 1 && vs.authStatus === 0;
+        return { st: authOk ? 'up' : 'auth', ssid: vs.ssid || '', rssi: vs.rssi,
+                 ch: vs.channel > 0 ? vs.channel : 0, bw: bw, authText: vs.authText || '' };
     }
 
+    // One request for both bands: action=wlan_card reads only what this card shows.
     function fetchWlan() {
-        ['5','24'].forEach(function(band){
-            var base = (band === '5' ? 1 : 0) * WL_N;
-            fetch('/cgi-bin/wlanbasic.cgi?band=' + band + '&action=status', {cache:'no-store'})
-                .then(function(r){ return r.json(); })
-                .then(function(d){
-                    var ifaces = d.ifaces || [];
-                    function at(idx){ return ifaces.filter(function(i){ return i.idx === idx; })[0]; }
-                    for (var k = 0; k < WL_N - 1; k++) _wlData[base + k] = _wlanIfaceState(at(k), d);   // AP + VAP 1-4
-                    // channel and width belong to the radio; the stations are those of the interfaces that are on
-                    var tot = -1;
-                    for (var j = 0; j < WL_N - 1; j++) {
-                        var c = _wlData[base + j];
-                        if (c && c.st === 'up' && c.sta >= 0) tot = (tot < 0 ? 0 : tot) + c.sta;
+        fetch('/cgi-bin/lme.cgi?action=wlan_card', {cache:'no-store'})
+            .then(function(r){ return r.json(); })
+            .catch(function(){ return {}; })
+            .then(function(all){
+                ['24','5'].forEach(function(band, b){
+                    var d = all[band], base = b * WL_N, k;
+                    if (!d) {      // no answer: no old channel / width / client numbers on the card
+                        for (k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' };
+                        _wlBand[b] = null;
+                        return;
                     }
-                    _wlBand[band === '5' ? 1 : 0] = { ch: _wlanChanLabel(d), bw: d.curBw > 0 ? d.curBw : 0, sta: tot };
-                    renderWlan();
-                    _wlanSetRep(base + WL_N - 1, at(5), band, d.curBw > 0 ? d.curBw : 0);               // repeater
-                })
-                .catch(function(){
-                    for (var k = 0; k < WL_N; k++) _wlData[base + k] = { st: 'err' };
-                    _wlBand[band === '5' ? 1 : 0] = null;     // no answer: no old channel / width / client numbers on the card
-                    renderWlan();
+                    var ifaces = d.ifaces || [], bw = d.curBw > 0 ? d.curBw : 0, tot = -1;
+                    for (k = 0; k < WL_N - 1; k++) {                               // AP + VAP 1-4
+                        var c = _wlData[base + k] = _wlanIfaceState(ifaces[k], d);
+                        if (c.st === 'up' && c.sta >= 0) tot = (tot < 0 ? 0 : tot) + c.sta;   // stations of the interfaces that are on
+                    }
+                    _wlData[base + WL_N - 1] = _wlanRepState(ifaces[WL_N - 1], d.rep, bw);
+                    // channel and width belong to the radio
+                    _wlBand[b] = { ch: _wlanChanLabel(d), bw: bw, sta: tot };
                 });
-        });
+                renderWlan();
+            });
     }
 
     // Tiles are rebuilt by the poll, so listen on the document rather than on each button.
