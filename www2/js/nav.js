@@ -402,6 +402,13 @@ setInterval(function () {
         if (themeSlot && window.lmeTheme) themeSlot.appendChild(window.lmeTheme.createButton());
     }
 
+    // The list of every <select>, in the look of the pages (js/select.js). It is not needed for anything else, so nothing waits for it.
+    (function () {
+        var s = document.createElement('script');
+        s.src = '/js/select.js?v=1.0.0';
+        document.head.appendChild(s);
+    }());
+
     // Quick Setup wizard — js/quicksetup.js is only fetched the first time the
     // button is pressed, so it costs nothing on every other page load.
     function openQuickSetup() {
