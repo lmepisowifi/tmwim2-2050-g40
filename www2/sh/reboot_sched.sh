@@ -113,6 +113,8 @@ data_flush_before_reboot() {
 }
 
 do_reboot() {
+    # not in the middle of an update: 6 and 12 o'clock are favourite times for both
+    _ow=0; while [ -f /tmp/ota.lock ] && [ $_ow -lt 600 ]; do busybox sleep 5; _ow=$((_ow + 5)); done
     logger -t reboot_sched "$1 — rebooting"
     data_flush_before_reboot
     # Flush hotspot_data (users.txt, income.env, ...) to flash first — reboot

@@ -116,7 +116,7 @@ case "$ACT" in
         printf 'queued' > "$_STATUSF"
         rm -f "$_RESULTF" "$_STATUSF.size" 2>/dev/null
         ( MOD_STATUS_FILE="$_STATUSF" "$MC" install "$ID" > "$_RESULTF" 2>/dev/null
-          printf 'done' > "$_STATUSF" ) &
+          printf 'done' > "$_STATUSF" ) </dev/null >/dev/null 2>&1 &      # httpd waits for whoever still has the reply open
         ok_json '{"ok":true,"started":true}'
         ;;
     install_status)

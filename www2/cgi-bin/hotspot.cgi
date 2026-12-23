@@ -4521,6 +4521,12 @@ if qs_has "action=portal_audio_upload"; then
     }
 
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
+    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
+    if [ -n "$SLOT" ]; then
+        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
+        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
+        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
+    fi
     EXT=$( fget audio_ext  | $BB tr -cd 'a-z0-9' | $BB cut -c1-4)
 
     # Base64: only +, /, = and = need re-encoding
@@ -4569,6 +4575,12 @@ if qs_has "action=portal_audio_clear"; then
             | head -1
     }
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
+    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
+    if [ -n "$SLOT" ]; then
+        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
+        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
+        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
+    fi
     case "$SLOT" in bg_music|coin_sound|insert_bg_music) ;; *) err_json "bad_slot" ;; esac
     rm -f "/lmepisowifi/hotspot/audio/${SLOT}".* 2>/dev/null
     ok_json "{\"ok\":true}"
@@ -4610,6 +4622,12 @@ if qs_has "action=sound_select"; then
             | head -1
     }
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
+    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
+    if [ -n "$SLOT" ]; then
+        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
+        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
+        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
+    fi
     SID=$(fget sound_id | $BB tr -cd 'a-z0-9_-' | $BB cut -c1-48)
     case "$SLOT" in bg_music|coin_sound|insert_bg_music) ;; *) err_json "bad_slot" ;; esac
     [ -n "$SID" ] || err_json "bad_id"

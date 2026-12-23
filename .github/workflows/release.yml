@@ -16,6 +16,8 @@ name: release
 # and publishes the GitHub Release. Mirrors release.sh.
 # Modified: module versions in modules.txt only advance when that module's
 # files changed since its last published version (base still tracks the tag).
+# two tags pushed quickly: one after the other
+concurrency: release
 on:
   push:
     tags: ["v*"]
@@ -254,7 +256,8 @@ jobs:
             "$VER" \
             "$HS_VER" "$([ "$HS_CHANGED" = 1 ] || echo ' (unchanged)')" \
             "$TS_VER" "$([ "$TS_CHANGED" = 1 ] || echo ' (unchanged)')")
-          gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES"
+          # (a second run of a release that failed later finds it there)
+          gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES" || gh release upload "v$VER" "${ASSETS[@]}" --clobber
 
           # --- Step 2: re-download from the actual release URL and hash THAT ---
           # Hashing what GitHub actually serves (not the local file) guarantees
@@ -319,7 +322,13 @@ jobs:
           sh sounds_manifest.sh
           git add -f manifest.txt modules.txt sounds.txt hotspot/firmware/coin_nodemcu.bin "$TAR" "$DEFTAR"
           git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER)" || echo "nothing to commit"
-          git push origin HEAD:main
+          # A commit that arrived on main while this ran: the push was refused, the release existed, and no router heard of it.
+          for n in 1 2 3 4 5; do
+            git push origin HEAD:main && break
+            [ "$n" = 5 ] && exit 1
+            git pull --rebase -X theirs origin main || { git rebase --abort || true; exit 1; }
+            sleep 3
+          done
 
           
       - name: Purge jsDelivr cache

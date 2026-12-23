@@ -383,6 +383,13 @@ restore_assets() {
     fi
     [ -d "$_a" ] || return 0
     [ -d "$_a/img" ]   && { mkdir -p "$ROOT/hotspot/img";   cp -a "$_a/img/"* "$ROOT/hotspot/img/" 2>/dev/null; }
+    # The bundle's default of a slot goes first: beside an uploaded coin_sound.ogg the shipped coin_sound.mp3 was played.
+    if [ -d "$_a/audio" ]; then
+        for f in "$_a"/audio/*; do [ -e "$f" ] || continue; f=${f##*/}; rm -f "${ROOT:?}/hotspot/audio/${f%.*}".* 2>/dev/null; done
+    fi
+    if [ -f "$ROOT/hotspot_data/.audio_cleared" ]; then
+        while read -r f; do case "$f" in ''|*[!a-z_]*) ;; *) rm -f "${ROOT:?}/hotspot/audio/${f:?}".* 2>/dev/null ;; esac; done < "$ROOT/hotspot_data/.audio_cleared"
+    fi
     [ -d "$_a/audio" ] && { mkdir -p "$ROOT/hotspot/audio"; cp -a "$_a/audio/"* "$ROOT/hotspot/audio/" 2>/dev/null; }
     sync
 }

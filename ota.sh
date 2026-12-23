@@ -110,7 +110,7 @@ COMPONENTS="hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env startup
 # static-IP Access Point or Extender (sh/br0static.sh re-applies it at boot).
 # Device-owned, never shipped in the repo, so without this line the next OTA
 # would silently drop the route and the device would lose internet access.
-PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi"
+PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/merged_ssid.json www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi"
 
 # ---- config ----------------------------------------------------------------
 OTA_REPO=""
@@ -518,15 +518,82 @@ wait_for_coins() {
     log "coin slot still busy after ${_wc_i}s — going on"
 }
 
-# ---- apply -----------------------------------------------------------------
-do_apply() {
-    _want="$1"   # optional explicit version; default = manifest latest
-
-    # single-instance lock
+# ---- one run at a time ------------------------------------------------------
+take_lock() {
     if ! ( set -C; : > "$LOCK" ) 2>/dev/null; then
         log "another OTA run is in progress — aborting"; return 1
     fi
     trap 'rm -f "$LOCK"' EXIT
+}
+# A portal sound that the admin removed stays removed, although the bundle ships a default for the slot (hotspot.cgi keeps the list)
+_drop_cleared_audio() {   # AUDIO_DIR
+    [ -f "$ROOT/hotspot_data/.audio_cleared" ] || return 0
+    while read -r _dca; do
+        case "$_dca" in ''|*[!a-z_]*) ;; *) rm -f "${1:?}/${_dca:?}".* 2>/dev/null ;; esac
+    done < "$ROOT/hotspot_data/.audio_cleared"
+}
+# _carry_custom WWW2 HOTSPOT DEST — the operator's own files out of these two folders into DEST/www2 and DEST/hotspot. 1 = a copy failed (flash full)
+_carry_custom() {
+    for rel in $PRESERVE; do
+        case "$rel" in www2/*) _cc_s="$1/${rel#www2/}" ;; *) _cc_s="$2/${rel#hotspot/}" ;; esac
+        if [ -e "$_cc_s" ]; then
+            mkdir -p "$3/$(dirname "$rel")"
+            # Audio needs slot-aware copying: the bundle ships coin_sound.mp3 and
+            # insert_bg_music.mp3 as defaults. A plain cp -a merge leaves the
+            # bundle's .mp3 alongside a user-uploaded .ogg, and portal_config.sh
+            # checks mp3 first — so the user's custom audio is silently ignored.
+            # Fix: for each audio file the user has, remove any same-slot file
+            # (regardless of extension) that the bundle already placed in the stage
+            # before copying, so only the user's version survives.
+            if [ "$rel" = "hotspot/audio" ]; then
+                mkdir -p "$3/hotspot/audio"
+                for _af in "$_cc_s"/*; do
+                    [ -e "$_af" ] || continue
+                    _abase=$(basename "$_af")
+                    _aslot="${_abase%.*}"
+                    rm -f "${3:?}/hotspot/audio/${_aslot}".* 2>/dev/null
+                    cp -a "$_af" "$3/hotspot/audio/" 2>/dev/null || return 1
+                    log "  preserving audio $_abase"
+                done
+                _drop_cleared_audio "$3/hotspot/audio"
+            else
+                cp -a "$_cc_s" "$3/$(dirname "$rel")/" 2>/dev/null || return 1
+            fi
+        fi
+    done
+    # Portal carousel images (promo1..5.<ext>) and the portal logo
+    # (portal_logo.<ext>) can be any of jpg/jpeg/png/ico/gif/webp (see
+    # hotspot.cgi action=portal_upload), so preserve them by glob rather
+    # than by fixed filename — a fixed "promo1.jpg" entry misses a
+    # "promo1.png" upload entirely and it gets replaced by whatever (or
+    # nothing) the new release ships in hotspot/img/.
+    # favicon.ico is the default PORTAL_LOGO target; include it explicitly
+    # so a user-customised favicon survives the hotspot component swap.
+    if [ -d "$2/img" ]; then
+        mkdir -p "$3/hotspot/img"
+        for f in "$2"/img/promo[1-5].* "$2"/img/portal_logo.* "$2/img/favicon.ico"; do
+            [ -e "$f" ] || continue
+            cp -a "$f" "$3/hotspot/img/" 2>/dev/null || return 1
+            log "  preserving portal image $(basename "$f")"
+        done
+    fi
+    return 0
+}
+# What self_heal would find in this backup has been carried over: it must not bring a setting back that the admin removes later (see there)
+_heal_mark_seen() {
+    for _HMS in LAN_SPEEDS REBOOT_SCHED WAN_REPURPOSE; do
+        awk -v beg="# --- BEGIN_${_HMS} ---" -v end="# --- END_${_HMS} ---" '$0==beg { insec=1; next } $0==end { insec=0; next } insec { print }' \
+            "$ROOT/www2$BAK_SUFFIX/sh/startup.sh" > "/tmp/ota_hms.$$" 2>/dev/null
+        [ -s "/tmp/ota_hms.$$" ] && sha256sum "/tmp/ota_hms.$$" | awk '{ printf "%s", $1 }' > "$ROOT/.ota_heal_seen_${_HMS}"
+        rm -f "/tmp/ota_hms.$$"
+    done
+}
+
+# ---- apply -----------------------------------------------------------------
+do_apply() {
+    _want="$1"   # optional explicit version; default = manifest latest
+
+    take_lock || return 1
 
     : > "$LOG"
     set_status "checking"
@@ -567,6 +634,8 @@ do_apply() {
         log "downloading via jsDelivr mirror"
         if fetch "$_murl" "$DL/bundle.tar.gz"; then
             _dl_ok=0
+            # an error page or an old copy that came with "200 OK": ask GitHub itself
+            [ "$(sha256sum "$DL/bundle.tar.gz" 2>/dev/null | awk '{print $1}')" = "$_sum" ] || { _dl_ok=1; log "the mirror's file is not the right one — falling back to $_url"; }
         else
             log "mirror download failed — falling back to $_url"
         fi
@@ -601,46 +670,9 @@ do_apply() {
 
     # Carry user-customised files (inside replaced components) into the stage.
     log "preserving local customisations"
-    for rel in $PRESERVE; do
-        if [ -e "$ROOT/$rel" ]; then
-            mkdir -p "$STAGE/$(dirname "$rel")"
-            # Audio needs slot-aware copying: the bundle ships coin_sound.mp3 and
-            # insert_bg_music.mp3 as defaults. A plain cp -a merge leaves the
-            # bundle's .mp3 alongside a user-uploaded .ogg, and portal_config.sh
-            # checks mp3 first — so the user's custom audio is silently ignored.
-            # Fix: for each audio file the user has, remove any same-slot file
-            # (regardless of extension) that the bundle already placed in the stage
-            # before copying, so only the user's version survives.
-            if [ "$rel" = "hotspot/audio" ]; then
-                mkdir -p "$STAGE/hotspot/audio"
-                for _af in "$ROOT/hotspot/audio"/*; do
-                    [ -e "$_af" ] || continue
-                    _abase=$(basename "$_af")
-                    _aslot="${_abase%.*}"
-                    rm -f "$STAGE/hotspot/audio/${_aslot}".* 2>/dev/null
-                    cp -a "$_af" "$STAGE/hotspot/audio/" 2>/dev/null
-                    log "  preserving audio $_abase"
-                done
-            else
-                cp -a "$ROOT/$rel" "$STAGE/$(dirname "$rel")/" 2>/dev/null
-            fi
-        fi
-    done
-    # Portal carousel images (promo1..5.<ext>) and the portal logo
-    # (portal_logo.<ext>) can be any of jpg/jpeg/png/ico/gif/webp (see
-    # hotspot.cgi action=portal_upload), so preserve them by glob rather
-    # than by fixed filename — a fixed "promo1.jpg" entry misses a
-    # "promo1.png" upload entirely and it gets replaced by whatever (or
-    # nothing) the new release ships in hotspot/img/.
-    # favicon.ico is the default PORTAL_LOGO target; include it explicitly
-    # so a user-customised favicon survives the hotspot component swap.
-    if [ -d "$ROOT/hotspot/img" ]; then
-        mkdir -p "$STAGE/hotspot/img"
-        for f in "$ROOT"/hotspot/img/promo[1-5].* "$ROOT"/hotspot/img/portal_logo.* "$ROOT/hotspot/img/favicon.ico"; do
-            [ -e "$f" ] || continue
-            cp -a "$f" "$STAGE/hotspot/img/" 2>/dev/null
-            log "  preserving portal image $(basename "$f")"
-        done
+    if ! _carry_custom "$ROOT/www2" "$ROOT/hotspot" "$STAGE"; then
+        set_status "failed"; log "ERROR: the settings and uploads could not be copied (flash full?) — nothing was changed"
+        notify "OTA: $_lat not installed: not enough free flash to keep your uploads"; rm -rf "${STAGE:?}"; return 1
     fi
 
     wait_for_coins
@@ -649,6 +681,11 @@ do_apply() {
     # Data-based rates: save running data customers' balances before the old code is replaced (R3). Takes effect from the
     # second data-aware update on, because the ota.sh that runs this apply is the one already installed (spec 7.1 note 4).
     _ota_data_run flush
+    # Into the new file before the swap: after it, a power cut left the settings of this file (WAN, reboot times, Tailscale, bot) empty.
+    merge_startup_markers "$ROOT/www2/sh/startup.sh" "$STAGE/www2/sh/startup.sh"
+    # The new files were written seconds ago and are still in RAM only; the renames below reach the flash before them. A power cut then left files with
+    # the right names and nothing in them.
+    sync
     set_status "applying"; log "swapping components"
     # clear any stale backups from a previous run
     for c in $COMPONENTS; do rm -rf "$ROOT/$c$BAK_SUFFIX"; done
@@ -670,7 +707,7 @@ do_apply() {
 
     # Restore runtime-persisted WAN-repurpose/reboot-sched/LAN-speed settings
     # into the freshly-swapped www2/sh/startup.sh (see function comment).
-    case "$_swapped" in *www2*) merge_startup_markers; fix_bot_boot_line ;; esac
+    case "$_swapped" in *www2*) _heal_mark_seen; fix_bot_boot_line ;; esac
 
     # Re-assert module install/uninstall state after the swap: the base bundle
     # always ships the hotspot files, so a device that had the hotspot module
@@ -683,6 +720,7 @@ do_apply() {
     # (back up the old VERSION so a failed health check can restore it)
     cp -a "$VERSION_FILE" "$ROOT/VERSION$BAK_SUFFIX" 2>/dev/null
     printf '%s\n' "$_lat" > "$VERSION_FILE"
+    sync
 
     # ---- restart services ----
     set_status "restarting"; log "restarting services"
@@ -744,6 +782,8 @@ do_apply() {
     _do_rollback_set "$_swapped"
     [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && mv "$ROOT/VERSION$BAK_SUFFIX" "$VERSION_FILE"
     restart_services
+    printf '%s\n' "$_lat" > "$ROOT/.ota_skip"     # the scheduled update leaves this version alone
+    sync
     set_status "rolledback"; log "rolled back after failed health check"
     notify "OTA: $_lat unhealthy — rolled back"
     return 1
@@ -784,6 +824,12 @@ do_apply() {
 # do_apply, so a device nobody can walk up to heals itself within one
 # cron tick of receiving this fix, with no further release required.
 self_heal() {
+    # Unified SSID was missing in PRESERVE until now: the update that brings this script reset it to the shipped setting. Once.
+    if [ ! -f "$ROOT/.ota_heal_merged" ]; then
+        [ -f "$ROOT/www2$BAK_SUFFIX/data/merged_ssid.json" ] && cp -a "$ROOT/www2$BAK_SUFFIX/data/merged_ssid.json" "$ROOT/www2/data/merged_ssid.json" 2>/dev/null \
+            && log "self-heal: kept the Unified SSID setting"
+        : > "$ROOT/.ota_heal_merged"
+    fi
     _SH_OLD_S="$ROOT/www2$BAK_SUFFIX/sh/startup.sh"
     _SH_NEW_S="$ROOT/www2/sh/startup.sh"
     if [ -f "$_SH_OLD_S" ] && [ -f "$_SH_NEW_S" ]; then
@@ -953,6 +999,7 @@ self_heal() {
             _SH_AUD_SLOT="${_SH_AUD_BASE%.*}"
             # Check whether any live file for this slot (any extension) exists
             _SH_AUD_LIVE=0
+            grep -qx "$_SH_AUD_SLOT" "$ROOT/hotspot_data/.audio_cleared" 2>/dev/null && continue      # removed by the admin
             for _l in "$ROOT/hotspot/audio/${_SH_AUD_SLOT}".*; do
                 [ -e "$_l" ] && _SH_AUD_LIVE=1 && break
             done
@@ -1124,8 +1171,8 @@ __COIN_REPLAY_EOF__
 }
 
 merge_startup_markers() {
-    _MSM_OLD="$ROOT/www2$BAK_SUFFIX/sh/startup.sh"
-    _MSM_NEW="$ROOT/www2/sh/startup.sh"
+    _MSM_OLD="${1:-$ROOT/www2$BAK_SUFFIX/sh/startup.sh}"
+    _MSM_NEW="${2:-$ROOT/www2/sh/startup.sh}"
     [ -f "$_MSM_OLD" ] && [ -f "$_MSM_NEW" ] || return 0
 
     # Markers whose content is regenerated boilerplate — rebuilt from MIB or
@@ -1287,20 +1334,38 @@ _do_rollback_set() {
 
 # manual rollback entrypoint: restore whatever .ota_old backups still exist
 do_rollback() {
+    # One at a time: of two rollbacks (the button pressed again while the first one waited for a customer), one restored a part and the other deleted it.
+    take_lock || return 1
     : > "$LOG"; log "manual rollback requested"
+    _rb_from=$(now_ver)
     wait_for_coins; set_status "restarting"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
-    _any=""
+    _any=""; RB=".ota_rb"
     for c in $COMPONENTS; do
-        if [ -e "$ROOT/$c$BAK_SUFFIX" ]; then
-            rm -rf "$ROOT/$c"; mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"
+        [ -e "$ROOT/$c$BAK_SUFFIX" ] || continue
+        # aside first, deleted at the end: a power cut finds one of the two in place, not neither
+        rm -rf "${ROOT:?}/${c:?}${RB:?}"
+        [ -e "$ROOT/$c" ] && mv "$ROOT/$c" "$ROOT/$c$RB"
+        if mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"; then
             _any="$_any $c"; log "  restored $c"
+        else
+            [ -e "$ROOT/$c$RB" ] && mv "$ROOT/$c$RB" "$ROOT/$c"; log "  ERROR restoring $c — kept the current one"
         fi
     done
     if [ -z "$_any" ]; then set_status "failed"; log "no backup to roll back to"; return 1; fi
+    # The settings and uploads of today, not those of the day of the update
+    if [ -d "$ROOT/www2$RB" ]; then
+        _rb_h="$ROOT/hotspot$RB"; [ -d "$_rb_h" ] || _rb_h=/nonexistent
+        _carry_custom "$ROOT/www2$RB" "$_rb_h" "$ROOT" || log "  some uploads could not be copied (flash full?)"
+        merge_startup_markers "$ROOT/www2$RB/sh/startup.sh" "$ROOT/www2/sh/startup.sh"
+    fi
     [ -f "$ROOT/VERSION.ota_old" ] && mv "$ROOT/VERSION.ota_old" "$VERSION_FILE"
+    # the scheduled update installed the same version again within hours
+    [ "$_rb_from" = "$(now_ver)" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"
+    sync
+    for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${RB:?}"; done
     restart_services
-    set_status "success"; log "rollback complete — now on $(now_ver)"
+    set_status "success"; log "rollback complete — now on $(now_ver). $_rb_from is not installed again by the scheduled update"
     return 0
 }
 
@@ -1385,7 +1450,10 @@ do_cron() {
 
     if echo "$_json" | grep -q '"update_available":true'; then
         _lat=$(printf '%s' "$_json" | sed -n 's/.*"latest":"\([^"]*\)".*/\1/p')
-        if [ "$OTA_AUTO" = "1" ]; then
+        if [ "$OTA_AUTO" = "1" ] && [ "$(cat "$ROOT/.ota_skip" 2>/dev/null)" = "$_lat" ]; then
+            log "cron: $_lat was rolled back here — not installed again by itself (Software Update does)"
+            [ -x "$ROOT/module_ctl.sh" ] && "$ROOT/module_ctl.sh" auto_update >> "$LOG" 2>&1
+        elif [ "$OTA_AUTO" = "1" ]; then
             log "cron: auto-updating to $_lat"
             do_apply "$_lat"
             # sync_nodemcu and module_ctl.sh auto_update are already called
@@ -1551,6 +1619,11 @@ _nodemcu_push_one() {
         return 0
     fi
 
+    # a unit that was flashed with a newer one over USB keeps it
+    if ver_gt "$_ph_running" "$_ph_nver"; then
+        log "nodemcu $_ph_label: running $_ph_running, newer than the release's $_ph_nver — left alone"
+        return 0
+    fi
     if [ "$_ph_running" = "$_ph_nver" ]; then
         log "nodemcu $_ph_label: already on $_ph_running — no flash needed"
         return 0
@@ -1642,7 +1715,7 @@ sync_nodemcu() {
 # ---- dispatch ----
 case "$1" in
     check)    do_check ;;
-    apply)    do_apply "$2" ;;
+    apply)    rm -f "$ROOT/.ota_skip"; do_apply "$2" ;;
     rollback) do_rollback ;;
     cron)     do_cron ;;
     # Internal only: do_apply() relaunches a freshly-swapped ota.sh under this

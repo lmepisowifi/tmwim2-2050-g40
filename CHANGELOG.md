@@ -114,6 +114,16 @@
 - **Putting a repeater back into the LAN beside the other band's repeater is refused** (Interfaces > DHCP Client). It made a loop.
 - **Spanning Tree and a LAN port used as a WAN exclude each other.** Spanning Tree switches such a port off.
 - **Changing the LAN IP address keeps the fixed gateway** of an Access Point or Extender setup. The router had no internet until a restart.
+- **Updates: a power cut can no longer lose settings, and a rollback keeps today's settings.** Found in a second audit:
+  - The WAN, scheduled reboot, Tailscale and Telegram start lines go into the new files before the exchange, and everything is written to flash first. A power cut at that moment used to leave them empty.
+  - *Roll back* keeps the settings, sounds and pictures you changed since the update. It used to bring back those of the day of the update. Pressing the button twice no longer loses files.
+  - A version that was rolled back is not installed again by the scheduled update. *Software Update* still installs it when you ask for it.
+  - *Unified SSID* was reset to the shipped setting by every update. It is kept now, and the setting from before this update is brought back once.
+  - A portal sound that you removed stays removed after an update.
+  - If there is no room on the flash for your uploads, the update stops before it changes anything.
+  - A NodeMCU that already runs a newer version is left alone, not taken back to an older one.
+  - If a download mirror sends the wrong file, the router asks GitHub itself.
+  - A scheduled reboot waits for a running update (at most 10 minutes).
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
