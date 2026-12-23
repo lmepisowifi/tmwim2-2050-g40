@@ -1,0 +1,48 @@
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+
+name: ont-bundle
+# Makes the installer that runs on the ONT itself, with the TMWI of the newest release in it, and adds it to that release as
+# lme-ont-M2-2050-G40.tar.gz. Runs by itself after every release; "Run workflow" on the Actions page does it again for the newest
+# release (for example after the installer on the website changed). It is separate from release.yml on purpose: when this
+# fails, the release and the updates of the routers are not affected.
+# The newest one is always at https://github.com/lmepisowifi/tmwim2-2050-g40/releases/latest/download/lme-ont-M2-2050-G40.tar.gz
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write   # needed to add a file to the release
+concurrency: ont-bundle
+jobs:
+  bundle:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main   # manifest.txt as the release has just written it
+      - name: Build the bundle and add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODEL: M2-2050-G40
+          KIT_URL: https://lmepisowifi.github.io/installer/lme-ont.tar.gz
+        run: |
+          set -euo pipefail
+          VER=$(sed -n 's/^version=//p' manifest.txt)
+          SHA=$(sed -n 's/^default_sha256=//p' manifest.txt)
+          mkdir -p "$RUNNER_TEMP/b"; cd "$RUNNER_TEMP/b"
+          gh release download "v$VER" -R "$GITHUB_REPOSITORY" -p lmepisowifi-default.tar.gz
+          curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o kit.tar.gz "$KIT_URL"
+          bash "$GITHUB_WORKSPACE/.github/ont-bundle.sh" kit.tar.gz "$MODEL" lmepisowifi-default.tar.gz "$SHA" "$VER" "lme-ont-$MODEL.tar.gz"
+          gh release upload "v$VER" "lme-ont-$MODEL.tar.gz" -R "$GITHUB_REPOSITORY" --clobber
