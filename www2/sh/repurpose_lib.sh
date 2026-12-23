@@ -206,7 +206,7 @@ rp_registry_remove() {
 # has the block's END marker; an awk crash / truncated write leaves it alone.
 rp_startup_write_block() {
     [ -f "$RP_STARTUP_SH" ] || return 0
-    _rpw_t="/tmp/startup_sh_repurpose_$$.tmp"
+    _rpw_t="$RP_STARTUP_SH.$$"      # beside it: a move from /tmp is a copy, and a power cut in it left half a start file
     busybox awk -v contentfile="$1" '
         /^# --- BEGIN_WAN_REPURPOSE ---/ {
             print; inblk = 1
@@ -218,7 +218,7 @@ rp_startup_write_block() {
         inblk { next }
         { print }' "$RP_STARTUP_SH" > "$_rpw_t"
     if [ -s "$_rpw_t" ] && busybox grep -q '^# --- END_WAN_REPURPOSE ---' "$_rpw_t"; then
-        busybox mv "$_rpw_t" "$RP_STARTUP_SH" && busybox chmod 755 "$RP_STARTUP_SH"
+        busybox chmod 755 "$_rpw_t" && sync && busybox mv "$_rpw_t" "$RP_STARTUP_SH"
     fi
     rm -f "$_rpw_t"
 }
@@ -253,12 +253,12 @@ rp_startup_regen() {
 # regenerating from it would drop the ones that have not registered yet.
 rp_startup_heal() {
     [ -f "$RP_STARTUP_SH" ] || return 0
-    _rph_t="/tmp/startup_sh_repurpose_heal_$$.tmp"
+    _rph_t="$RP_STARTUP_SH.$$"
     rp_lock
     busybox awk -v sh="$RP_REPURPOSE_SH" "$RP_TOK_AWK $RP_HEAL_BODY" \
         "$RP_STARTUP_SH" > "$_rph_t"
     if [ -s "$_rph_t" ] && busybox grep -q '^# --- END_WAN_REPURPOSE ---' "$_rph_t"; then
-        busybox mv "$_rph_t" "$RP_STARTUP_SH" && busybox chmod 755 "$RP_STARTUP_SH"
+        busybox chmod 755 "$_rph_t" && sync && busybox mv "$_rph_t" "$RP_STARTUP_SH"
     fi
     rm -f "$_rph_t"
     rp_unlock

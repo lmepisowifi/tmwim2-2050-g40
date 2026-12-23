@@ -50,6 +50,27 @@ FORM_PASS=$(echo "$POST_DATA" | busybox sed -n 's/.*password=\([^&]*\).*/\1/p')
 FORM_USER=$(busybox httpd -d "$FORM_USER" | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 FORM_PASS=$(busybox httpd -d "$FORM_PASS" | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
+# 2b. One password at a time. A hundred sent at the same moment were all compared before the first one was counted, so "5 attempts" was no limit.
+_LL=/tmp/login.lock; _LI=0
+while ! mkdir "$_LL" 2>/dev/null; do
+    _LI=$((_LI + 1))
+    if [ $((_LI % 10)) -eq 0 ]; then
+        _LP=$(cat "$_LL/pid" 2>/dev/null)
+        { [ -n "$_LP" ] && kill -0 "$_LP" 2>/dev/null; } || { rm -f "$_LL/pid"; rmdir "$_LL" 2>/dev/null; }
+    fi
+    if [ "$_LI" -gt 150 ]; then
+        printf "Status: 302 Found\r\nLocation: /login.html?error=1\r\n\r\n"; exit 0
+    fi
+    busybox sleep 0.1 2>/dev/null || sleep 1
+done
+echo $$ > "$_LL/pid"
+trap 'rm -f "$_LL/pid"; rmdir "$_LL" 2>/dev/null' EXIT
+_LOCK_RES=$(lockout_status)
+case "$_LOCK_RES" in
+    locked*)
+        printf "Status: 302 Found\r\nLocation: /login.html?locked=1&secs=%s\r\n\r\n" "${_LOCK_RES#* }"; exit 0 ;;
+esac
+
 # 3. Get real credentials from MIB
 REAL_USER=$(mib get SUSER_NAME | grep "^SUSER_NAME[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 REAL_PASS=$(mib get SUSER_PASSWORD | grep "^SUSER_PASSWORD[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')

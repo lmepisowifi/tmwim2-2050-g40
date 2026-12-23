@@ -190,7 +190,8 @@ if echo "$QS" | $BB grep -q "action=upload"; then
     # Config_Information_File_* root element. Reject anything else before
     # it gets anywhere near overwriting a file the bootloader parses -
     # a malformed config here can strand the device on next boot.
-    if ! $BB head -c 4096 "$TMP" | $BB grep -q "Config_Information_File"; then
+    # And the end of it: an upload that was cut off starts the same way.
+    if ! $BB head -c 4096 "$TMP" | $BB grep -q "Config_Information_File" || ! $BB tail -c 256 "$TMP" | $BB grep -q "</Config_Information_File"; then
         rm -f "$TMP"
         err_json "not_a_mib_config"
     fi

@@ -168,6 +168,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         mib set "ACC_TBL.0.${FORM_SVC}" "$FORM_LVL"
         mib commit
+        [ -d /sys/class/net/br1 ] && ipacl_hotspot br1       # reads the level that was just stored
 
         if [ "$FORM_SVC" = "ssh" ]; then
             if dropbear_running; then DBR=true; else DBR=false; fi
@@ -211,7 +212,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
 
         case "$FORM_PORT" in
-            ''|*[!0-9]*)
+            ''|*[!0-9]*|0*)
                 printf "Status: 400 Bad Request\r\nContent-Type: text/plain\r\n\r\n"
                 printf "Invalid port"
                 exit 0
@@ -234,6 +235,16 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 exit 0
             fi
         done
+
+        # and with the ports of the hotspot, this page, DNS and TR-069: SSH did not start, or took the port from the portal at the next start
+        _PP=$(busybox sed -n 's/^PORTAL_PORT="\{0,1\}\([0-9]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | busybox tail -n 1)
+        _CW=$(mib_field CWMP_CONREQ_PORT); case "$_CW" in ''|0) _CW=7547 ;; esac
+        case "$((FORM_PORT + 0))" in
+            80|53|8080|"$_PP"|"$_CW")
+                printf "Status: 400 Bad Request\r\nContent-Type: text/plain\r\n\r\n"
+                printf "Port %s is already used by the router" "$FORM_PORT"
+                exit 0 ;;
+        esac
 
         mib set "ACC_TBL.0.ssh_port" "$FORM_PORT"
         mib commit

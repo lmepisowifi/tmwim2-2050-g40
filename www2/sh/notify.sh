@@ -156,9 +156,15 @@ send_telegram() {
     [ -n "$TG_BOT_TOKEN" ] && [ -n "$TG_CHAT_ID" ] || return 1
     URL="https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage"
     ENC=$(urlenc "$MSG")
-    "$WGET" -q -T "$TIMEOUT" $TLS_OPT -O /dev/null \
+    SEND_ERR=$("$WGET" -nv -T "$TIMEOUT" $TLS_OPT -O /dev/null \
         --post-data="chat_id=${TG_CHAT_ID}&text=${ENC}" \
-        "$URL" 2>/dev/null
+        "$URL" 2>&1)
+}
+# The last send was refused for good (wrong chat, message not allowed, webhook deleted): sending it again every minute will not change that.
+# Not 401 (the token is being replaced), 408 and 429 (later).
+_send_refused() {
+    case "$SEND_ERR" in *"ERROR 400"*|*"ERROR 403"*|*"ERROR 404"*|*"ERROR 413"*) return 0 ;; esac
+    return 1
 }
 
 send_discord() {
@@ -170,10 +176,10 @@ send_discord() {
     DSCMSG=$(printf '%s' "$MSG")
     ESC=$(jsonenc "$DSCMSG")
     PAYLOAD="{\"content\":\"${ESC}\"}"
-    "$WGET" -q -T "$TIMEOUT" $TLS_OPT -O /dev/null \
+    SEND_ERR=$("$WGET" -nv -T "$TIMEOUT" $TLS_OPT -O /dev/null \
         --header="Content-Type: application/json" \
         --post-data="$PAYLOAD" \
-        "$DISCORD_WEBHOOK" 2>/dev/null
+        "$DISCORD_WEBHOOK" 2>&1)
 }
 
 # ── Which provider(s) fire for this send? ─────────────────────────────────
@@ -218,6 +224,10 @@ _enqueue() {
     local ts suffix
     ts=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null || bb date +%s)
     suffix=""; [ -n "$provider" ] && suffix=".$provider"
+    # a week without internet must not fill the flash: the oldest go
+    while [ "$(ls "$QUEUE_DIR" 2>/dev/null | bb grep -c .)" -ge 200 ]; do
+        _qold=$(ls -tr "$QUEUE_DIR" 2>/dev/null | bb head -n 1); [ -n "$_qold" ] && rm -f "${QUEUE_DIR:?}/$_qold" || break
+    done
     printf '%s' "$MSG" > "${QUEUE_DIR}/${ts}_$$${suffix}"
 }
 
@@ -1040,7 +1050,10 @@ _bot_launch() {
 _bot_alive() { [ -s /tmp/telegram_bot.pid ] && kill -0 "$(cat /tmp/telegram_bot.pid 2>/dev/null)" 2>/dev/null; }
 
 run_bot() {
-    local BOT_OFFSET=0
+    local BOT_OFFSET=0 OFF_FILE=/lmepisowifi/hotspot_data/.telegram_offset
+    # /reboot leaves the number of the next message here. Without it Telegram sent the same /reboot again after the restart, without end when the reply
+    # had taken longer than the restart.
+    if [ -f "$OFF_FILE" ]; then read -r BOT_OFFSET < "$OFF_FILE"; case "$BOT_OFFSET" in ''|*[!0-9]*) BOT_OFFSET=0 ;; esac; fi
     # R4 (spec 7.8 item 3, A-38): record which code this bot process loaded. lmehspt.sh compares this file with the checksum of the same three files at
     # its start and restarts a bot that was started before an update. Written here, so a bot started by any launcher is covered.
     _bot_code_sum > /tmp/telegram_bot.sum
@@ -1156,11 +1169,12 @@ EOF
             "$BOT_API_URL/getUpdates?offset=$BOT_OFFSET&limit=1&timeout=30" 2>/dev/null)
 
         # The usual answer, after 30 s without a message
-        [ "$UPDATE" = '{"ok":true,"result":[]}' ] && { sleep 2; continue; }
+        [ "$UPDATE" = '{"ok":true,"result":[]}' ] && { [ ! -f "$OFF_FILE" ] || rm -f "$OFF_FILE"; sleep 2; continue; }
 
         FLAT=$(json_flatten "$UPDATE")
         OK=$(json_pick "$FLAT" "ok")
         if [ "$OK" = "true" ]; then
+            [ ! -f "$OFF_FILE" ] || rm -f "$OFF_FILE"
 
             UPDATE_ID=$(json_pick "$FLAT" "result/0/update_id")
 
@@ -1216,7 +1230,7 @@ EOF
                         _bot_send_reply "$CHAT_ID" "$RESPONSE" "$RESPONSE_MODE"
 
                         # Execute delayed commands (set by the handler) after sending
-                        [ "$POST_ACTION" = "reboot" ] && { [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot; }
+                        [ "$POST_ACTION" = "reboot" ] && { echo "$((UPDATE_ID + 1))" > "$OFF_FILE"; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot; }
                         ;;
                     *)
                         # Reject unauthorized users
@@ -1297,6 +1311,14 @@ NOTIFY_TG_ENABLED=""; NOTIFY_DISCORD_ENABLED=""
 if [ "$MSG" = "--drain" ]; then
     [ "${NOTIFY_ENABLED:-0}" = "1" ] || exit 0
     [ -d "$QUEUE_DIR" ] || exit 0
+    # One at a time: with a long queue the next one started a minute later and sent the same messages again
+    if ! mkdir /tmp/notify_drain.lock 2>/dev/null; then
+        _dp=$(cat /tmp/notify_drain.lock/pid 2>/dev/null)
+        [ -n "$_dp" ] && bb grep -q notify "/proc/$_dp/cmdline" 2>/dev/null && exit 0
+        mkdir -p /tmp/notify_drain.lock
+    fi
+    echo $$ > /tmp/notify_drain.lock/pid
+    trap 'rm -f /tmp/notify_drain.lock/pid; rmdir /tmp/notify_drain.lock 2>/dev/null' EXIT
     _internet_up || exit 0
     for qf in "${QUEUE_DIR}"/*; do
         [ -f "$qf" ] || continue
@@ -1306,17 +1328,17 @@ if [ "$MSG" = "--drain" ]; then
             *.tg)
                 # Drop it if Telegram got switched off since this was queued
                 # rather than leave it stuck forever.
-                if _tg_should_send; then send_telegram && rm -f "$qf"; else rm -f "$qf"; fi
+                if _tg_should_send; then { send_telegram || _send_refused; } && rm -f "$qf"; else rm -f "$qf"; fi
                 ;;
             *.dc)
-                if _dc_should_send; then send_discord && rm -f "$qf"; else rm -f "$qf"; fi
+                if _dc_should_send; then { send_discord || _send_refused; } && rm -f "$qf"; else rm -f "$qf"; fi
                 ;;
             *)
                 # Legacy queued file from before dual-provider support (no
                 # provider suffix) — retry against whatever's configured now.
                 _tried=0; _ok=1
-                if _tg_should_send; then _tried=1; send_telegram || _ok=0; fi
-                if _dc_should_send; then _tried=1; send_discord || _ok=0; fi
+                if _tg_should_send; then _tried=1; send_telegram || _send_refused || _ok=0; fi
+                if _dc_should_send; then _tried=1; send_discord || _send_refused || _ok=0; fi
                 [ "$_tried" = "1" ] && [ "$_ok" = "1" ] && rm -f "$qf"
                 ;;
         esac
@@ -1363,6 +1385,8 @@ if [ "$FORCE" != "force" ] && [ -n "$DEDUP" ]; then
             case "$_LAST" in ''|*[!0-9]*) _LAST=0 ;; esac
             [ $(( _NOWU - _LAST )) -lt "$_WIN" ] && exit 0
         fi
+        # one small file per device and event: with phones that change their address every day they filled the RAM
+        [ "$(ls "$_DDIR" 2>/dev/null | bb grep -c .)" -lt 200 ] || rm -f /tmp/notify_dedup/*
         printf '%s' "$_NOWU" > "$_DFILE"
     fi
 fi
@@ -1379,10 +1403,10 @@ fi
 # Each queues independently on failure so a drain only retries the one(s)
 # that actually didn't go through.
 if _tg_should_send; then
-    send_telegram || { [ "$FORCE" != "force" ] && _enqueue tg; }
+    send_telegram || { [ "$FORCE" != "force" ] && ! _send_refused && _enqueue tg; }
 fi
 if _dc_should_send; then
-    send_discord || { [ "$FORCE" != "force" ] && _enqueue dc; }
+    send_discord || { [ "$FORCE" != "force" ] && ! _send_refused && _enqueue dc; }
 fi
 
 exit 0

@@ -1220,6 +1220,7 @@ cleanup_old_hotspot() {
         iptables -t filter -D FORWARD -i $HOTSPOT_BR -d "$_priv_net" -j DROP 2>/dev/null
     done
     teardown_hotspot_isolate
+    iptables -t filter -D INPUT -i $HOTSPOT_BR -j HOTSPOT_SVC 2>/dev/null
     iptables -t filter -D INPUT -i $HOTSPOT_BR -p tcp --dport $WWW2_PORT -j ACCEPT 2>/dev/null
     # Return hotspot-enslaved interfaces to br0 (the LAN bridge) BEFORE tearing
     # down the hotspot bridge. Without this, disabling the hotspot leaves the
@@ -1546,6 +1547,8 @@ setup_firewall() {
         iptables -t filter -D INPUT -i $HOTSPOT_BR -p tcp --dport $WWW2_PORT -j ACCEPT 2>/dev/null
         ;;
     esac
+    # Telnet, SSH and the like for customers (ipacl.sh)
+    [ -f /lmepisowifi/www2/sh/ipacl.sh ] && ( sh /lmepisowifi/www2/sh/ipacl.sh hotspot "$HOTSPOT_BR" >/dev/null 2>&1 </dev/null & )
     # ── Hotspot client isolation ────────────────────────────────────────────────
     apply_hotspot_isolate
     # ──────────────────────────────────────────────────────────────────────────
@@ -4052,6 +4055,7 @@ fi
         # LAN isolation hot-toggle: if LAN_ISOLATE changed since last tick, apply.
         _li_want="${LAN_ISOLATE:-1}"
         if [ "${_li_last:-unset}" != "$_li_want" ]; then
+            [ -z "$_li_last" ] || [ ! -f /lmepisowifi/www2/sh/ipacl.sh ] || ( sh /lmepisowifi/www2/sh/ipacl.sh hotspot "$HOTSPOT_BR" >/dev/null 2>&1 </dev/null & )
             _li_last="$_li_want"
             # Tear down first (clean slate regardless of new state)
             _old_lan=$(cat /tmp/hotspot_lan_isolate.mark 2>/dev/null)

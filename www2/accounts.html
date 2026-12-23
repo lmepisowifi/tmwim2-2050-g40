@@ -54,7 +54,7 @@
                     <div class="acc">
                         <div>
                             <label for="suser-name" class="form-label">Username</label>
-                            <input type="text" class="form-control" id="suser-name" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
+                            <input type="text" class="form-control" id="suser-name" maxlength="29" autocomplete="username" autocapitalize="none" spellcheck="false">
                             <div class="invalid-feedback" id="suser-name-err" style="display:none"></div>
                         </div>
                         <div>
@@ -64,16 +64,16 @@
                         </div>
                         <div>
                             <label for="suser-passwd" class="form-label">New password</label>
-                            <input type="password" class="form-control" id="suser-passwd" maxlength="32" autocomplete="new-password" placeholder="empty = keep">
+                            <input type="password" class="form-control" id="suser-passwd" maxlength="29" autocomplete="new-password" placeholder="empty = keep">
                             <div class="invalid-feedback" id="suser-passwd-err" style="display:none"></div>
                         </div>
                         <div>
                             <label for="suser-passwd2" class="form-label">Repeat new password</label>
-                            <input type="password" class="form-control" id="suser-passwd2" maxlength="32" autocomplete="new-password">
+                            <input type="password" class="form-control" id="suser-passwd2" maxlength="29" autocomplete="new-password">
                             <div class="invalid-feedback" id="suser-passwd2-err" style="display:none"></div>
                         </div>
                     </div>
-                    <div class="field-hint">Password: 4 to 32 characters, no spaces.</div>
+                    <div class="field-hint">Password: 4 to 29 characters, no spaces. Telnet and SSH take the new one after the next restart.</div>
                     <div class="acc-foot">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" id="show-pw" onchange="showPasswords(this.checked)">
@@ -147,7 +147,7 @@
 
     function validateUsername(val) {
         if (!val) return 'Username is required';
-        if (val.length > 32) return 'Must be 32 characters or fewer';
+        if (val.length > 29) return 'Must be 29 characters or fewer';
         if (!/^[A-Za-z0-9._-]+$/.test(val))
             return 'Only letters, digits, dot, underscore and hyphen allowed';
         return null;
@@ -155,7 +155,7 @@
 
     function validatePassword(val) {
         if (!val) return null; // blank = keep current
-        if (val.length < 4 || val.length > 32) return 'Must be 4\u201332 characters';
+        if (val.length < 4 || val.length > 29) return 'Must be 4\u201329 characters';
         if (/\s/.test(val)) return 'Spaces are not allowed';
         return null;
     }
@@ -223,7 +223,7 @@
                     setFormLocked(false);
                     ['suser-passwd', 'suser-passwd2', 'cur-passwd'].forEach(function(id) { document.getElementById(id).value = ''; });
                     document.getElementById('show-pw').checked = false; showPasswords(false);
-                    toastr['success']('Use the new login next time.', 'Saved');
+                    toastr['success']('Use the new login next time. Other browsers have to log in again.', 'Saved');
                 });
             } else if (res.status === 403) {
                 hideOverlay(function() {

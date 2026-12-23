@@ -186,7 +186,29 @@ apply_acc_rule() {
         esac
     fi
 
+    # the hotspot's customers too, when it is running
+    [ -z "$_IPACL_ALL" ] && [ -d /sys/class/net/br1 ] && ipacl_hotspot br1
     return 0
+}
+
+# ipacl_hotspot [BRIDGE] — the same services for the hotspot's customers. The rules above only know br0, so "Blocked (all)" was still open for everybody
+# on the hotspot's WiFi, and so was Telnet with LAN Isolation on. Closed for them: a service whose level leaves the LAN out, and with LAN Isolation all
+# of them. The portal (80) and this admin page (8080, with its own password) are not touched. Own chain, so it can be filled again at any time.
+ipacl_hotspot() {
+    _IH_BR="${1:-br1}"
+    _IH_ISO=$($BB sed -n 's/^LAN_ISOLATE="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' /tmp/coin_config.env 2>/dev/null | $BB tail -n 1)
+    [ -n "$_IH_ISO" ] || _IH_ISO=$($BB sed -n 's/^LAN_ISOLATE="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' /lmepisowifi/globals.env 2>/dev/null | $BB tail -n 1)
+    iptables -t filter -N HOTSPOT_SVC 2>/dev/null
+    iptables -t filter -F HOTSPOT_SVC 2>/dev/null || return 1
+    for _IH_S in telnet ftp tftp ssh snmp; do
+        _IH_PP=$(svc_proto_port "$_IH_S") || continue
+        case "${_IH_ISO:-1}" in
+            0|no|false) case "$(mib_field "ACC_TBL.0.$_IH_S")" in 2|3) continue ;; esac ;;
+        esac
+        iptables -t filter -A HOTSPOT_SVC -p "${_IH_PP%% *}" --dport "${_IH_PP#* }" -j DROP 2>/dev/null
+    done
+    iptables -t filter -D INPUT -i "$_IH_BR" -j HOTSPOT_SVC 2>/dev/null
+    iptables -t filter -I INPUT 1 -i "$_IH_BR" -j HOTSPOT_SVC
 }
 
 # apply_all — reapply iptables state (and, for ssh, the dropbear process
@@ -198,6 +220,7 @@ apply_acc_rule() {
 # stopped rather than silently running unmanaged. Called from
 # www2/sh/startup.sh at boot (rc35).
 apply_all() {
+    _IPACL_ALL=1
     for _IPACL_S in telnet ftp tftp web https ssh snmp; do
         _IPACL_V=$(mib_field "ACC_TBL.0.${_IPACL_S}")
         case "$_IPACL_V" in
@@ -206,11 +229,15 @@ apply_all() {
         esac
         apply_acc_rule "$_IPACL_S" "$_IPACL_V"
     done
+    _IPACL_ALL=""
+    [ -d /sys/class/net/br1 ] && ipacl_hotspot br1
+    return 0
 }
 
 # ── CLI dispatch (skipped when sourced with --lib) ────────────────────────
 if [ -z "$IPACL_LIB_ONLY" ]; then
     case "$1" in
         apply_all) apply_all ;;
+        hotspot) ipacl_hotspot "$2" ;;
     esac
 fi

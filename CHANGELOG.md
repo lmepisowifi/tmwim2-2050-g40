@@ -117,7 +117,7 @@
 - **Updates: a power cut can no longer lose settings, and a rollback keeps today's settings.** Found in a second audit:
   - The WAN, scheduled reboot, Tailscale and Telegram start lines go into the new files before the exchange, and everything is written to flash first. A power cut at that moment used to leave them empty.
   - *Roll back* keeps the settings, sounds and pictures you changed since the update. It used to bring back those of the day of the update. Pressing the button twice no longer loses files.
-  - A version that was rolled back is not installed again by the scheduled update. *Software Update* still installs it when you ask for it.
+  - A version that was rolled back is not installed again by the scheduled update. *Software Update* still installs it when you ask for it. (1.6.4 and older do not know this: turn *Automatic updates* off before you go back to one of them.)
   - *Unified SSID* was reset to the shipped setting by every update. It is kept now, and the setting from before this update is brought back once.
   - A portal sound that you removed stays removed after an update.
   - If there is no room on the flash for your uploads, the update stops before it changes anything.
@@ -133,6 +133,14 @@
   - A failed upload of a picture or sound keeps the old one.
   - A coin slot key with a `|` in it is refused. It was stored without it, and then did not match the NodeMCU's.
   - Numbers with a zero in front (`010`) are refused in the settings, and `/addtime 030` gives 30 minutes, not 24.
+- **Login, passwords and access: fixes from a second audit.**
+  - The limit of 5 wrong passwords also holds when many are sent at the same moment.
+  - **Customers of the hotspot can no longer reach Telnet, SSH, FTP, TFTP and SNMP of the router while *LAN Isolation* is on.** It is on by default. The rules only knew the home network, so even "Blocked (all)" was open from the hotspot's WiFi. This page (port 8080, with its password) can still be opened there.
+  - Admin name and password: at most 29 characters. The router cut longer ones, and the next login failed. What it stored is checked, and other browsers have to log in again after a change.
+  - A configuration file that was cut off during the upload is refused.
+  - The SSH port cannot be set to one the router uses itself (80, 53, 8080, TR-069).
+- **Telegram and Discord:** `/reboot` can no longer restart the router again and again. Alerts are not sent twice when many are waiting, one that is refused for good is dropped, and at most 200 wait.
+- **The start file is replaced in one step**, so a power cut while you save a WAN, LAN speed or reboot time cannot leave half of it.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
