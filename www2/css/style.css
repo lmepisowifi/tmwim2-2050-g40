@@ -776,8 +776,9 @@ input:-webkit-autofill:focus {
     gap: 12px;
 }
 
-/* The loading spinner: / - \ | as in a terminal. The four characters stand below each other in ::before and the box
-   shows one of them; every step moves on by one line. For all spinners of the admin pages. */
+/* The loading spinner: / — \ | as in a terminal (\2014 is an em dash: a hyphen is much shorter than the other three).
+   The four characters stand below each other in ::before and the box shows one of them; every step moves on by one line.
+   The lines are higher than the box, so that no part of the next character shows. For all spinners of the admin pages. */
 #overlay-spinner, .btn-spinner, .spin-sm, .qs-spin {
     display: inline-block;
     width: 1ch;
@@ -792,9 +793,11 @@ input:-webkit-autofill:focus {
 .btn-spinner, .qs-spin { margin-right: 7px; }
 .spin-sm { margin-left: 5px; }
 #overlay-spinner::before, .btn-spinner::before, .spin-sm::before, .qs-spin::before {
-    content: "/\A -\A \\\A |";
+    content: "/\A \2014 \A \\\A |";
     display: block;
     white-space: pre;
+    line-height: 1.6;
+    margin-top: -0.2em;
     animation: term-spin 0.5s steps(4) infinite;
 }
 @keyframes term-spin { to { transform: translateY(-100%); } }

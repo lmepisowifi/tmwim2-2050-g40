@@ -34,7 +34,7 @@
 - **LAN Settings is more compact:** two fields next to each other on a phone too, Apply next to the DHCP mode, shorter texts. The DHCP server settings show only in the mode DHCP Server.
 - **Hotspot > NodeMCUs has the layout of the Sessions page:** one block per coin slot, with every action under the "..." button, so nothing is off-screen on a phone. Each unit shows its firmware version and CPU frequency, or "Not answering". Move up and Move down replace dragging, which did not work on phones. The long text about picking by interface is two sentences now.
 - **Internet Rates: the fields line up.** The price is next to the time, with "Valid" in the same columns below it (all on one line on a computer), so about twice as many rates fit on a phone. Shorter texts.
-- **The loading spinner is the one of a Linux terminal,** `/ - \ |`, on every admin page. The customer portal keeps its own.
+- **The loading spinner is the one of a Linux terminal,** `/ — \ |`, on every admin page. The customer portal keeps its own.
 - **Free WiFi and vouchers: no more internet without an end.** A hand-made request (`resume=0`) opened the firewall for a session that nothing closed, and a claim or voucher in the very second a session ended left a second firewall rule behind. Restart the hotspot (the update does it) to close what is still open.
 - **Sessions are safe when a claim and the watchdog write at the same time.** Both used one temporary file, which could drop every other customer's session; the watchdog's lock could also be taken away while it was working.
 - **Two saves at once no longer damage the live settings** (a double tap on Save could stop the coin slot until a restart), and a setting saved while the hotspot is starting is kept.
