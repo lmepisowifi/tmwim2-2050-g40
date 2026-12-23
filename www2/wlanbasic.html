@@ -327,6 +327,33 @@
 
     <div id="ifaces-container"></div>
 
+    <!-- ═══════════ 2.4 GHz backup of the 5 GHz repeater ═══════════ -->
+    <div id="rb" style="display:none;">
+        <div class="section-label">Repeater</div>
+        <div class="card mb-2">
+            <div class="card-header d-flex align-items-center justify-content-between gap-2">
+                <span style="font-size:12px;">2.4 GHz Backup</span>
+                <div class="wlan-toggle" id="toggle-rb" role="switch" aria-checked="false" title="Enable / Disable" onclick="localToggle('rb'); rbShow()"><div class="wlan-toggle-knob"></div></div>
+            </div>
+            <div class="card-body">
+                <div style="font-size:13px;">Uses the 2.4 GHz repeater while the 5 GHz one can't connect.</div>
+                <div id="rb-state" style="font-size:12px; margin-top:6px;"></div>
+                <div id="rb-form" style="display:none;">
+                    <div class="row g-2 mt-1">
+                        <div class="col-sm-6"><label class="form-label" for="rb-ssid">2.4 GHz network name</label><input type="text" class="form-control" id="rb-ssid" maxlength="32" autocomplete="off"></div>
+                        <div class="col-sm-6"><label class="form-label" for="rb-psk">Password</label><input type="password" class="form-control" id="rb-psk" maxlength="63" autocomplete="new-password"></div>
+                    </div>
+                    <label id="rb-same-wrap" style="display:none; font-size:12px; margin-top:6px;"><input type="checkbox" id="rb-same"> Use the 5 GHz password again</label>
+                    <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
+                        Leave a field empty to use the same as 5 GHz. While the backup is in use, your 2.4 GHz WiFi moves to the upstream router's channel, so
+                        phones and coin slots on it reconnect once.
+                    </div>
+                </div>
+                <button type="button" class="btn btn-primary w-100 mt-3" id="rb-save" onclick="rbSave()">Apply</button>
+            </div>
+        </div>
+    </div>
+
 </div><!-- /container -->
 
 <script>
@@ -1063,6 +1090,51 @@ function saveAp(live) {
         setTimeout(() => { if (!aborted) pollUntilBack(); }, 4500);
     }
 }
+
+// ═══════════════════════════════════════════════════════════════
+// 2.4 GHz backup of the 5 GHz repeater (rb_get / rb_set)
+// ═══════════════════════════════════════════════════════════════
+let rbData = null, rbTimer = null;
+const RB_TEXT = {
+    main: 'The 5 GHz repeater is connected. The backup is waiting.', wait: 'The 5 GHz repeater is not connected. Waiting a moment before the backup starts…',
+    trying: '5 GHz is not connected. Connecting on 2.4 GHz…', backup: 'In use: connected on 2.4 GHz.', pause: 'Neither band can connect. 2.4 GHz is tried again every 5 minutes.',
+    off5: 'The 5 GHz repeater is off, so there is nothing to back up.', no24: 'The 2.4 GHz WiFi is off or in client mode, so the backup cannot start.',
+    error: 'The backup could not start. See System Log.', stopped: 'Starting…' };
+function rbAgo(s) { return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h' : Math.floor(s / 86400) + ' d'; }
+function rbShow() {
+    const d = rbData, on = isToggleOn('rb'), st = document.getElementById('rb-state');
+    document.getElementById('rb-form').style.display = on ? '' : 'none';
+    st.textContent = d.on ? (RB_TEXT[d.state] || d.state) + (d.state === 'main' || d.state === 'backup' ? ' (' + rbAgo(d.since) + ')' : '') : (d.rep5 ? '' : 'Turn on the 5 GHz repeater and connect it first.');
+    st.style.color = !d.on || d.state === 'main' || d.state === 'stopped' ? '' : d.state === 'backup' || d.state === 'trying' || d.state === 'wait' ? 'var(--lme-warning, #d9a441)' : 'var(--lme-danger, #e06c75)';
+}
+function rbLoad(form) {
+    clearTimeout(rbTimer);
+    return fetch(CGI + '?action=rb_get', { cache: 'no-store' }).then(r => r.json()).then(d => {
+        rbData = d;
+        document.getElementById('rb').style.display = d.supported ? '' : 'none';
+        if (!d.supported) return;
+        if (form) {
+            setToggle('rb', !!d.on);
+            document.getElementById('rb-ssid').value = d.ssid; document.getElementById('rb-ssid').placeholder = d.ssid5 || 'Same as 5 GHz';
+            document.getElementById('rb-psk').value = ''; document.getElementById('rb-psk').placeholder = d.ownPass ? 'Unchanged' : 'Same as 5 GHz';
+            document.getElementById('rb-same').checked = false; document.getElementById('rb-same-wrap').style.display = d.ownPass ? '' : 'none';
+        }
+        rbShow();
+        if (d.on) rbTimer = setTimeout(() => { if (!document.hidden) rbLoad(false).catch(() => {}); else rbTimer = setTimeout(() => rbLoad(false).catch(() => {}), 10000); }, 10000);
+    });
+}
+function rbSave() {
+    const on = isToggleOn('rb'), psk = document.getElementById('rb-psk').value, b = document.getElementById('rb-save');
+    if (on && psk && (psk.length < 8 || psk.length > 63)) { toastr["warning"]('The password must be 8 to 63 characters.', "Error"); return; }
+    const body = new URLSearchParams({ on: on ? 1 : 0, ssid: document.getElementById('rb-ssid').value, psk: psk, keep: document.getElementById('rb-same').checked ? 0 : 1 });
+    clearTimeout(rbTimer); b.disabled = true; b.textContent = 'Applying…';
+    fetch(CGI + '?action=rb_set', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString().replace(/\+/g, '%20') })
+        .then(r => r.text().then(t => { if (!r.ok) throw new Error(t || ('HTTP ' + r.status)); }))
+        .then(() => { toastr["success"](on ? 'The backup is on.' : 'The backup is off.', "Saved"); return rbLoad(true); })
+        .catch(e => toastr["warning"](e.message || 'Save failed', "Error"))
+        .then(() => { b.disabled = false; b.textContent = 'Apply'; });
+}
+document.addEventListener('DOMContentLoaded', () => rbLoad(true).catch(() => {}));
 
 // ═══════════════════════════════════════════════════════════════
 // Save VAP / VXD  (POST ?action=save_iface&idx=N)

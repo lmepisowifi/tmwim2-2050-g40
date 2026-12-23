@@ -793,6 +793,12 @@ run() {
     [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && acquire_wan_lock
     progress "Saving the settings"
     ( umask 077; : > "$UNDO" )
+    # the backup of the repeater switches a repeater on and off by itself: not while (nor after) this changes both of them
+    if $BB grep -q '^RB_ON=1' /lmepisowifi/repeater_backup.env 2>/dev/null; then
+        sh /lmepisowifi/www2/sh/repeater_backup.sh stop >> "$LOG" 2>&1
+        $BB sed -i 's/^RB_ON=1/RB_ON=0/' /lmepisowifi/repeater_backup.env
+        note "The 2.4 GHz backup of the repeater was switched off. Switch it on again in WLAN > Basic Settings if you still want it."
+    fi
     ROLLBACK=1
     [ "$MODE" != "extender" ] && apply_upstream
     [ "$HAVE_WAN_LOCK" = "1" ] && wan_prepare

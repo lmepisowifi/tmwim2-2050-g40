@@ -601,6 +601,14 @@ live_apply_ap() {
 # Config persisted as flat-integer JSON: {"enabled":0,"iface24":0,"iface5":0}
 MERGE_FILE="/lmepisowifi/www2/data/merged_ssid.json"
 
+# ── The 2.4 GHz repeater as the backup of the 5 GHz one (sh/repeater_backup.sh) ──
+RB_CONF=/lmepisowifi/repeater_backup.env
+RB_SH=/lmepisowifi/www2/sh/repeater_backup.sh
+rb_on() { busybox grep -q '^RB_ON=1' "$RB_CONF" 2>/dev/null; }
+rb_val() { busybox grep -q "^$1=1" "$RB_CONF" 2>/dev/null && printf 1 || printf 0; }
+rep_is_wan() { busybox grep -qx "$1" /tmp/repurpose_active 2>/dev/null; }
+http_err() { printf 'Status: %s\r\nContent-Type: text/plain\r\n\r\n%s' "$1" "$2"; exit 0; }
+
 # tbl_pfx_for BAND  → prints the MBSSIB table prefix for that band
 tbl_pfx_for() {
     case "$1" in 5) printf 'WLAN_MBSSIB_TBL' ;; *) printf 'WLAN1_MBSSIB_TBL' ;; esac
@@ -931,6 +939,20 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         exit 0
     fi
 
+    # ── action=rb_get: the 2.4 GHz backup of the 5 GHz repeater ──
+    if [ "$QUERY_STRING" = "action=rb_get" ]; then
+        _rb_sup=false; wl_helper_ok && ebtables --version >/dev/null 2>&1 && _rb_sup=true
+        _rb_s=$(sh "$RB_SH" status 2>/dev/null); _rb_t=${_rb_s#* }; case "$_rb_t" in ''|*[!0-9]*) _rb_t=0 ;; esac
+        _rb_on=$(rb_val RB_ON); _rb_n=$(rb_val RB_SSID); _rb_name=""
+        [ "$_rb_n" = 1 ] && _rb_name=$(mib_field WLAN1_MBSSIB_TBL.5.ssid)
+        _rb_5=$(mib_field WLAN_MBSSIB_TBL.5.wlanDisabled)
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n'
+        printf '{"ok":true,"supported":%s,"on":%s,"ssid":"%s","ownPass":%s,"rep5":%s,"ssid5":"%s","state":"%s","since":%s,"wan":%s}' "$_rb_sup" "$_rb_on" \
+            "$(json_esc "$_rb_name")" "$(rb_val RB_PSK)" "$([ "$_rb_5" = 0 ] && echo true || echo false)" "$(json_esc "$(mib_field WLAN_MBSSIB_TBL.5.ssid)")" \
+            "${_rb_s%% *}" "$_rb_t" "$(rep_is_wan wlan0-vxd && echo true || echo false)"
+        exit 0
+    fi
+
     # ── action=vxd_status: VXD (idx 5) BSSID lock + live connection/auth ──
     if echo "$QUERY_STRING" | busybox grep -q "action=vxd_status"; then
         dbg "GET vxd_status: band=$BAND vxd_if=$VXD_IF"
@@ -1101,6 +1123,51 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     band_keys "$BAND"
 
     dbg "POST action=$ACTION band=$BAND"
+
+    # ── action=rb_set: on=0|1  ssid= (empty: as 5 GHz)  psk= (empty: as 5 GHz)  keep=1 (its own password stays) ──
+    if [ "$ACTION" = "rb_set" ]; then
+        R_ON=$(pd_int on 0); R_SSID=$(pd_str ssid); R_PSK=$(pd_str psk); R_KEEP=$(pd_int keep 0)
+        R_WAS=$(rb_val RB_PSK)
+        if [ "$R_ON" != 1 ]; then
+            if rb_on; then
+                busybox sed -i 's/^RB_ON=1/RB_ON=0/' "$RB_CONF" || http_err "500 Internal Server Error" "Could not save the setting."
+                sh "$RB_SH" stop >/dev/null 2>&1
+            fi
+            printf 'Status: 200 OK\r\nContent-Type: text/plain\r\n\r\nOK'; exit 0
+        fi
+        wl_helper_ok && ebtables --version >/dev/null 2>&1 || http_err "501 Not Implemented" "This firmware cannot do this."
+        [ "$(mib_field WLAN_MBSSIB_TBL.5.wlanDisabled)" = 0 ] || http_err "409 Conflict" "Turn on the 5 GHz repeater and connect it first."
+        [ "$(mib_field WLAN_MBSSIB_TBL.5.encrypt)" != 1 ] || http_err "409 Conflict" "The 5 GHz repeater uses WEP. The backup does not work with WEP."
+        [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanDisabled)" = 0 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is off. The backup needs it."
+        [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanMode)" != 1 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is in client mode. The backup needs it as an access point."
+        if ! rb_on && rep_is_wan wlan1-vxd; then http_err "409 Conflict" "The 2.4 GHz repeater is a WAN of its own. Remove it in WAN Conversion first."; fi
+        [ "$(printf '%s' "$R_SSID" | busybox wc -c)" -le 32 ] || http_err "400 Bad Request" "The network name is longer than 32 characters."
+        R_OWNP=0
+        if [ -n "$R_PSK" ]; then
+            R_LEN=$(printf '%s' "$R_PSK" | busybox wc -c); [ "$R_LEN" -ge 8 ] && [ "$R_LEN" -le 63 ] || http_err "400 Bad Request" "The password must be 8 to 63 characters."
+            R_OWNP=1
+        elif [ "$R_KEEP" = 1 ] && [ "$R_WAS" = 1 ]; then R_OWNP=1; fi
+        sh "$RB_SH" stop >/dev/null 2>&1
+        R_OFF=$(mib_field WLAN1_MBSSIB_TBL.5.wlanDisabled)
+        mib set WLAN1_MBSSIB_TBL.5.wlanDisabled 1; mib set REPEATER_ENABLED2 0
+        if [ -n "$R_SSID" ]; then mib set WLAN1_MBSSIB_TBL.5.ssid "$R_SSID"; mib set REPEATER_SSID2 "$R_SSID"; fi
+        if [ -n "$R_PSK" ]; then
+            R_ENC=$(mib_field WLAN_MBSSIB_TBL.5.encrypt); case "$R_ENC" in 2|4|6|16|20) ;; *) R_ENC=4 ;; esac
+            R_UC=$(mib_field WLAN_MBSSIB_TBL.5.unicastCipher); R_U2=$(mib_field WLAN_MBSSIB_TBL.5.wpa2UnicastCipher)
+            [ "$R_ENC" = 4 ] && R_U2=2
+            mib set WLAN1_MBSSIB_TBL.5.encrypt "$R_ENC"; mib set WLAN1_MBSSIB_TBL.5.wpaAuth 2; mib set WLAN1_MBSSIB_TBL.5.enable1X 0
+            mib set WLAN1_MBSSIB_TBL.5.unicastCipher "${R_UC:-0}"; mib set WLAN1_MBSSIB_TBL.5.wpa2UnicastCipher "${R_U2:-2}"
+            mib set WLAN1_MBSSIB_TBL.5.wpaPSK "$R_PSK"; mib set WLAN1_MBSSIB_TBL.5.wscPsk "$R_PSK"
+            set_pmf WLAN1_MBSSIB_TBL.5 "$R_ENC"
+        fi >/dev/null 2>&1
+        mib commit >/dev/null 2>&1
+        printf 'RB_ON=1\nRB_SSID=%s\nRB_PSK=%s\n' "$([ -n "$R_SSID" ] && echo 1 || echo 0)" "$R_OWNP" > "$RB_CONF.tmp" && busybox mv "$RB_CONF.tmp" "$RB_CONF" \
+            || http_err "500 Internal Server Error" "Could not save the setting."
+        [ "$R_OFF" = 0 ] && wl_restart_scoped 24 5
+        sh "$RB_SH" start >/dev/null 2>&1
+        printf 'Status: 200 OK\r\nContent-Type: text/plain\r\n\r\nOK'
+        exit 0
+    fi
 
     # ── action=save_merge: enable/disable merged SSID + choose the pair ──
     # Body: enabled=0|1  iface24=0-5  iface5=0-5
@@ -1649,6 +1716,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         CUR_DIS=$(mib_field "${TBL_PFX}.${IDX}.wlanDisabled")
         CUR_SSID=$(mib_field "${TBL_PFX}.${IDX}.ssid")
+
+        # Both repeaters in the LAN, both connected to the same network: every broadcast goes round for ever.
+        if [ "$IDX" = "5" ]; then
+            [ "$BAND" = 24 ] && rb_on && http_err "409 Conflict" "The 2.4 GHz repeater is the backup of the 5 GHz one and is switched on by itself. Turn that off first (2.4 GHz Backup, at the end of this page)."
+            if [ "$FORM_DIS" = 0 ] && ! rep_is_wan wlan0-vxd && ! rep_is_wan wlan1-vxd; then
+                if [ "$BAND" = 5 ]; then _rb_o=WLAN1_MBSSIB_TBL; _rb_ob="2.4 GHz"; else _rb_o=WLAN_MBSSIB_TBL; _rb_ob="5 GHz"; fi
+                [ "$(mib_field $_rb_o.5.wlanDisabled)" = 0 ] && ! rb_on && http_err "409 Conflict" "The $_rb_ob repeater is on already. Two repeaters in the same LAN make a loop. Turn that one off first, or use 2.4 GHz Backup at the end of this page."
+            fi
+        fi
 
         # ── Coin-slot NodeMCU: notify before renaming the SSID it rides on
         if [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
@@ -2230,6 +2306,7 @@ rs2Password=$FORM_RS2KEY"
     # interface, optionally pins LME_BSSID_LOCKING (see save_bssid_lock; only
     # when the firmware has that key), then applies.
     if [ "$ACTION" = "sta_connect" ]; then
+        [ "$BAND" = 24 ] && rb_on && http_err "409 Conflict" "The 2.4 GHz repeater is the backup of the 5 GHz one. Change its network in WLAN > Basic Settings > 2.4 GHz Backup."
         FORM_SSID=$(pd_str ssid)
         FORM_ENC=$(pd_int  encrypt           0)
         FORM_UC=$(pd_int   unicastCipher     0)

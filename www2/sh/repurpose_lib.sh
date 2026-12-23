@@ -232,7 +232,13 @@ rp_startup_regen() {
     _rps_c="/tmp/startup_sh_repurpose_content_$$.tmp"
     : > "$_rps_c"
     for _rps_if in $(rp_registry_list); do
-        _rps_f=$(busybox cat "/tmp/repurpose_defroute_${_rps_if}" 2>/dev/null | busybox tr -d '\r\n')
+        _rps_n="$_rps_if"
+        if [ -f /tmp/repeater_backup.wan ]; then
+            # The 2.4 GHz repeater is the WAN only while the 5 GHz one cannot connect (repeater_backup.sh): save it as if 5 GHz still was
+            [ "$_rps_if" = wlan1-vxd ] && continue
+            [ "$_rps_if" = wlan0-vxd ] && _rps_n=wlan1-vxd
+        fi
+        _rps_f=$(busybox cat "/tmp/repurpose_defroute_${_rps_n}" 2>/dev/null | busybox tr -d '\r\n')
         printf '( sh %s %s %s ) &\n' "$RP_REPURPOSE_SH" "$_rps_if" "${_rps_f:-1}" >> "$_rps_c"
     done
     rp_lock
