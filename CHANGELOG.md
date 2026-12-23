@@ -78,6 +78,14 @@
 - **Accounts page: shorter.** The four fields are in two rows, also on a phone, with one switch to show the passwords. Enter saves. Filling in only "Repeat new password" is now an error; before, the page said "Saved" and the password stayed the old one.
 - **Sales chart in Hotspot > Income.** The sales per day of the last 7 days, of a month, or of one date with its sales per hour, with the total, the average per day and the best day. Tap a day for its hours; the arrows go back in time. The router keeps these numbers from this update on, for about three years; earlier days were never recorded, only their totals. Resetting "Today" does not change the chart, resetting the all-time total starts it again.
 - **Hotspot > Income is shorter on phones.** The four counters are two by two.
+- **Security: the name of a WiFi network nearby could run a script in the Site Survey page.** Names in the page's notices were shown as HTML when you pressed Connect. They are plain text now.
+- **Site Survey, checked against the WiFi driver:**
+  - A scan that the router refused, or that took too long, is no longer shown as a new one ("Last updated"): the page says so. A scan without networks empties the list.
+  - The signal is in dBm, as in the chart. 160 MHz networks are drawn 160 MHz wide, not 80.
+  - The recommended channel for 2.4 GHz is one channel; before it was always 1, 6 and 11. On 5 GHz it is only a channel that was measured. Nothing is recommended before the first scan.
+  - Connect has a list for the security, because a scan shows WPA3 networks as WPA2 too. WPA2 networks with TKIP are joined with TKIP.
+  - Names that begin or end with a blank can be joined, and no name can disturb the list.
+  - "Connect Manually" works while the main WiFi is off and the repeater is on. One failed load no longer locks the page. Stop and Refresh in quick order no longer start two scans at once.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

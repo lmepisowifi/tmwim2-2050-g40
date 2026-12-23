@@ -331,6 +331,18 @@ ss_host_json() {
         "$_h_en" "$_h_auto" "$_h_ssid" "$_h_ch" "$_h_bw" "$_h_2nd"
 }
 
+# ss_wait IFACE -> RAW = the scan result, waiting up to 20 s for a scan that runs. The driver prints "waitting" as the first word then
+# (first word only: a network name can have any text in it). 1 = the scan did not end in time, RAW is empty.
+ss_wait() {
+    _w_n=0
+    while :; do
+        RAW=$(cat "/proc/$1/SS_Result" 2>/dev/null)
+        case "$RAW" in waitting*) ;; *) return 0 ;; esac
+        [ "$_w_n" -ge 20 ] && { RAW=""; return 1; }
+        busybox sleep 1; _w_n=$((_w_n + 1))
+    done
+}
+
 # ss_parse IFACE RAW -> {"iface":..,"aps":[..],"channels":[..]} from SS_Result text
 ss_parse() {
     printf '%s\n' "$2" | busybox awk -v iface="$1" '
@@ -361,23 +373,25 @@ function escape_json(s,   out, i, c) {
     }
     return out
 }
+# Lines are matched the way the driver prints them, four blanks and the exact label: a network name with "channel utilization" or ==== in it
+# must not end an entry. The name itself is kept with its outer blanks, they are part of it.
 function flush_ap() {
     if (hwaddr == "") return
     if (ap_str != "") ap_str = ap_str ","
     ap_str = ap_str sprintf("{\"mac\":\"%s\",\"channel\":%d,\"ssid\":\"%s\",\"rssi\":%d,\"encryption\":\"%s\",\"network\":\"%s\",\"bandwidth\":\"%s\"}",
-        clean(hwaddr), ap_ch, escape_json(clean(ssid)), rssi,
+        clean(hwaddr), ap_ch, escape_json(ssid), rssi,
         escape_json(clean(enc)), escape_json(clean(net)), escape_json(clean(bw)))
     hwaddr = ""; ap_ch = 0; ssid = ""; rssi = 0; enc = ""; net = ""; bw = ""
 }
-/^[ \t]*={4,}/ {
+/^    ====================$/ {
     flush_ap(); in_ap = 1; next
 }
-/channel utilization/ {
+/^    channel utilization\(0~100%\)/ {
     flush_ap(); in_ap = 0; next
 }
-in_ap && /^[ \t]*HwAddr:/     { sub(/^[ \t]*HwAddr:[ \t]*/,     ""); hwaddr = $0 }
+in_ap && hwaddr == "" && /^    HwAddr: / { sub(/^[ \t]*HwAddr:[ \t]*/,     ""); hwaddr = $0 }
 in_ap && /^[ \t]*Channel:/    { sub(/^[ \t]*Channel:[ \t]*/,    ""); ap_ch  = $0 + 0 }
-in_ap && /^[ \t]*SSID:/       { sub(/^[ \t]*SSID:[ \t]*/,       ""); ssid   = $0 }
+in_ap && /^    SSID: /        { ssid = substr($0, 11); next }
 in_ap && /^[ \t]*RSSI:/       { sub(/^[ \t]*RSSI:[ \t]*/,       ""); rssi   = $0 + 0 }
 in_ap && /^[ \t]*Encryption:/ { sub(/^[ \t]*Encryption:[ \t]*/, ""); enc    = $0 }
 in_ap && /^[ \t]*Network:/    { sub(/^[ \t]*Network:[ \t]*/,    ""); net    = $0 }
@@ -406,12 +420,12 @@ END {
 '
 }
 
-# ss_finish IFACE RESULT -> RESULT (or an empty one) with the live "host" block spliced in
+# ss_finish IFACE RESULT [SCAN] -> RESULT (or an empty one) with the live "host" block spliced in, and "scan" (ok, refused, timeout)
 ss_finish() {
     _f_res="$2"
     [ -z "$_f_res" ] && _f_res="{\"iface\":\"$1\",\"aps\":[],\"channels\":[]}"
     _f_cb='}'
-    printf '%s,"host":%s}' "${_f_res%$_f_cb}" "$(ss_host_json "$1")"
+    printf '%s,"host":%s,"scan":"%s"}' "${_f_res%$_f_cb}" "$(ss_host_json "$1")" "$3"
 }
 
 # ==========================================
@@ -1369,15 +1383,7 @@ EOF
             *) IFACE="wlan1" ;;
         esac
         # If a scan is already in progress, wait for it (up to 20s) before reading
-        TRIES=0
-        while [ $TRIES -lt 20 ]; do
-            RAW=$(cat "/proc/${IFACE}/SS_Result" 2>/dev/null)
-            if ! printf '%s\n' "$RAW" | busybox grep -q "^waitting"; then
-                break
-            fi
-            busybox sleep 1
-            TRIES=$((TRIES + 1))
-        done
+        ss_wait "$IFACE"
         RESULT=$(ss_parse "$IFACE" "$RAW")
         RESULT=$(ss_finish "$IFACE" "$RESULT")
         printf "Status: 200 OK\r\n"
@@ -1393,20 +1399,18 @@ EOF
             wlan0|wlan1) ;;
             *) IFACE="wlan1" ;;
         esac
-        iwpriv "$IFACE" at_ss >/dev/null 2>&1
-        # Poll until the kernel removes the "waitting" sentinel (scan complete)
-        # or until 20s timeout, whichever comes first
-        TRIES=0
-        while [ $TRIES -lt 20 ]; do
+        # The driver ignores at_ss without an error while the interface is down, while it chooses a channel, and after it joined a network
+        # in client mode. SS_Result then still has the scan before: say so, do not pass it off as a new one.
+        SCAN=refused; TRIES=0
+        while [ $TRIES -lt 3 ]; do
+            iwpriv "$IFACE" at_ss >/dev/null 2>&1
             RAW=$(cat "/proc/${IFACE}/SS_Result" 2>/dev/null)
-            if ! printf '%s\n' "$RAW" | busybox grep -q "^waitting"; then
-                break
-            fi
-            busybox sleep 1
-            TRIES=$((TRIES + 1))
+            case "$RAW" in waitting*) SCAN=ok; break ;; esac
+            TRIES=$((TRIES + 1)); [ $TRIES -lt 3 ] && busybox sleep 1
         done
+        ss_wait "$IFACE" || SCAN=timeout
         RESULT=$(ss_parse "$IFACE" "$RAW")
-        RESULT=$(ss_finish "$IFACE" "$RESULT")
+        RESULT=$(ss_finish "$IFACE" "$RESULT" "$SCAN")
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
         printf '%s' "$RESULT"

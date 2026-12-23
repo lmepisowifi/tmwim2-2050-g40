@@ -51,6 +51,7 @@
             vertical-align: middle;
             white-space: nowrap;
         }
+        .ap-table td.ap-name { white-space: normal; overflow-wrap: anywhere; min-width: 120px; max-width: 260px; }
         .ap-table tbody tr:last-child td { border-bottom: none; }
         .ap-table tbody tr:hover td { background: var(--bg-surface-hover); }
         /* ── RSSI badges ── */
@@ -281,12 +282,20 @@
                         <div style="font-size:11px;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.06em;">SSID</div>
                         <div id="cm-ssid" style="font-weight:600;font-size:15px;"></div>
                     </div>
-                    <div class="mb-2" style="font-size:12px;color:var(--text-secondary);">
-                        Security: <span id="cm-sec" style="color:var(--text-primary);"></span>
-                        &nbsp;·&nbsp; Channel <span id="cm-ch" style="color:var(--text-primary);"></span>
-                    </div>
                     <div class="mb-3" style="font-size:12px;color:var(--text-secondary);">
-                        Using <span id="cm-iface" style="color:var(--text-primary);"></span>
+                        Channel <span id="cm-ch" style="color:var(--text-primary);"></span>
+                        &nbsp;·&nbsp; Using <span id="cm-iface" style="color:var(--text-primary);"></span>
+                    </div>
+                    <div id="cm-sec-wrap" class="mb-2">
+                        <label for="cm-sec" class="form-label" style="font-size:12px;">Security</label>
+                        <select class="form-select" id="cm-sec">
+                            <option value="wpa2">WPA2</option>
+                            <option value="wpa_wpa2">WPA/WPA2</option>
+                            <option value="wpa2_wpa3">WPA2/WPA3</option>
+                            <option value="wpa3">WPA3</option>
+                            <option value="wpa">WPA</option>
+                        </select>
+                        <div id="cm-sec-note" style="font-size:12px;color:var(--text-secondary);margin-top:4px;">A scan shows WPA3 networks as WPA2 too. If the router can't join, choose WPA3.</div>
                     </div>
                     <div id="cm-pw-wrap" class="mb-2">
                         <label for="cm-pw" class="form-label" style="font-size:12px;">Password</label>
@@ -441,6 +450,11 @@
         if (u.length !== 12) return esc(raw);
         return u.match(/.{2}/g).join(':');
     }
+    // The driver gives the signal as 0 to 100, where 100 is 0 dBm; the chart shows dBm too
+    function apDbm(ap) {
+        var n = parseInt(ap.rssi, 10) || 0;
+        return n >= 0 ? n - 100 : n;
+    }
     function rssiClass(v) {
         var n = parseInt(v) || 0;
         if (n >= 55) return 'rssi-ex';
@@ -474,7 +488,7 @@
         if (w3 && w2) return { enc: 20, uc: 0, u2c: 2, open: false, label: 'WPA2/WPA3' };
         if (w3)       return { enc: 16, uc: 0, u2c: 2, open: false, label: 'WPA3' };
         if (w1 && w2) return { enc: 6,  uc: 3, u2c: 2, open: false, label: 'WPA/WPA2' };
-        if (w2)       return { enc: 4,  uc: 0, u2c: 2, open: false, label: 'WPA2' };
+        if (w2)       return { enc: 4,  uc: 0, u2c: /TKIP$/.test(s) ? 1 : 2, open: false, label: 'WPA2' };
         if (w1)       return { enc: 2,  uc: 3, u2c: 2, open: false, label: 'WPA' };
         return { enc: 4, uc: 0, u2c: 2, open: false, label: 'Secured' };
     }
@@ -535,8 +549,8 @@
             }
             btn.disabled = true;
             btn.title    = 'WLAN is disabled for this band';
-            mcBtn.disabled = true;
-            mcBtn.title    = 'WLAN is disabled for this band';
+            mcBtn.disabled = !clientTarget;       // the repeater can be on while the main AP is off
+            mcBtn.title    = clientTarget ? '' : 'WLAN is disabled for this band';
             notice.style.display = 'block';
             setStatus('WLAN disabled for this band');
         } else {
@@ -701,6 +715,7 @@
             for (var i = 0; i < blocks.length; i++) {
                 if (ch >= blocks[i][0] && ch <= blocks[i][1]) return blocks[i];
             }
+            if (bw >= 160) return specBondedBlock(ch, 80);      // 80+80 outside of the two 160 MHz blocks: the half around its primary
         }
         return [ch, ch];
     }
@@ -715,7 +730,7 @@
         var statsMap = {};
         if (channelsData && channelsData.length) {
             channelsData.forEach(function(c) {
-                if (c.ch > 0) {
+                if (c.ch > 0 && (c.load || c.free || c.inter)) {      // all zero: not measured
                     statsMap[c.ch] = {
                         load:   c.load  || 0,
                         interf: c.inter || 0,
@@ -725,6 +740,9 @@
             });
         }
         var hasStats = Object.keys(statsMap).length > 0;
+        if (!hasStats && !networks.length) return [];     // nothing scanned yet
+        // a channel that was not measured has no score, and is not a good channel because of it
+        if (hasStats) candidates = candidates.filter(function(ch) { return statsMap[ch]; });
 
         var scored = candidates.map(function(ch) {
             var score = 0;
@@ -780,7 +798,8 @@
         });
 
         scored.sort(function(a, b) { return a.score - b.score; });
-        return scored.slice(0, 3).map(function(s) { return s.ch; }).sort(function(a, b) { return a - b; });
+        // 2.4 GHz has three channels that do not overlap: name the best one
+        return scored.slice(0, is5G ? 3 : 1).map(function(s) { return s.ch; }).sort(function(a, b) { return a - b; });
     }
 
     // Convert raw JSON AP data (+ our own radio) into the network objects the renderer expects.
@@ -806,6 +825,7 @@
             var bwDir = 'above';
             var bwMatch = bwStr.match(/(\d+)MHz/i);
             if (bwMatch) bw = parseInt(bwMatch[1], 10);
+            if (/80MHz\+80MHz/i.test(bwStr)) bw = 160;      // the driver prints this for 160 MHz too
             if (/below|lower/i.test(bwStr)) bwDir = 'below';
 
             networks.push({
@@ -1090,7 +1110,7 @@
                 var bandLabel = is5G ? '5GHz' : '2.4GHz';
                 recEl.innerHTML =
                     '<span style="color:var(--accent-color, #ffffff);font-size:11px;font-family:Nunito;">' +
-                    '★ Recommended ' + bandLabel + ' channels:&nbsp;&nbsp;' +
+                    '★ Recommended ' + bandLabel + (recommended.length > 1 ? ' channels' : ' channel') + ':&nbsp;&nbsp;' +
                     recommended.map(function(c) {
                         return '<strong style="color:var(--accent-color, #ffffff);">Ch&nbsp;' + c + '</strong>';
                     }).join(' &nbsp;·&nbsp; ') + '</span>';
@@ -1131,10 +1151,10 @@
                 }
             }
             return '<tr>' +
-                '<td><strong>' + esc(ap.ssid || '(hidden)') + '</strong></td>' +
+                '<td class="ap-name"><strong>' + esc(ap.ssid || '(hidden)') + '</strong></td>' +
                 '<td><span class="bssid">' + formatBssid(ap.mac) + '</span></td>' +
                 '<td style="text-align:center;">' + esc(ap.channel) + '</td>' +
-                '<td><span class="rssi-badge ' + cls + '">' + esc(ap.rssi) + '</span></td>' +
+                '<td><span class="rssi-badge ' + cls + '">' + apDbm(ap) + '&nbsp;dBm</span></td>' +
                 '<td style="font-size:12px;color:var(--text-secondary);">' + esc(ap.encryption) + '</td>' +
                 '<td><span class="tag">'  + esc(ap.network) + '</span></td>' +
                 '<td style="font-size:12px;color:var(--text-secondary);">' + esc(ap.bandwidth) + '</td>' +
@@ -1145,7 +1165,7 @@
             '<table class="ap-table">' +
             '<thead><tr>' +
             '<th>SSID</th><th>BSSID</th><th>CH</th>' +
-            '<th>RSSI</th><th>Security</th><th>802.11</th><th>Width</th>' +
+            '<th>Signal</th><th>Security</th><th>802.11</th><th>Width</th>' +
             (showConnect ? '<th style="text-align:center;">Connect</th>' : '') +
             '</tr></thead>' +
             '<tbody>' + rows + '</tbody>' +
@@ -1183,7 +1203,9 @@
         var m = mapEnc(ap.encryption);
 
         document.getElementById('cm-ssid').textContent  = ap.ssid || '(hidden)';
-        document.getElementById('cm-sec').textContent   = m.label + (m.open ? '' : '');
+        document.getElementById('cm-sec').value         = secOf(m);
+        document.getElementById('cm-sec-wrap').style.display = (m.open || m.wep) ? 'none' : '';
+        document.getElementById('cm-sec-note').style.display = m.enc === 4 ? '' : 'none';
         document.getElementById('cm-ch').textContent    = ap.channel;
         document.getElementById('cm-iface').textContent = clientTarget.label +
             ' \u2014 ' + (getIs5G() ? '5 GHz (wlan0)' : '2.4 GHz (wlan1)');
@@ -1220,6 +1242,12 @@
 
         var modal = getConnectModal();
         if (modal) modal.show();
+    }
+
+    // the MANUAL_SEC_MAP name of what the scan showed
+    function secOf(m) {
+        for (var k in MANUAL_SEC_MAP) if (MANUAL_SEC_MAP[k].enc === m.enc) return k;
+        return 'wpa2';
     }
 
     // Lock-to-BSSID toggle
@@ -1259,6 +1287,9 @@
             openManualConnectModal(ap.ssid, 'wep');
             return;
         }
+        // Security chosen by hand; unchanged = the ciphers the scan showed
+        var sec = document.getElementById('cm-sec').value;
+        if (!m.open && sec !== secOf(m) && MANUAL_SEC_MAP[sec]) m = MANUAL_SEC_MAP[sec];
 
         var psk = '';
         if (!m.open) {
@@ -1587,8 +1618,11 @@
     // =====================================================================
     // SCAN LOOP
     // =====================================================================
+    var scanBusy = false;       // one request at a time: Stop and Refresh again, or another band, waits for the one under way
     async function doScan() {
-        if (!isRefreshing) return;
+        if (!isRefreshing || scanBusy) return;
+        scanBusy = true;
+        var pause = 5000;
         var iface = document.getElementById('band-select').value;
         setStatus('Scanning\u2026');
         try {
@@ -1598,43 +1632,37 @@
 
             // Discard stale response if band changed while request was in-flight
             if (data.iface && data.iface !== document.getElementById('band-select').value) {
-                if (isRefreshing) scanTimer = setTimeout(doScan, 4000);
+                pause = 300;
                 return;
             }
 
-            // querysitesurvey is async on the device — it kicks off the scan
-            // and returns before SS_Result is fully populated. If we get an
-            // empty result but already have APs, the scan is still in-flight;
-            // keep showing the last good data rather than blanking the table.
-            var freshAPs      = data.aps      || [];
-            var freshChannels = data.channels || [];
+            // The router answers when the scan has ended, so the list is complete. "scan" says whether there was a new one.
             lastHost = data.host || null;   // live ssid/channel/bandwidth of our own radio
-            if (freshAPs.length > 0) {
-                lastAPs      = freshAPs;
-                lastChannels = freshChannels;
+            if (data.scan !== 'timeout') {
+                lastAPs      = data.aps      || [];
+                lastChannels = data.channels || [];
                 renderAPs(lastAPs);
                 renderChannels(lastChannels);
-                updateSpectrumChart();
-                var t = new Date();
-                setStatus('Last updated\u00a0' + t.toLocaleTimeString());
-            } else if (lastAPs.length > 0) {
-                // Scan mid-flight — keep existing display visible
-                updateSpectrumChart();      // still refresh our own radio's channel
-                setStatus('Rescanning\u2026');
+            }
+            updateSpectrumChart();
+            if (!isRefreshing) return;      // stopped meanwhile: leave the status text
+            if (data.scan === 'refused') {
+                pause = 10000;
+                setStatus('No new scan: the WiFi is off, still choosing a channel, or joined to another network. ' + (lastAPs.length ? 'Showing the scan before.' : ''));
+            } else if (data.scan === 'timeout') {
+                setStatus('The scan took too long. Trying again\u2026');
             } else {
-                renderAPs([]);
-                renderChannels([]);
-                updateSpectrumChart();
-                setStatus('No networks found');
+                setStatus((lastAPs.length ? '' : 'No networks found. ') + 'Last updated\u00a0' + new Date().toLocaleTimeString());
             }
         } catch (e) {
+            if (!isRefreshing) return;
             setStatus('Scan failed: ' + e.message);
             toastr["warning"]('Scan failed: ' + e.message, "Error");
         } finally {
             hideOverlay();
-        }
-        if (isRefreshing) {
-            scanTimer = setTimeout(doScan, 5000);
+            scanBusy = false;
+            clearTimeout(scanTimer);
+            if (isRefreshing) scanTimer = setTimeout(doScan, pause);
         }
     }
 
@@ -1720,9 +1748,6 @@
         } catch (e) {
             setStatus('Load error: ' + e.message);
             toastr["warning"]('Could not load site survey data: ' + e.message, "Error");
-            // Disable controls on load error
-            document.getElementById('band-select').disabled = true;
-            document.getElementById('refresh-btn').disabled = true;
         } finally {
             hideOverlay();
         }
@@ -1747,5 +1772,9 @@
     <script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
     <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
     <script src="/js/toastr.min.js?v=1.0.0"></script>
+    <script>
+    // The notices contain names of networks around us, and anybody can put HTML in a network name
+    toastr.options.escapeHtml = true;
+    </script>
 </body>
 </html>
