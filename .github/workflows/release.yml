@@ -131,18 +131,10 @@ jobs:
           cp -a startup.sh www2 ota.sh defaults.env defaults.ota.env module_ctl.sh "$DEFSTAGE"/
           # unquoted on purpose: expands www2/hotspot*.html inside the staging dir
           ( cd "$DEFSTAGE" && rm -rf ${HS_PATHS[@]} ${TS_PATHS[@]} )
-          # No coin slot is preconfigured on a device built from this bundle.
-          # defaults.env ships a placeholder primary NodeMCU (NODEMCU_IP,
-          # NODEMCU_MAC, COIN_PSK). When the hotspot module first starts on a
-          # device with no globals.env, seed_globals() (lmehspt.sh) copies those
-          # three into globals.env, and the box then looks for a coin slot at
-          # that address on every OTA tick that has no update pending and carries
-          # a key that is public in this repository. Blank the three here, in the STAGED copy only: the
-          # base bundle and defaults.env in the repo stay as they are, so a
-          # device that updates by OTA is not touched. Empty values are the "no
-          # primary coin slot" state that deleting #1 in the admin page already
-          # writes, so every reader of these keys already handles them; the
-          # first coin slot is added on the Hotspot > NodeMCUs page.
+          # No coin slot is preconfigured: the three keys are empty in defaults.env
+          # already. Blanked here too, so that a value put back there by mistake
+          # never reaches a new router; the check below stops the release if one
+          # of them is missing.
           sed -i -E 's/^(NODEMCU_IP|NODEMCU_MAC|COIN_PSK)=.*/\1=""/' "$DEFSTAGE/defaults.env"
           printf '%s\n' "$VER" > "$DEFSTAGE/VERSION"
           tar -C "$DEFSTAGE" --owner=0 --group=0 -czf "$DEFTAR" $DEF_ENTRIES

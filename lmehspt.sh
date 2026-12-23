@@ -206,10 +206,10 @@ PAUSE_ON_BOOT="1"
 # destinations untouched.
 LAN_ISOLATE_PRIVATE_NETS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16"
 COIN_ENABLED="1"
-NODEMCU_IP="10.0.0.2"
-NODEMCU_MAC="ecfabcc8d65a"
+NODEMCU_IP=""
+NODEMCU_MAC=""
 NODEMCU_PORT="8080"
-COIN_PSK="2Au6410y1O15YV9610wHmr52"
+COIN_PSK=""
 NODEMCU_1_TITLE="Coin Slot"
 NODEMCU_1_ENABLED="1"
 COIN_TIMEOUT="30"
@@ -302,6 +302,8 @@ NTP_EVENT="/lmepisowifi/hotspot/ntp_event.sh"
 # via the old (pre-blanking) delete behavior. So these three are only ever
 # seeded on a device's true first boot, when globals.env doesn't exist yet and
 # the defaults really do represent factory-shipped values.
+# The shipped values are empty now: a new router has no coin slot until one is
+# added, also when its first update comes before its first hotspot start.
 seed_globals() {
     _def="/lmepisowifi/defaults.env"
     _glob="/lmepisowifi/globals.env"
@@ -330,7 +332,21 @@ seed_globals() {
     done < "$_def"
 }
 
+# Up to 1.6.8 (PGN6401V) and 1.6.4 (M2-2050-G40) the defaults had a coin slot of their own. A router whose globals.env has no coin slot keys at
+# all used that one. If it has ever sold something it can be a real coin slot: take it over from the defaults.env that the update has replaced.
+keep_shipped_slot() {
+    _glob="/lmepisowifi/globals.env"; _old="/lmepisowifi/defaults.env.ota_old"
+    [ -f "$_glob" ] && [ -f "$_old" ] || return 0
+    grep -q '^NODEMCU_MAC=' "$_glob" && return 0
+    grep -q '^NODEMCU_MAC="[0-9a-fA-F]' "$_old" || return 0
+    grep -q '^INCOME_TOTAL="[1-9]' /lmepisowifi/hotspot_data/income.env 2>/dev/null || return 0
+    for _key in NODEMCU_IP NODEMCU_MAC COIN_PSK; do
+        grep -q "^${_key}=" "$_glob" || grep "^${_key}=" "$_old" >> "$_glob"
+    done
+}
+
 [ -f /lmepisowifi/defaults.env ] && . /lmepisowifi/defaults.env
+keep_shipped_slot
 seed_globals
 [ -f /lmepisowifi/globals.env ] && . /lmepisowifi/globals.env
 # ─────────────────────────────────────────────────────────────────────────────
