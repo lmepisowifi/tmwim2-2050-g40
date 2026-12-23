@@ -663,6 +663,29 @@ env_val_safe() {
 
 # Cosmetic free text (device title): drop the unsafe characters instead of
 # rejecting, the same convention notify_set's san() already uses.
+# aud_mark SLOT 1|0 - 1: the admin emptied this sound slot, an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
+aud_mark() {
+    local _am=/lmepisowifi/hotspot_data/.audio_cleared
+    { $BB grep -vx "$1" "$_am" 2>/dev/null; [ "$2" = 1 ] && echo "$1"; } > "$_am.tmp" 2>/dev/null
+    $BB mv "$_am.tmp" "$_am" 2>/dev/null
+}
+# utf8_cut N TEXT - the first N bytes at most, never a part of a character (a cut one shows as a square)
+utf8_cut() {
+    local _uc=$1 _ub
+    while [ "$_uc" -gt 0 ]; do
+        _ub=$(printf '%s' "$2" | $BB tail -c +$((_uc + 1)) | $BB head -c 1 | $BB od -An -v -tu1 | $BB tr -cd '0-9')
+        { [ "${_ub:-0}" -ge 128 ] && [ "${_ub:-0}" -le 191 ]; } || break
+        _uc=$((_uc - 1))
+    done
+    printf '%s' "$2" | $BB head -c "$_uc"
+}
+# rule_off MAC 1|0 - takes away the firewall rules of a session that has ended (1: it was running). A whitelisted device has a copy of its own of the
+# same rules (wl_rules), which stays.
+rule_off() {
+    if [ "$2" != 1 ] && $BB grep -qix "$(printf '%s' "$1" | $BB tr -d ':')" "$WHITELIST_FILE" 2>/dev/null; then return 0; fi
+    iptables -t nat    -D HOTSPOT     -m mac --mac-source "$1" -j RETURN 2>/dev/null
+    iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$1" -j ACCEPT 2>/dev/null
+}
 env_text_san() { printf '%s' "$1" | $BB tr -d '|"\\$\140\000-\037\177'; }
 
 # Per-key format check for config_set. $1 = KEY, $2 = non-empty value.
@@ -674,9 +697,11 @@ cfg_val_ok() {
             # tc rate / size, interpolated unquoted into tc commands: 50mbit, 10k, 1.5mbit
             printf '%s' "$2" | $BB grep -qE '^[0-9]+(\.[0-9]+)?[A-Za-z]{0,8}$' ;;
         INACTIVITY_TIMEOUT|COIN_TIMEOUT|COIN_STRIKE_THRESHOLD|COIN_COOLDOWN|VOUCHER_STRIKE_THRESHOLD|VOUCHER_COOLDOWN)
-            printf '%s' "$2" | $BB grep -qE '^[0-9]{1,7}$' ;;
+            printf '%s' "$2" | $BB grep -qE '^(0|[1-9][0-9]{0,6})$' ;;      # no "010": the shell reads it as 8
         NODEMCU_PORT|PORTAL_PORT)
-            printf '%s' "$2" | $BB grep -qE '^[0-9]{1,5}$' && [ "$2" -ge 1 ] && [ "$2" -le 65535 ] ;;
+            printf '%s' "$2" | $BB grep -qE '^[1-9][0-9]{0,4}$' && [ "$2" -le 65535 ] || return 1
+            # 8080 is this page's own port
+            [ "$1" != PORTAL_PORT ] || [ "$2" != 8080 ] ;;
         AUTO_PAUSE_ENABLED|AUTO_RESUME_ENABLED|RELOAD_AFTER_TIME_ADDED_ENABLED|EQUAL_SHARING_ENABLED|NODEMCU_1_ENABLED|AUTO_SWITCH)
             [ "$2" = "0" ] || [ "$2" = "1" ] ;;
         QOS_QDISC)
@@ -1560,9 +1585,8 @@ if qs_has "action=kick"; then
     fi
     _unlock
 
-    # Cut internet access immediately (whether they were active or already paused)
-    iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
-    iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
+    # Cut internet access immediately (whether they were active or already paused). A data session's rules went with data_pause_mac.
+    if [ "$PAUSED" = "true" ] && [ "$K_DATA" = 0 ]; then rule_off "$MAC" 1; else rule_off "$MAC" 0; fi
 
     # Reset activity bookkeeping + ip map (their paused entry in $PAUSED_DATA stays)
     [ -f "$ACTIVITY_FILE" ] && { $BB grep -v "^$MAC " "$ACTIVITY_FILE" > /tmp/kick_a.tmp 2>/dev/null; $BB mv /tmp/kick_a.tmp "$ACTIVITY_FILE"; }
@@ -1973,6 +1997,7 @@ if qs_has "action=remove_user"; then
     RM_ACTIVITY="/tmp/hotspot_activity.txt"
 
     _lock
+    _RM_WAS=0; $BB grep -q "^$MAC " "$SESSION_DATA" "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && _RM_WAS=1
     [ -f "$SESSION_DATA" ] && { $BB grep -v "^$MAC " "$SESSION_DATA" > /tmp/rm_s.tmp; $BB mv /tmp/rm_s.tmp "$SESSION_DATA"; }
     _users_file_stage_excl "$MAC" && _users_file_commit
 
@@ -1997,8 +2022,7 @@ if qs_has "action=remove_user"; then
     _unlock
 
     # Revoke internet access (no-op if already paused/removed)
-    iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
-    iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
+    rule_off "$MAC" "$_RM_WAS"
     # A client that was running data keeps its QoS class, exactly as a removed time client does:
     # this CGI never calls del_user_qos, and D-36 (A-29) leaves the class in place on every data
     # pause too. Its two iptables rules went with the lines above.
@@ -2075,9 +2099,9 @@ if qs_has "action=users_import"; then
             mac = tolower($1)
             if (mac !~ /^[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]$/) next
             rem = $3; tot = $4
-            if (rem !~ /^[0-9]+$/ || rem+0 <= 0) next
-            if (tot !~ /^[0-9]+$/ || tot+0 <= 0) tot = rem
-            val[mac] = mac " " rem " " tot
+            if (rem !~ /^[0-9]+$/ || rem+0 <= 0 || rem+0 > 999999999) next      # more than 31 years does not fit the shell
+            if (tot !~ /^[0-9]+$/ || tot+0 <= 0 || tot+0 > 999999999) tot = rem
+            val[mac] = sprintf("%s %d %d", mac, rem, tot)
         }
         END { for (m in val) print val[m] }
     ' > "$IMPORT_TMP"
@@ -2138,6 +2162,12 @@ if qs_has "action=users_import"; then
         done < "$IMPORT_TMP"
     } > "${USERS_FILE}.tmp"
     _users_file_commit
+    # The balance is a new one: the part of the old one that expires went with it (it took time away from the imported balance)
+    if [ "$MODE" = "overwrite" ]; then
+        $BB awk '{ print $1 }' "$RV_LIVE_FILE" "$RV_FROZEN_FILE" 2>/dev/null | while read -r mac; do rv_clear "$mac"; done
+    else
+        while read -r mac rem tot; do [ -n "$mac" ] && rv_clear "$mac"; done < "$IMPORT_TMP"
+    fi
     # Imported rows are admin-supplied, never system-auto-paused — strip any
     # of these MACs out of the auto-pause marker so a stale entry from
     # before the import can't make AUTO_RESUME_ENABLED fire on them.
@@ -2745,7 +2775,7 @@ if qs_has "action=nodemcu_add"; then
     read -n "$CONTENT_LENGTH" POST_DATA
     NTITLE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*title=\([^&]*\).*/\1/p' | urldecode | $BB tr -d '|\r\n')
     NMACV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p'   | urldecode | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
-    NPSKV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*psk=\([^&]*\).*/\1/p'   | urldecode | $BB tr -d '|\r\n')
+    NPSKV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*psk=\([^&]*\).*/\1/p'   | urldecode | $BB tr -d '\r\n')
     NENV=$(printf '%s'   "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
 
     NTITLE=$(env_text_san "$NTITLE"); NTITLE=$(printf '%s' "$NTITLE" | $BB cut -c1-64)
@@ -2831,7 +2861,7 @@ if qs_has "action=nodemcu_edit"; then
 
     NTITLE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*title=\([^&]*\).*/\1/p' | urldecode | $BB tr -d '|\r\n')
     NMACV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p'   | urldecode | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
-    NPSKV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*psk=\([^&]*\).*/\1/p'   | urldecode | $BB tr -d '|\r\n')
+    NPSKV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*psk=\([^&]*\).*/\1/p'   | urldecode | $BB tr -d '\r\n')
     NENV=$(printf '%s'   "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
 
     NTITLE=$(env_text_san "$NTITLE"); NTITLE=$(printf '%s' "$NTITLE" | $BB cut -c1-64)
@@ -3365,11 +3395,14 @@ if qs_has "action=coin_toggle"; then
         touch /tmp/coin_enabled
         save_coin_env_var "COIN_ENABLED" "1"
         set_lmehspt_var "COIN_ENABLED" "1"
+        set_globals_var "COIN_ENABLED" "1"        # the one that is read at the next start and survives an update
+        hotspot_running && touch /tmp/hotspot_dhcp_reload     # the NodeMCU's fixed address
         ok_json "{\"ok\":true,\"coin_on\":true}"
     else
         rm -f /tmp/coin_enabled
         save_coin_env_var "COIN_ENABLED" "0"
         set_lmehspt_var "COIN_ENABLED" "0"
+        set_globals_var "COIN_ENABLED" "0"
         ok_json "{\"ok\":true,\"coin_on\":false}"
     fi
 fi
@@ -4083,7 +4116,8 @@ if qs_has "action=ifaces_set"; then
             | head -1
     }
 
-    BR=$(fget hotspot_br); IF=$(fget hotspot_interfaces)
+    # Always the bridge that is there: the DHCP server, the WLAN pages and the vendor's rules all know it by this name. Another one stopped the hotspot.
+    BR=$(read_lmehspt_var HOTSPOT_BR); BR="${BR:-br1}"; IF=$(fget hotspot_interfaces)
     PIP=$(fget portal_ip);  PPT=$(fget portal_port)
 
     [ -z "$BR" ] && err_json "missing_hotspot_br"
@@ -4111,8 +4145,8 @@ if qs_has "action=ifaces_set"; then
         esac
     fi
     [ -z "$PIP" ] || { env_val_safe "$PIP" && _valid_ipv4 "$PIP"; } || err_json "invalid_portal_ip"
-    [ -z "$PPT" ] || { env_val_safe "$PPT" && printf '%s' "$PPT" | $BB grep -qE '^[0-9]{1,5}$' \
-        && [ "$PPT" -ge 1 ] && [ "$PPT" -le 65535 ]; } || err_json "invalid_portal_port"
+    [ "$PPT" != 8080 ] || err_json "port_8080_used"          # this page's own port
+    [ -z "$PPT" ] || cfg_val_ok PORTAL_PORT "$PPT" || err_json "invalid_portal_port"
 
     # Capture current values before overwriting — needed to detect changes
     OLD_PIP=$(read_lmehspt_var PORTAL_IP)
@@ -4282,22 +4316,21 @@ if qs_has "action=portal_set"; then
             | urldecode \
             | head -1
     }
-    san_txt() { printf '%s' "$1" | $BB tr -d '\r\n\\"\\`$<>|;&'; }
+    san_txt() { printf '%s' "$1" | $BB tr -d '\r\n"\\`$<>'; }      # what a quoted value of a sourced file cannot hold; "&" and ";" can
 
     PCFG="$HDATA/portal.env"
     PORTAL_TITLE="lmepisowifi"; PORTAL_BRAND="beta"; PORTAL_LOGO="/img/favicon.ico"
     PORTAL_FOOTER="Your device is identified by MAC address. Vouchers are single-use."
     [ -f "$PCFG" ] && . "$PCFG" 2>/dev/null
 
-    NEW_TITLE=$(san_txt "$(fget title)" | $BB cut -c1-64)
-    NEW_BRAND=$(san_txt "$(fget brand)" | $BB cut -c1-32)
-    NEW_FOOTER=$(san_txt "$(fget footer)" | $BB cut -c1-200)
+    NEW_TITLE=$(utf8_cut 64 "$(san_txt "$(fget title)")")
+    NEW_BRAND=$(utf8_cut 32 "$(san_txt "$(fget brand)")")
+    NEW_FOOTER=$(utf8_cut 200 "$(san_txt "$(fget footer)")")
     RESET_LOGO=$(fget reset_logo)
     [ -n "$NEW_TITLE" ] && PORTAL_TITLE="$NEW_TITLE"
     [ -n "$NEW_BRAND" ] && PORTAL_BRAND="$NEW_BRAND"
-    # Allow explicitly clearing footer by sending an empty string
-    _footer_raw=$(fget footer)
-    [ -n "$_footer_raw" ] && PORTAL_FOOTER="$NEW_FOOTER" || PORTAL_FOOTER=""
+    # An empty footer clears it; "Reset logo" sends none, and that keeps it
+    printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^footer=' && PORTAL_FOOTER="$NEW_FOOTER"
     [ "$RESET_LOGO" = "1" ] && { PORTAL_LOGO="/img/favicon.ico"; rm -f /lmepisowifi/hotspot/img/portal_logo.* 2>/dev/null; }
 
     # Currency symbol: optional, so a page that does not send it never resets it.
@@ -4369,8 +4402,6 @@ if qs_has "action=portal_upload"; then
             ;;
         promo*)
             PNUM="${SLOT#promo}"
-            # Remove any existing promo with a different extension before saving
-            rm -f "/lmepisowifi/hotspot/img/promo${PNUM}".*  2>/dev/null
             DEST="/lmepisowifi/hotspot/img/promo${PNUM}.${EXT}"
             ;;
     esac
@@ -4387,19 +4418,23 @@ if qs_has "action=portal_upload"; then
         printf '%s' "$B64" | openssl enc -d -base64 -A > "${DEST}.tmp" 2>/dev/null \
             || { rm -f "${DEST}.tmp"; err_json "decode_failed"; }
     fi
-    $BB mv "${DEST}.tmp" "$DEST"
+    [ -s "${DEST}.tmp" ] && $BB mv "${DEST}.tmp" "$DEST" || { rm -f "${DEST}.tmp"; err_json "write_failed"; }
+    # The new one is there: now the old one with another ending goes
+    for _old in "${DEST%.*}".*; do [ "$_old" = "$DEST" ] || rm -f "$_old" 2>/dev/null; done
 
     # Only logo upload needs portal.env update
     if [ "$SLOT" = "logo" ]; then
         IMG_PATH="/img/portal_logo.${EXT}"
         PCFG="$HDATA/portal.env"
         PORTAL_TITLE="lmepisowifi"; PORTAL_BRAND="beta"; PORTAL_LOGO="/img/favicon.ico"
+        PORTAL_FOOTER="Your device is identified by MAC address. Vouchers are single-use."
         [ -f "$PCFG" ] && . "$PCFG" 2>/dev/null
         PORTAL_LOGO="$IMG_PATH"
         mkdir -p "$HDATA"
         { printf 'PORTAL_TITLE="%s"\n' "$PORTAL_TITLE"
           printf 'PORTAL_BRAND="%s"\n' "$PORTAL_BRAND"
-          printf 'PORTAL_LOGO="%s"\n'  "$PORTAL_LOGO"; } > "$PCFG.tmp"
+          printf 'PORTAL_LOGO="%s"\n'  "$PORTAL_LOGO"
+          printf 'PORTAL_FOOTER="%s"\n' "$PORTAL_FOOTER"; } > "$PCFG.tmp"
         $BB mv "$PCFG.tmp" "$PCFG"
         ok_json "{\"ok\":true,\"path\":\"$(esc_json "$IMG_PATH")\"}"
     else
@@ -4521,12 +4556,6 @@ if qs_has "action=portal_audio_upload"; then
     }
 
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
-    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
-    if [ -n "$SLOT" ]; then
-        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
-        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
-        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
-    fi
     EXT=$( fget audio_ext  | $BB tr -cd 'a-z0-9' | $BB cut -c1-4)
 
     # Base64: only +, /, = and = need re-encoding
@@ -4540,8 +4569,6 @@ if qs_has "action=portal_audio_upload"; then
     [ -z "$B64" ] && err_json "no_data"
 
     mkdir -p /lmepisowifi/hotspot/audio
-    # Remove any existing file for this slot (different extension)
-    rm -f "/lmepisowifi/hotspot/audio/${SLOT}".* 2>/dev/null
     DEST="/lmepisowifi/hotspot/audio/${SLOT}.${EXT}"
 
     # Disk-space guard: reject before writing if the file would breach the 3 MB floor
@@ -4555,7 +4582,9 @@ if qs_has "action=portal_audio_upload"; then
         printf '%s' "$B64" | openssl enc -d -base64 -A > "${DEST}.tmp" 2>/dev/null \
             || { rm -f "${DEST}.tmp"; err_json "decode_failed"; }
     fi
-    $BB mv "${DEST}.tmp" "$DEST"
+    [ -s "${DEST}.tmp" ] && $BB mv "${DEST}.tmp" "$DEST" || { rm -f "${DEST}.tmp"; err_json "write_failed"; }
+    for _old in "${DEST%.*}".*; do [ "$_old" = "$DEST" ] || rm -f "$_old" 2>/dev/null; done
+    aud_mark "$SLOT" 0
 
     ok_json "{\"ok\":true,\"path\":\"/audio/${SLOT}.${EXT}\"}"
 fi
@@ -4575,14 +4604,9 @@ if qs_has "action=portal_audio_clear"; then
             | head -1
     }
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
-    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
-    if [ -n "$SLOT" ]; then
-        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
-        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
-        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
-    fi
     case "$SLOT" in bg_music|coin_sound|insert_bg_music) ;; *) err_json "bad_slot" ;; esac
     rm -f "/lmepisowifi/hotspot/audio/${SLOT}".* 2>/dev/null
+    aud_mark "$SLOT" 1
     ok_json "{\"ok\":true}"
 fi
 
@@ -4622,12 +4646,6 @@ if qs_has "action=sound_select"; then
             | head -1
     }
     SLOT=$(fget audio_slot | $BB tr -cd 'a-z_')
-    # slots the admin emptied: an update must not bring the shipped sound back (ota.sh, module_ctl.sh)
-    if [ -n "$SLOT" ]; then
-        $BB grep -vx "$SLOT" /lmepisowifi/hotspot_data/.audio_cleared > /tmp/audio_cleared.tmp 2>/dev/null
-        if qs_has "action=portal_audio_clear"; then echo "$SLOT" >> /tmp/audio_cleared.tmp; fi
-        cat /tmp/audio_cleared.tmp > /lmepisowifi/hotspot_data/.audio_cleared 2>/dev/null; rm -f /tmp/audio_cleared.tmp
-    fi
     SID=$(fget sound_id | $BB tr -cd 'a-z0-9_-' | $BB cut -c1-48)
     case "$SLOT" in bg_music|coin_sound|insert_bg_music) ;; *) err_json "bad_slot" ;; esac
     [ -n "$SID" ] || err_json "bad_id"
@@ -4635,6 +4653,7 @@ if qs_has "action=sound_select"; then
     [ -f "$SOUND_CTL" ] || err_json "sound_ctl_missing"
     _sc_out=$(sh "$SOUND_CTL" select "$SLOT" "$SID" 2>/dev/null)
     [ -n "$_sc_out" ] || err_json "sound_ctl_failed"
+    case "$_sc_out" in *'"ok":true'*) aud_mark "$SLOT" 0 ;; esac
     ok_json "$_sc_out"
 fi
 

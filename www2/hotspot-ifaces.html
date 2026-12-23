@@ -127,20 +127,15 @@
         within seconds. Everyone on its WiFi is disconnected for a moment and keeps their time.
     </div>
 
-    <!-- ── Bridge name ──────────────────────────────────────── -->
+    <!-- ── Portal port ──────────────────────────────────────── -->
     <div class="card mb-3">
-        <div class="card-header">Bridge Interface</div>
+        <div class="card-header">Portal Port</div>
         <div class="card-body">
             <div class="row g-3">
-                <div class="col-12 col-sm-8">
-                    <label class="form-label">Bridge Device Name</label>
-                    <input type="text" class="form-control" id="bridge-name" placeholder="br1">
-                    <div class="field-hint">The bridge device that enslaves hotspot ports (e.g. <code>br1</code>)</div>
-                </div>
-                <div class="col-12 col-sm-4">
-                    <label class="form-label">Portal Port</label>
+                <div class="col-12 col-sm-6">
+                    <label class="form-label" for="portal-port">Portal Port</label>
                     <input type="number" class="form-control" id="portal-port" placeholder="80" min="1" max="65535">
-                    <div class="field-hint">HTTP port for the hotspot portal. The gateway IP and DHCP range are set on the <a href="/hotspot-dhcp.html">DHCP Settings</a> page.</div>
+                    <div class="field-hint">HTTP port for the hotspot portal (not 8080, this page uses it). The gateway IP and DHCP range are set on the <a href="/hotspot-dhcp.html">DHCP Settings</a> page.</div>
                 </div>
             </div>
         </div>
@@ -200,7 +195,6 @@ function loadIfaces(){
             _data = d;
             _selected = (d.hotspot_interfaces || '').split(/\s+/).filter(Boolean);
 
-            document.getElementById('bridge-name').value  = d.hotspot_br   || '';
             document.getElementById('portal-port').value  = d.portal_port  || '';
             _origPort = String(d.portal_port || '');
             document.getElementById('bridge-name-label').textContent = '(' + (d.hotspot_br||'br1') + ')';
@@ -308,11 +302,10 @@ async function nodemcuPortalNote(){
 }
 
 async function saveIfaces(){
-    var br     = document.getElementById('bridge-name').value.trim();
     var pport  = document.getElementById('portal-port').value.trim();
     var ifaces = _selected.join(' ');
 
-    if (!br)    { toastr.warning('Bridge name is required (e.g. br1)'); return; }
+    if (pport === '8080') { toastr.warning('Port 8080 is used by this admin page'); return; }
     if (!ifaces){ toastr.warning('Select at least one interface'); return; }
 
     if (pport && _origPort && pport !== _origPort && !(await lmeConfirm('The portal port changes from '+_origPort+' to '+pport+'.'
@@ -322,8 +315,7 @@ async function saveIfaces(){
     fetch('/cgi-bin/hotspot.cgi?action=ifaces_set', {
         method:'POST',
         headers:{'Content-Type':'application/x-www-form-urlencoded'},
-        body: 'hotspot_br='         + encodeURIComponent(br)
-            + '&hotspot_interfaces='+ encodeURIComponent(ifaces)
+        body: 'hotspot_interfaces='+ encodeURIComponent(ifaces)
             + '&portal_port='       + encodeURIComponent(pport)
     })
     .then(function(r){ return r.json(); })

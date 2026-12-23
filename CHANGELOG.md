@@ -124,6 +124,15 @@
   - A NodeMCU that already runs a newer version is left alone, not taken back to an older one.
   - If a download mirror sends the wrong file, the router asks GitHub itself.
   - A scheduled reboot waits for a running update (at most 10 minutes).
+- **Hotspot pages: ten fixes from a second audit.**
+  - *Kick* and *Remove* no longer cut off a whitelisted device, also from Telegram. *Kick All* only kicks who is online.
+  - Switching the coin slots off is remembered after a restart and an update.
+  - An imported balance no longer keeps the expiry of the old one. Impossible numbers are skipped.
+  - The portal port cannot be 8080 (the admin page uses it). The bridge name can no longer be changed: any other name stopped the hotspot.
+  - Uploading or resetting the logo keeps your footer text. `&` and `;` are allowed in the portal's texts, and a long text is not cut inside a letter.
+  - A failed upload of a picture or sound keeps the old one.
+  - A coin slot key with a `|` in it is refused. It was stored without it, and then did not match the NodeMCU's.
+  - Numbers with a zero in front (`010`) are refused in the settings, and `/addtime 030` gives 30 minutes, not 24.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

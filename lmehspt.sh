@@ -3808,6 +3808,8 @@ hwnat_off          # D-17: keep hardware NAT off while the hotspot runs (silent 
 # The data folder must exist before anything below reads or writes it (a new volume has none; startup.sh makes it too,
 # this covers a hotspot started by hand, by ota.sh or by module_ctl.sh).
 $BB mkdir -p "${USERS_FILE%/*}" 2>/dev/null
+# parts of an upload (Hotspot > Portal > Your Own Page) that a power cut left behind
+rm -f /lmepisowifi/hotspot_data/custom_portal/.up.* 2>/dev/null
 
 # Paused time with a "Valid" limit, saved by an older version: note which boot it belongs to, while the uptime can still tell
 if type rv_stamp_boot >/dev/null 2>&1; then _lock; rv_stamp_boot "$($BB awk '{print int($1)}' /proc/uptime)"; _unlock; fi

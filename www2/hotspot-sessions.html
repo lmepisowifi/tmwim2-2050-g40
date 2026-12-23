@@ -1038,10 +1038,11 @@ async function removeUser(mac, btn){
 }
 
 async function kickAll(){
-    if (!_sessions.length) return;
-    if (!(await lmeConfirm('Kick all '+_sessions.length+' session(s)?', {title:'Kick all sessions', okText:'Kick all', danger:true}))) return;
+    var run = _sessions.filter(function(s){ return !s.paused && !s.coins_only; });      // the others are not online
+    if (!run.length) { toastr.info('Nobody is online.'); return; }
+    if (!(await lmeConfirm('Kick all '+run.length+' session(s) that are online?', {title:'Kick all sessions', okText:'Kick all', danger:true}))) return;
     showOverlay('Kicking all sessions…');
-    var macs = _sessions.map(function(s){ return s.mac; });
+    var macs = run.map(function(s){ return s.mac; });
     var chain = Promise.resolve();
     macs.forEach(function(mac){
         chain = chain.then(function(){

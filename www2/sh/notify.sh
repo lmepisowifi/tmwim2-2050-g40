@@ -756,6 +756,8 @@ cmd_kick() {
     _hs_unlock
 
     # Time path unchanged (_KD=0). A data kick already removed its rules; a data kick that failed must leave the running session and its rules alone.
+    # A whitelisted device has a copy of its own of the rules: that one stays.
+    [ "$PAUSED" != "true" ] && [ "$_KD" = 0 ] && bb grep -qix "$(printf '%s' "$MAC" | bb tr -d ':')" "$HDATA/whitelist.txt" 2>/dev/null && _KD=3
     [ "$_KD" = 0 ] && iptables -t nat    -D HOTSPOT     -m mac --mac-source "$MAC" -j RETURN 2>/dev/null
     [ "$_KD" = 0 ] && iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$MAC" -j ACCEPT 2>/dev/null
     [ "$_KD" != 2 ] && [ -f "$ACTIVITY_FILE" ] && { bb grep -v "^$MAC " "$ACTIVITY_FILE" > /tmp/tgkick_a.tmp 2>/dev/null; bb mv /tmp/tgkick_a.tmp "$ACTIVITY_FILE"; }
@@ -823,7 +825,8 @@ cmd_add_time() {
         RESPONSE=$(tpl_render "$TPL_CMD_BADMAC" input "$ARG1")
         return
     fi
-    MINS=$(printf '%s' "$ARG2" | bb tr -cd '0-9')
+    MINS=$(printf '%s' "$ARG2" | bb tr -cd '0-9' | bb sed 's/^0*//')       # "030" is 30, not 24
+    [ "${#MINS}" -le 7 ] || MINS=""
     if [ -z "$MINS" ] || [ "$MINS" -le 0 ] 2>/dev/null; then
         RESPONSE=$(tpl_render "$TPL_CMD_BADMINUTES")
         return
@@ -927,7 +930,8 @@ cmd_remove_time() {
         RESPONSE=$(tpl_render "$TPL_CMD_BADMAC" input "$ARG1")
         return
     fi
-    MINS=$(printf '%s' "$ARG2" | bb tr -cd '0-9')
+    MINS=$(printf '%s' "$ARG2" | bb tr -cd '0-9' | bb sed 's/^0*//')       # "030" is 30, not 24
+    [ "${#MINS}" -le 7 ] || MINS=""
     if [ -z "$MINS" ] || [ "$MINS" -le 0 ] 2>/dev/null; then
         RESPONSE=$(tpl_render "$TPL_CMD_BADMINUTES")
         return
