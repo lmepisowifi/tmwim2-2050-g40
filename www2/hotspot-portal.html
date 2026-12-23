@@ -161,6 +161,9 @@
             .audio-actions, .promo-actions { width:100%; }
             .audio-actions .btn, .promo-actions .btn { flex:1 1 auto; }
         }
+        .own-row { display:flex; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid var(--border-color); }
+        .own-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:13.5px; font-weight:600; }
+        .own-row .field-hint { flex:none; }
     </style>
 </head>
 <body>
@@ -171,6 +174,9 @@
 if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
 <div class="container mt-4" style="max-width:980px;">
+<div id="own-note" style="display:none;border:1px solid var(--border-color);border-left:3px solid #f59e0b;border-radius:8px;background:var(--bg-surface);padding:10px 14px;margin-bottom:14px;font-size:13px;">
+    Customers get <a href="#own-card">your own page</a>. The settings below only change the built-in page, and what your page takes from them.
+</div>
 <div class="row g-3">
 
 <!-- LEFT column -->
@@ -473,6 +479,33 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 </div>
 
 </div><!-- /css-section -->
+
+<!-- ═══════════════ The operator's own portal page ═══════════════ -->
+<div class="card mb-3" id="own-card">
+    <div class="card-header d-flex align-items-center justify-content-between">
+        <span>Your Own Page</span>
+        <div class="form-check form-switch m-0 d-flex align-items-center gap-2">
+            <input class="form-check-input m-0" type="checkbox" role="switch" id="own-on" disabled>
+            <label class="form-check-label" for="own-on" style="font-size:12px;">Use on portal</label>
+        </div>
+    </div>
+    <div class="card-body">
+        <div class="field-hint mb-3" style="font-size:12.5px;">Replace the whole portal with your own HTML page. Start from one of these two, change it, and upload it.
+            <a href="https://lmepisowifi.github.io/docs.html#hs-ownpage" target="_blank" rel="noopener">How to make your page</a></div>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+            <a class="btn btn-outline-secondary btn-sm" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=portal" download="portal.html">Download standard page</a>
+            <a class="btn btn-outline-secondary btn-sm" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=simple" download="simple-portal.html">Download simple page</a>
+        </div>
+        <div id="own-list" class="mb-2"></div>
+        <div id="own-warn" style="display:none;margin:8px 0;border:1px solid #f59e0b;background:rgba(245,158,11,.08);border-radius:8px;padding:8px 12px;font-size:12.5px;"></div>
+        <div class="d-flex flex-wrap gap-2 align-items-center">
+            <button class="btn btn-primary btn-sm" id="own-pick" disabled>Upload files</button>
+            <a class="btn btn-outline-secondary btn-sm" id="own-open" href="#" target="_blank" rel="noopener" hidden>Open my page &#8599;</a>
+            <span class="field-hint" id="own-space" style="margin:0;"></span>
+        </div>
+        <input type="file" id="own-file" multiple hidden accept=".html,.htm,.css,.js,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.ico,.woff,.woff2,.ttf,.mp3,.ogg,.wav">
+    </div>
+</div>
 </div><!-- /container -->
 
 <!-- Hidden file inputs for each promo slot -->
@@ -1696,6 +1729,110 @@ loadConfig();
     refresh();
     loadThemes();
     loadAll().then(startPreview);
+})();
+
+/* ────────────────────────────────────────────────────────────────
+   Your Own Page: the operator's HTML page instead of the built-in portal.
+   The files are in hotspot_data/custom_portal and are served as /custom/...
+──────────────────────────────────────────────────────────────── */
+(function () {
+    var $ = function (id) { return document.getElementById(id); }, S = null, base = '', busy = false;
+    var OKNAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/, OKEXT = /\.(html?|css|js|json|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|mp3|ogg|wav)$/i, MAXFILE = 4194304;
+    var ERR = { bad_name: 'This file name can\u2019t be used.', bad_type: 'This kind of file can\u2019t be used.', too_large: 'The file is larger than 4 MB.', insufficient_space: 'Not enough storage space on the router.',
+        cut_short: 'The upload was cut off. Try again.', no_page: 'Upload a page first.', write_failed: 'The router could not save the file.', too_many: 'No more than 40 files.' };
+    function api(q, body) { return fetch('/cgi-bin/hotspot.cgi?action=' + q, body === undefined ? { cache: 'no-store' } : { method: 'POST', body: body }).then(function (r) { return r.json(); }); }
+    function size(n) { return n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; }
+    function fail(d) { toastr.error(ERR[d && d.error] || 'That did not work. Try again.'); }
+
+    function load() {
+        return api('own_info').then(function (d) { if (!d.ok) throw 0; S = d; draw(); return check(); })
+            .catch(function () { $('own-list').textContent = 'The list could not be loaded.'; });
+    }
+    function has(n) { return S.files.some(function (f) { return f.name === n; }); }
+    function draw() {
+        var box = $('own-list'); box.textContent = '';
+        S.files.sort(function (a, b) { return a.name === 'index.html' ? -1 : b.name === 'index.html' ? 1 : a.name < b.name ? -1 : 1; }).forEach(function (f) {
+            var row = document.createElement('div'); row.className = 'own-row';
+            var n = document.createElement('span'); n.className = 'own-name'; n.textContent = f.name === 'index.html' ? 'index.html (your page)' : f.name;
+            var s = document.createElement('span'); s.className = 'field-hint'; s.style.margin = 0; s.textContent = size(f.size);
+            var g = document.createElement('a'); g.className = 'btn btn-outline-secondary btn-sm'; g.textContent = 'Download'; g.href = '/cgi-bin/hotspot.cgi?action=own_get&name=' + encodeURIComponent(f.name); g.setAttribute('download', f.name);
+            var x = document.createElement('button'); x.className = 'btn btn-outline-danger btn-sm'; x.textContent = 'Delete'; x.onclick = function () { del(f.name); };
+            [n, s, g, x].forEach(function (e) { row.appendChild(e); }); box.appendChild(row);
+        });
+        $('own-on').checked = S.on; $('own-on').disabled = !has('index.html'); $('own-pick').disabled = false;
+        $('own-open').hidden = !(has('index.html') && base); $('own-open').href = base + '/custom/index.html';
+        $('own-space').textContent = size(S.free) + ' free';
+        $('own-note').style.display = S.on ? '' : 'none';
+    }
+    // What would not work on a customer's phone. The page is only read, never run here.
+    function check() {
+        var w = $('own-warn'); w.style.display = 'none'; w.textContent = '';
+        if (!has('index.html')) return;
+        return fetch('/cgi-bin/hotspot.cgi?action=own_get&name=index.html', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+            var all = [t], js = S.files.filter(function (f) { return /\.js$/i.test(f.name); });
+            return Promise.all(js.map(function (f) { return fetch('/cgi-bin/hotspot.cgi?action=own_get&name=' + encodeURIComponent(f.name), { cache: 'no-store' }).then(function (r) { return r.text(); }); })).then(function (more) {
+                var code = all.concat(more).join('\n'), out = findings(t, code);
+                out.forEach(function (m) { var d = document.createElement('div'); d.textContent = m; w.appendChild(d); });
+                w.style.display = out.length ? '' : 'none';
+            });
+        }).catch(function () {});
+    }
+    function findings(html, code) {
+        var out = [], ext = [], miss = [], m, re = /<(script|link|img|source|audio|iframe)\b[^>]*?\s(?:src|href)\s*=\s*["']?([^"'\s>]+)/gi, plain = html.replace(/<!--[\s\S]*?-->/g, '').replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi, '$1');
+        while ((m = re.exec(plain))) {
+            var u = m[2].split(/[?#]/)[0];
+            if (/^(https?:)?\/\//i.test(u)) ext.push(u.replace(/^(https?:)?\/\//i, '').split('/')[0]);
+            else if (u && !/^(data:|\/|#|blob:|about:|javascript:)/i.test(u)) { u = u.replace(/^\.\//, ''); if (!has(u)) miss.push(u); }
+            else if (/^\/custom\//.test(u) && !has(u.slice(8))) miss.push(u.slice(8));
+        }
+        var uniq = function (a) { return a.filter(function (x, i) { return a.indexOf(x) === i; }); };
+        if (!/status\.sh/.test(code)) out.push('The page never asks for the remaining time (/cgi-bin/status.sh).');
+        if (!/coin\.sh/.test(code)) out.push('The page has no Insert Coin (/cgi-bin/coin.sh).');
+        if (!/login\.sh/.test(code)) out.push('The page has no voucher and no Resume (/cgi-bin/login.sh).');
+        if (/\.sh/.test(code) && /["'`]cgi-bin\//.test(code)) out.push('Addresses must begin with a slash: /cgi-bin/\u2026');
+        if (ext.length) out.push('Not reachable before a customer has paid: ' + uniq(ext).slice(0, 4).join(', ') + '. Upload these files here instead.');
+        if (miss.length) out.push('Used by the page, but not uploaded: ' + uniq(miss).slice(0, 6).join(', ') + '.');
+        if (html.length > 1048576) out.push('The page is ' + size(html.length) + '. It will open slowly on a phone.');
+        return out;
+    }
+    async function upload(list) {
+        if (busy || !list.length) return;
+        var files = Array.prototype.slice.call(list), pages = files.filter(function (f) { return /\.html?$/i.test(f.name); }), renamed = '';
+        var jobs = files.map(function (f) { return { f: f, name: f.name }; });
+        // the only page of the upload is the portal, whatever it is called
+        if (pages.length === 1 && !has(pages[0].name) && !files.some(function (f) { return f.name === 'index.html'; })) jobs.forEach(function (j) { if (j.f === pages[0]) { renamed = j.name; j.name = 'index.html'; } });
+        for (var i = 0; i < jobs.length; i++) {
+            if (!OKEXT.test(jobs[i].name)) return toastr.error(jobs[i].name + ': this kind of file can\u2019t be used.');
+            if (!OKNAME.test(jobs[i].name)) return toastr.error(jobs[i].name + ': rename the file. Only letters, digits, dots, dashes and underscores.');
+            if (jobs[i].f.size > MAXFILE) return toastr.error(jobs[i].name + ' is larger than 4 MB.');
+            if (!jobs[i].f.size) return toastr.error(jobs[i].name + ' is empty.');
+        }
+        var page = jobs.filter(function (j) { return j.name === 'index.html'; })[0];
+        if (page && !/<(!doctype|html|head|body|div|main|script)\b/i.test(await page.f.slice(0, 65536).text())) return toastr.error('This is not an HTML page.');
+        if (page && S.on && has('index.html') && !(await lmeConfirm('Your page is in use. Customers get the new one at once.', { title: 'Replace your page?', okText: 'Replace' }))) return;
+        busy = true; $('own-pick').disabled = true;
+        try {
+            for (i = 0; i < jobs.length; i++) {
+                $('own-pick').textContent = 'Uploading ' + (i + 1) + ' of ' + jobs.length + '\u2026';
+                var d = await api('own_put&name=' + encodeURIComponent(jobs[i].name), jobs[i].f);
+                if (!d.ok) { fail(d); break; }
+            }
+            if (i === jobs.length) toastr.success(renamed && renamed !== 'index.html' ? renamed + ' is your page now (index.html).' : 'Uploaded.');
+        } catch (e) { toastr.error('Network error. Try again.'); }
+        busy = false; $('own-pick').textContent = 'Upload files'; $('own-file').value = ''; load();
+    }
+    async function del(n) {
+        var page = n === 'index.html';
+        if (!(await lmeConfirm(page && S.on ? 'Your page is in use. The portal goes back to the built-in page.' : 'Delete ' + n + ' from the router?', { title: 'Delete file?', okText: 'Delete', danger: true }))) return;
+        api('own_del&name=' + encodeURIComponent(n), '').then(function (d) { if (d.ok) toastr.success('Deleted.'); else fail(d); load(); }, fail);
+    }
+    $('own-pick').onclick = function () { $('own-file').click(); };
+    $('own-file').onchange = function () { upload(this.files); };
+    $('own-on').onchange = function () {
+        var box = this, on = box.checked; box.disabled = true;
+        api('own_set&on=' + (on ? 1 : 0), '').then(function (d) { if (d.ok) toastr.success(on ? 'Customers now get your page.' : 'Customers now get the built-in page.'); else fail(d); load(); }, function (e) { fail(e); load(); });
+    };
+    api('config_get').then(function (c) { if (c && c.portal_ip) base = 'http://' + c.portal_ip + (c.portal_port && String(c.portal_port) !== '80' ? ':' + c.portal_port : ''); }).catch(function () {}).then(load);
 })();
 </script>
 </body>

@@ -3910,6 +3910,12 @@ checkCoinEnabled();
   fetch('/cgi-bin/portal_config.sh', {cache: 'no-store'})
   .then(function(r){ return r.json(); })
   .then(function(c){
+    // The operator uses a page of their own (www2 > Hotspot > Portal > Your Own Page) and somebody opened the built-in one by its
+    // address. /index.html?builtin=1 stays here: the way back when the own page does not work. A copy of this page under /custom/ stays too.
+    if(c.custom === true && !/^\/custom\//.test(location.pathname) && !/[?&](builtin|cssprev)=1(&|$)/.test(location.search)){
+      location.replace('/custom/index.html'); return;
+    }
+
     // 1. Update text and title
     if(c.title){ document.querySelector('.portal-title').textContent=c.title; }
     if(c.brand)  document.querySelector('.portal-brand').textContent=c.brand;

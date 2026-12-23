@@ -3445,7 +3445,9 @@ case "\${REQUEST_URI%%\\?*}" in
         ;;
     *)
         _cb="\$(\$BB date +%s)"
-        _loc="http://\${_srv_ip}:\${_srv_port}/index.html?v=\${_cb}"
+        # the operator's own page (Hotspot > Portal > Your Own Page) when it is switched on and there
+        _page=index.html; [ -f /lmepisowifi/hotspot_data/custom_portal.on ] && [ -s /lmepisowifi/hotspot/custom/index.html ] && _page=custom/index.html
+        _loc="http://\${_srv_ip}:\${_srv_port}/\${_page}?v=\${_cb}"
         ;;
 esac
 
@@ -3771,6 +3773,9 @@ fi
     # correct 204/Success response there. detect.sh (an earlier, MAC/session-aware
     # take on this same redirect) was removed — 404to302 + redirect.sh below
     # is the actual, simpler path every unauthenticated probe hits in production.
+
+    # The operator's own portal page is in hotspot_data (an update does not touch it) and is served as /custom/.
+    [ -d /lmepisowifi/hotspot_data/custom_portal ] && [ ! -e custom ] && ln -s ../hotspot_data/custom_portal custom 2>/dev/null
 
     # Create the 302 redirect CGI script (single source of truth). This is the
     # magic that reliably triggers the "Sign in to network" prompt for any

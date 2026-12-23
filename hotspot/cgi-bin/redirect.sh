@@ -39,7 +39,9 @@ case "${REQUEST_URI%%\?*}" in
     *)
         _cb="${EPOCHSECONDS:-}"      # the shell of BusyBox 1.37 has the clock built in, 1.22 does not
         case "$_cb" in ''|*[!0-9]*) _cb="$($BB date +%s)" ;; esac
-        _loc="http://${_srv_ip}:${_srv_port}/index.html?v=${_cb}"
+        # the operator's own page (Hotspot > Portal > Your Own Page) when it is switched on and there
+        _page=index.html; [ -f /lmepisowifi/hotspot_data/custom_portal.on ] && [ -s /lmepisowifi/hotspot/custom/index.html ] && _page=custom/index.html
+        _loc="http://${_srv_ip}:${_srv_port}/${_page}?v=${_cb}"
         ;;
 esac
 

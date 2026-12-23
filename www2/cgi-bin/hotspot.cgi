@@ -67,6 +67,8 @@ case "$QUERY_STRING" in *action=*)
 esac
 if [ "$_ACT_PRE" = "portal_upload" ] || [ "$_ACT_PRE" = "portal_audio_upload" ]; then
     [ "$CONTENT_LENGTH" -gt 15728640 ] && CONTENT_LENGTH=15728640
+elif [ "$_ACT_PRE" = "own_put" ]; then
+    :      # goes straight to a file, and own_put refuses what is too large
 elif [ "$_ACT_PRE" = "portal_css_save" ] || [ "$_ACT_PRE" = "portal_css_draft" ]; then
     # base64 of a <=24 KB stylesheet is ~33 KB (a bit more once +/= are
     # %-encoded). Anything cut short by this cap fails the css_len cross-check
@@ -4389,6 +4391,80 @@ if qs_has "action=portal_upload"; then
         ok_json "{\"ok\":true,\"path\":\"$(esc_json "$IMG_PATH")\"}"
     fi
 fi
+
+# ================================================================
+# The operator's own portal page (Hotspot > Portal > Your Own Page)
+#   GET  ?action=own_info                 -> {ok,on,free,files:[{name,size}]}
+#   POST ?action=own_put&name=N   body: the file itself
+#   POST ?action=own_del&name=N
+#   POST ?action=own_set&on=0|1           needs an index.html
+#   GET  ?action=own_get&name=N           -> the file; &std=portal|simple -> the built-in page, or the small example
+# The files are in hotspot_data/custom_portal: hotspot/ is replaced by an update. hotspot/custom is a link to it, so the portal's web server has
+# them as /custom/N. That server only runs what is in /cgi-bin/, so a file from here is never executed.
+# ================================================================
+case "$_ACT_PRE" in own_*)
+    OWN_DIR="$HDATA/custom_portal"; OWN_ON="$HDATA/custom_portal.on"; OWN_LINK=/lmepisowifi/hotspot/custom
+    OWN_NAME=""; case "&$QUERY_STRING" in *"&name="*) OWN_NAME="&$QUERY_STRING"; OWN_NAME=${OWN_NAME#*"&name="}; OWN_NAME=${OWN_NAME%%&*} ;; esac
+    if [ -n "$OWN_NAME" ]; then
+        case "$OWN_NAME" in [.]*|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-]*) err_json "bad_name" ;; esac
+        [ "${#OWN_NAME}" -le 64 ] || err_json "bad_name"
+    fi
+    case "$_ACT_PRE" in own_put|own_del) [ -n "$OWN_NAME" ] || err_json "bad_name" ;; esac
+    case "$_ACT_PRE" in own_put|own_del|own_set) [ "$REQUEST_METHOD" = POST ] || err_json "bad_method" ;; esac
+    own_link() { [ -e "$OWN_LINK/." ] || { rm -f "$OWN_LINK" 2>/dev/null; ln -s ../hotspot_data/custom_portal "$OWN_LINK" 2>/dev/null; }; }
+
+    case "$_ACT_PRE" in
+    own_info)
+        _ow_l=""
+        for _ow_f in "$OWN_DIR"/*; do
+            [ -f "$_ow_f" ] || continue
+            _ow_s=$($BB wc -c < "$_ow_f" 2>/dev/null | $BB tr -cd '0-9')
+            _ow_l="$_ow_l,{\"name\":\"$(esc_json "${_ow_f##*/}")\",\"size\":${_ow_s:-0}}"
+        done
+        _ow_a=$($BB df -k /lmepisowifi 2>/dev/null | $BB awk 'NR==2 {print $4+0}'); _ow_a=$(( ${_ow_a:-0} - 3072 )); [ "$_ow_a" -lt 0 ] && _ow_a=0
+        _ow_o=false; [ -f "$OWN_ON" ] && [ -s "$OWN_DIR/index.html" ] && _ow_o=true
+        ok_json "{\"ok\":true,\"on\":$_ow_o,\"free\":$(( _ow_a * 1024 )),\"files\":[${_ow_l#,}]}" ;;
+    own_put)
+        case "$OWN_NAME" in *.html|*.htm|*.css|*.js|*.json|*.png|*.jpg|*.jpeg|*.gif|*.webp|*.svg|*.ico|*.woff|*.woff2|*.ttf|*.mp3|*.ogg|*.wav) ;;
+            *.HTML|*.HTM|*.CSS|*.JS|*.PNG|*.JPG|*.JPEG|*.GIF|*.WEBP|*.SVG|*.ICO|*.MP3) ;; *) err_json "bad_type" ;; esac
+        { [ "${#CONTENT_LENGTH}" -le 7 ] && [ "$CONTENT_LENGTH" -le 4194304 ]; } || err_json "too_large"
+        [ "$CONTENT_LENGTH" -gt 0 ] || err_json "cut_short"
+        _ow_a=$($BB df -k /lmepisowifi 2>/dev/null | $BB awk 'NR==2 {print $4+0}')
+        [ $(( ${_ow_a:-0} - CONTENT_LENGTH / 1024 )) -lt 3072 ] && err_json "insufficient_space"
+        mkdir -p "$OWN_DIR" 2>/dev/null
+        if [ ! -e "$OWN_DIR/$OWN_NAME" ]; then
+            _ow_n=0; for _ow_f in "$OWN_DIR"/*; do _ow_n=$((_ow_n + 1)); done
+            [ "$_ow_n" -lt 40 ] || err_json "too_many"
+        fi
+        _ow_t="$OWN_DIR/.up.$$"
+        $BB head -c "$CONTENT_LENGTH" > "$_ow_t" 2>/dev/null
+        _ow_s=$($BB wc -c < "$_ow_t" 2>/dev/null | $BB tr -cd '0-9')
+        [ "$_ow_s" = "$CONTENT_LENGTH" ] || { rm -f "$_ow_t"; err_json "cut_short"; }
+        $BB chmod 644 "$_ow_t" 2>/dev/null
+        $BB mv -f "$_ow_t" "$OWN_DIR/$OWN_NAME" 2>/dev/null || { rm -f "$_ow_t"; err_json "write_failed"; }
+        own_link; $BB sync
+        ok_json '{"ok":true}' ;;
+    own_del)
+        rm -f "$OWN_DIR/$OWN_NAME" 2>/dev/null
+        [ -s "$OWN_DIR/index.html" ] || rm -f "$OWN_ON"
+        ok_json '{"ok":true}' ;;
+    own_set)
+        case "&$QUERY_STRING&" in
+            *"&on=1&"*) [ -s "$OWN_DIR/index.html" ] || err_json "no_page"; own_link; [ -s "$OWN_LINK/index.html" ] && : > "$OWN_ON" || err_json "write_failed" ;;
+            *) rm -f "$OWN_ON" ;;
+        esac
+        ok_json '{"ok":true}' ;;
+    own_get)
+        case "&$QUERY_STRING&" in *"&std=portal&"*) _ow_f=/lmepisowifi/hotspot/index.html; OWN_NAME=portal.html ;;
+            *"&std=simple&"*) _ow_f=/lmepisowifi/hotspot/examples/simple-portal.html; OWN_NAME=simple-portal.html ;;
+            *) _ow_f="$OWN_DIR/$OWN_NAME" ;; esac
+        { [ -n "$OWN_NAME" ] && [ -f "$_ow_f" ]; } || err_json "not_found"
+        # always a download, never a page of the admin address: a script in it would run with the admin's session
+        printf 'Status: 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename="%s"\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n\r\n' "$OWN_NAME"
+        cat "$_ow_f"; exit 0 ;;
+    esac
+    err_json "bad_action" ;;
+esac
 
 # ================================================================
 # POST ?action=portal_clear_promo  body: promo_slot=promo1..promo5

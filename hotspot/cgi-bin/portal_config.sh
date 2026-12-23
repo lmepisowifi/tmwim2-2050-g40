@@ -103,8 +103,12 @@ for _e in mp3 ogg wav; do
     fi
 done
 
+# "custom":true only while the operator's own page is in use: the built-in page then goes there (somebody opened it by its address)
+CUSTOM_JSON=""
+[ -f "$HDATA/custom_portal.on" ] && [ -s /lmepisowifi/hotspot/custom/index.html ] && CUSTOM_JSON=',"custom":true'
+
 printf "Content-Type: application/json\r\nCache-Control: no-cache, no-store\r\n\r\n"
-printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","coin_sound":"%s","insert_bg_music":"%s","footer":"%s","theme":"%s","currency":"%s"}\n' \
+printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","coin_sound":"%s","insert_bg_music":"%s","footer":"%s","theme":"%s","currency":"%s"%s}\n' \
     "$(esc_j "$PORTAL_TITLE")" \
     "$(esc_j "$PORTAL_BRAND")" \
     "$(esc_j "$PORTAL_LOGO")" \
@@ -114,4 +118,4 @@ printf '{"title":"%s","brand":"%s","logo":"%s","promos":[%s],"bg_music":"%s","co
     "$(esc_j "$INSERT_BG_MUSIC")" \
     "$(esc_j "$PORTAL_FOOTER")" \
     "$PORTAL_THEME" \
-    "$(esc_j "$PORTAL_CURRENCY")"
+    "$(esc_j "$PORTAL_CURRENCY")" "$CUSTOM_JSON"

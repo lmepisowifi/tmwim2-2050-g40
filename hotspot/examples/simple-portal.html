@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WiFi</title>
+<!--
+  A small portal page to start from: everything a customer needs, and nothing else. Change the texts, the colours and the layout as you like;
+  the script at the end finds its elements by id, so keep the ids that you use. A part you don't want can be deleted together with its lines
+  in the script. Upload it on the router: Hotspot > Portal > Your Own Page.
+  What each address (/cgi-bin/...) answers is described on https://lmepisowifi.github.io/docs.html#hs-ownpage
+-->
+<style>
+  :root { --bg:#10141a; --card:#1b212b; --line:#2d3644; --text:#f2f5f9; --soft:#a5b0c0; --main:#ffb020; --main-text:#1b1300; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px 14px 40px; background:var(--bg); color:var(--text); font:16px/1.45 system-ui, -apple-system, Roboto, sans-serif; }
+  main { max-width:420px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:12px; margin-bottom:16px; }
+  header img { width:44px; height:44px; object-fit:contain; }
+  h1 { font-size:22px; margin:0; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  .state { color:var(--soft); }
+  .big { font-size:38px; font-weight:700; font-variant-numeric:tabular-nums; margin:2px 0 6px; }
+  .soft { color:var(--soft); font-size:14px; }
+  button, input { width:100%; min-height:48px; margin-top:10px; border-radius:10px; border:1px solid var(--line); font:inherit; }
+  button { background:transparent; color:var(--text); font-weight:600; cursor:pointer; }
+  button.main { background:var(--main); color:var(--main-text); border-color:var(--main); }
+  button:disabled { opacity:.45; }
+  input { background:var(--bg); color:var(--text); padding:0 14px; text-transform:uppercase; }
+  table { width:100%; border-collapse:collapse; }
+  td { padding:6px 0; border-top:1px solid var(--line); }
+  td:last-child { text-align:right; }
+  form > :first-child, #slots > :first-child { margin-top:0; }
+  tr:first-child td { border-top:0; }
+  #bank { margin-top:10px; }
+  #msg { position:sticky; bottom:12px; background:var(--text); color:var(--bg); border-radius:10px; padding:12px 14px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header><img id="logo" alt="" hidden><h1 id="title">WiFi</h1></header>
+
+  <!-- 1. How much is left -->
+  <section>
+    <div class="state" id="state">Loading…</div>
+    <div class="big" id="left" hidden></div>
+    <div class="soft" id="expires" hidden></div>
+    <button id="pause" hidden>Pause</button>
+    <button id="resume" class="main" hidden>Resume</button>
+    <button id="free" class="main" hidden>Free WiFi</button>
+  </section>
+
+  <!-- 2. Coins -->
+  <section id="coin-box" hidden>
+    <div id="slots"></div>
+    <div class="soft" id="bank" hidden></div>
+  </section>
+  <section id="coin-run" hidden>
+    <div class="state" id="coin-state"></div>
+    <div class="big" id="coin-amount"></div>
+    <div class="soft" id="coin-gets"></div>
+    <button id="coin-done" class="main">Done</button>
+    <button id="coin-cancel">Cancel</button>
+  </section>
+  <!-- only when you sell both time and data: the customer chooses what the coins buy -->
+  <section id="choose" hidden>
+    <div class="state" id="choose-text"></div>
+    <button id="to-time" class="main">Use for time</button>
+    <button id="to-data" class="main">Use for data</button>
+    <button id="to-later">Later</button>
+  </section>
+
+  <!-- 3. Voucher -->
+  <section id="voucher-box" hidden>
+    <form id="voucher-form">
+      <input id="voucher" placeholder="Voucher code" autocomplete="off" autocapitalize="characters" aria-label="Voucher code">
+      <button>Use voucher</button>
+    </form>
+  </section>
+
+  <!-- 4. Prices -->
+  <section id="rates-box" hidden><table id="rates"></table></section>
+
+  <div id="msg" role="status" hidden></div>
+
+  <p class="soft">Based on <a href="https://github.com/lmepisowifi" style="color:inherit">lmepisowifi</a> · AGPLv3 · <a id="source" href="https://github.com/lmepisowifi/tmwim2-2050-g40" style="color:inherit">Source</a></p>
+</main>
+
+<script>
+var $ = function (id) { return document.getElementById(id); };
+var cur = '₱', status = {}, config = {}, endsAt = 0, sid = '', pollTimer = 0, queueTimer = 0, closing = 0, triedResume = false;
+
+// ── the two ways to talk to the router. Always /cgi-bin/... on the same address: the router knows the phone by its address and a cookie ──
+function get(url) { return fetch('/cgi-bin/' + url, { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+function post(url, body) {
+  return fetch('/cgi-bin/' + url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body }).then(function (r) { return r.json(); });
+}
+
+// ── small helpers ──
+function show(id, on) { $(id).hidden = !on; }
+var msgTimer = 0;
+function say(text) { $('msg').textContent = text; show('msg', true); clearTimeout(msgTimer); msgTimer = setTimeout(function () { show('msg', false); }, 6000); }
+function two(n) { return (n < 10 ? '0' : '') + n; }
+function clock(s) {                                                                  // 93784 -> 1d 02:03:04
+  s = Math.max(0, Math.floor(s)); var d = Math.floor(s / 86400);
+  return (d ? d + 'd ' : '') + two(Math.floor(s % 86400 / 3600)) + ':' + two(Math.floor(s % 3600 / 60)) + ':' + two(s % 60);
+}
+function mins(m) {                                                                   // 90 -> 1h 30m
+  m = Math.round(m); var d = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), r = m % 60, o = [];
+  if (d) o.push(d + 'd'); if (h) o.push(h + 'h'); if (r || !o.length) o.push(r + 'm'); return o.join(' ');
+}
+function bytes(b) { return b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(b < 1e8 ? 1 : 0) + ' MB'; }   // 1 MB = 1,000,000 bytes
+var ERR = {
+  invalid: 'This code is wrong or already used.', expired: 'This voucher has expired.', no_voucher: 'Type a voucher code first.',
+  voucher_disabled: 'Vouchers are switched off.', no_internet: 'There is no internet right now. Try again later.', no_mac: 'Your phone is not known yet. Wait a few seconds and try again.',
+  cooldown: 'One moment, then try again.', try_again: 'That did not work. Try again.', busy: 'Try again.', no_paused_session: 'Nothing to resume.', no_data_balance: 'No data left.',
+  already_online: 'You are already online.', free_disabled: 'Free WiFi is switched off.', clock_not_ready: 'The router is still starting. Try again in a minute.',
+  no_coins: 'No coins left.', below_minimum: 'Not enough coins for that.', type_disabled: 'This is not for sale here.'
+};
+function sayError(d) {
+  if (d.error === 'voucher_suspended') say('Too many wrong codes. Wait ' + d.wait_minutes + ' minute(s).');
+  else if (d.error === 'free_wait') say(d.wait < 0 ? 'Free WiFi was already used on this phone.' : 'Free WiFi again in ' + mins(d.wait / 60) + '.');
+  else say(ERR[d.error] || d.error || 'That did not work. Try again.');               // coin.sh sends whole sentences
+}
+var OFF = function () { say('No connection to the router. Try again.'); };
+// time was added: some phones only close their "Sign in to network" window after a reload (Hotspot > Controls > Reload Page After Success)
+function added(text) { if (text) say(text); if (status.reload_after_time_added) setTimeout(function () { location.reload(); }, 1200); else refresh(); }
+
+// ── 1. status ──
+function refresh() {
+  return get('status.sh').then(function (d) {
+    status = d;
+    var data = d.mode === 'data' || (!d.logged_in && d.resume_mode === 'data');       // these fields are only there when data is sold
+    // a session that the router paused by itself goes on without a tap (Hotspot > Controls > Auto-Resume)
+    if (!d.logged_in && d.auto_resume && d.remaining > 0 && !triedResume) { triedResume = true; return post('login.sh', 'resume=1&mode=time').then(refresh, refresh); }
+    $('state').textContent = d.logged_in ? 'You are online' : d.has_paused ? 'Paused' : 'Not connected';
+    show('left', d.logged_in || d.has_paused);
+    endsAt = d.logged_in && !data ? Date.now() + d.remaining * 1000 : 0;
+    $('left').textContent = data ? bytes(d.data_remaining) : clock(d.remaining || 0);
+    var part = data ? d.data_expiring_remaining : d.expiring_remaining, secs = data ? d.data_expiring_deadline_secs : d.expiring_deadline_secs;
+    show('expires', part > 0 && secs > 0);
+    $('expires').textContent = part > 0 ? (data ? bytes(part) : mins(part / 60)) + ' of it must be used within ' + mins(secs / 60) : '';
+    show('pause', d.logged_in); show('resume', !d.logged_in && d.has_paused);
+    show('free', !d.logged_in && d.free_wait === 0);
+    show('bank', d.available_coins > 0);
+    $('bank').textContent = d.available_coins > 0 ? cur + d.available_coins + ' saved from before. It counts with your next coins.' : '';
+    // both time and data are sold: saved coins wait for a choice
+    if (!sid) { show('choose', d.available_coins > 0 && d.time_enabled && d.data_enabled); $('choose-text').textContent = 'You have ' + cur + d.available_coins + ' to use.'; }
+  }).catch(function () { $('state').textContent = 'Connecting…'; });
+}
+setInterval(function () {                                                             // counts down between two questions to the router
+  if (!endsAt) return;
+  var s = (endsAt - Date.now()) / 1000; $('left').textContent = clock(s);
+  if (s <= 0) { endsAt = 0; setTimeout(refresh, 1500); }
+}, 1000);
+setInterval(function () { if (!document.hidden && !sid) refresh(); }, 30000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+
+$('pause').onclick = function () { post('logout.sh', '').then(refresh, OFF); };
+$('resume').onclick = function () { post('login.sh', 'resume=1').then(function (d) { d.ok ? added('You are online.') : sayError(d); }, OFF); };
+$('free').onclick = function () { post('login.sh', 'free=1').then(function (d) { d.ok ? added('You are online.') : sayError(d); }, OFF); };
+
+// ── 3. voucher ──
+$('voucher-form').onsubmit = function (e) {
+  e.preventDefault();
+  post('login.sh', 'voucher=' + encodeURIComponent($('voucher').value.trim().toUpperCase())).then(function (d) {
+    if (!d.ok) return sayError(d);
+    $('voucher').value = ''; added('Voucher accepted.');
+  }, OFF);
+};
+
+// ── 2. coins ──
+function loadConfig() {
+  return get('coin.sh?action=config').then(function (d) {
+    config = d;
+    show('voucher-box', d.voucher_enabled !== false);
+    // one button for each coin slot
+    var box = $('slots'), slots = d.enabled ? d.nodemcus || [] : []; box.textContent = '';
+    slots.forEach(function (n) {
+      var b = document.createElement('button'); b.className = 'main'; b.disabled = !!d.suspended;
+      b.textContent = d.suspended ? 'Wait ' + mins(Math.ceil(d.cooldown_remaining / 60)) : slots.length > 1 ? 'Insert coin: ' + n.title : 'Insert coin';
+      b.onclick = function () { b.disabled = true; startCoin(n.id); setTimeout(function () { b.disabled = false; }, 3000); };
+      box.appendChild(b);
+    });
+    if (d.suspended) setTimeout(loadConfig, (d.cooldown_remaining + 2) * 1000);
+    show('coin-box', slots.length > 0 && !sid);
+    // prices: "1:10 5:60:1440" is PESOS:MINUTES[:MINUTES IT STAYS VALID]; data_rates has MB instead of minutes
+    var t = $('rates'); t.textContent = '';
+    [[d.rates, false], [d.data_rates, true]].forEach(function (list) {
+      (list[0] || '').trim().split(/\s+/).forEach(function (r) {
+        var p = r.split(':'); if (!(p[0] > 0)) return;
+        var tr = t.insertRow(); tr.insertCell().textContent = cur + p[0];
+        tr.insertCell().textContent = (list[1] ? bytes(p[1] * 1e6) : mins(p[1])) + (p[2] > 0 ? ' (valid ' + mins(p[2]) + ')' : '');
+      });
+    });
+    show('rates-box', t.rows.length > 0);
+    // the page was opened again in the middle of a coin session: go on with it
+    if (d.resume && !sid) startCoin(d.resume_nodemcu);
+    else if (d.pending) setTimeout(loadConfig, 1000);
+  });
+}
+function gets(d) {                                                                    // what the coins buy so far
+  var o = []; if (d.minutes > 0) o.push(mins(d.minutes)); if (d.data_bytes > 0) o.push(bytes(d.data_bytes));
+  return o.join(' or ');
+}
+function startCoin(id) {
+  clearTimeout(queueTimer);
+  get('coin.sh?action=start&nodemcu=' + id).then(function (d) {
+    if (d.error) { endCoin(); return sayError(d); }
+    show('coin-box', false); show('choose', false); show('coin-run', true);
+    if (d.queued) {                                                                   // somebody else is at the slot: ask again until it is our turn
+      $('coin-state').textContent = 'The coin slot is busy. You are number ' + d.position + ' in line.';
+      $('coin-amount').textContent = $('coin-gets').textContent = ''; show('coin-done', false); show('coin-cancel', true); $('coin-cancel').disabled = false;
+      queueTimer = setTimeout(function () { startCoin(id); }, 3000); return;
+    }
+    sid = d.sid; closing = 0; drawCoin(d);
+    clearInterval(pollTimer); pollTimer = setInterval(poll, 1000);                    // once a second: this also keeps the session alive
+  }, function () { endCoin(); OFF(); });
+}
+function drawCoin(d) {
+  var g = gets(d);
+  $('coin-state').textContent = closing ? 'One moment…' : d.status === 'reconnecting' ? 'Coin slot reconnecting. Your coins are safe.' : 'Insert your coins' + (d.remaining >= 0 ? ' (' + d.remaining + ' s)' : '');
+  $('coin-amount').textContent = cur + (d.amount || 0); $('coin-gets').textContent = g;
+  show('coin-done', !!g); show('coin-cancel', !g); $('coin-done').disabled = $('coin-cancel').disabled = !!closing;
+}
+function poll() {
+  var id = sid; if (!id) return;
+  get('coin.sh?action=poll&sid=' + id).then(function (d) {
+    if (sid !== id) return;
+    if (d.error) { endCoin(); return sayError(d); }
+    if (d.status === 'active' || d.status === 'reconnecting') {
+      drawCoin(d);
+      if (closing && Date.now() - closing > 20000) { endCoin(); refresh(); }           // the slot did not answer: nothing is lost, the router keeps the coins
+      return;
+    }
+    // "complete" or "expired": the session is over
+    endCoin();
+    if (d.choose) { $('choose-text').textContent = 'What do you want for ' + cur + d.amount + '?'; $('to-time').textContent = 'Time: ' + mins(d.preview_minutes); $('to-data').textContent = 'Data: ' + bytes(d.preview_data_bytes); show('choose', true); show('coin-box', false); }
+    else if (gets(d)) added(gets(d) + ' added.');
+    else { if (d.amount > 0) say(cur + d.amount + ' saved for next time.'); refresh(); }
+  }).catch(function () {});                                                            // one lost answer is no problem, the next one comes in a second
+}
+function endCoin() { sid = ''; closing = 0; clearInterval(pollTimer); clearTimeout(queueTimer); show('coin-run', false); show('coin-box', $('slots').children.length > 0); }
+// Done and Cancel are the same request: the router ends the session, counts the coins, and the next poll has the result
+function finish() {
+  if (!sid) { get('coin.sh?action=cancel').catch(function () {}); endCoin(); return; } // still in line
+  closing = Date.now(); $('coin-done').disabled = $('coin-cancel').disabled = true; $('coin-state').textContent = 'One moment…';
+  get('coin.sh?action=cancel&sid=' + sid).catch(function () {});
+}
+$('coin-done').onclick = $('coin-cancel').onclick = finish;
+
+function convert(to) {
+  get('coin.sh?action=convert&to=' + to).then(function (d) {
+    if (!d.ok) return sayError(d);
+    show('choose', false); show('coin-box', $('slots').children.length > 0); added(gets(d) + ' added.');
+  }, OFF);
+}
+$('to-time').onclick = function () { convert('time'); };
+$('to-data').onclick = function () { convert('data'); };
+$('to-later').onclick = function () { show('choose', false); show('coin-box', $('slots').children.length > 0); };
+
+// ── title, logo and currency from Hotspot > Portal. Delete this and write your own if you prefer ──
+get('portal_config.sh').then(function (d) {
+  if (d.currency) cur = d.currency;
+  if (d.title) { $('title').textContent = d.title; document.title = d.title; }
+  if (d.logo) { $('logo').src = d.logo; show('logo', true); }
+}).catch(function () {}).then(function () { refresh(); loadConfig().catch(function () {}); });
+</script>
+</body>
+</html>
