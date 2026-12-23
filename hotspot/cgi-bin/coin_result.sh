@@ -383,6 +383,11 @@ if [ "$RECOVER" = "1" ]; then
     fi
 
     CLIENT_MAC="$RECOVER_MAC"
+    # The NodeMCU knows the address the session began with. When the phone changed it since, the session file has the new one (macfix.sh).
+    if [ -f "$SESSION_PATH" ]; then
+        _SM=$(awk '{print $1; exit}' "$SESSION_PATH")
+        printf '%s' "$_SM" | grep -qE '^[0-9a-f:]{17}$' && CLIENT_MAC=$_SM
+    fi
     # A recovery with no coins is meaningless — nothing to restore.
     [ "${AMOUNT:-0}" -gt 0 ] || { _clear_pending "$SID"; _ok "{\"ok\":true,\"amount\":0,\"minutes\":0,\"recovered\":true${_DSUF}}"; }
 else
@@ -401,9 +406,11 @@ else
     fi
 
     # --- Guard 4: Reject stale replays ---
+    # When the customer closed the page, the NodeMCU waits 5 minutes for it to come back before it reports. Refused, such a session never counted
+    # as a strike, and a NodeMCU without the recovery report lost its coins.
     LAST_SEEN=$(awk '{print ($3==""?$2:$3)}' "$SESSION_PATH")
     SESSION_AGE=$(( NOW - LAST_SEEN ))
-    [ "$SESSION_AGE" -le $(( COIN_TIMEOUT + 30 )) ] || _err "Session expired"
+    [ "$SESSION_AGE" -le $(( COIN_TIMEOUT + 60 + ${COIN_RECONNECT_GRACE:-300} )) ] || _err "Session expired"
 
     CLIENT_MAC=$(awk '{print $1}' "$SESSION_PATH")
 fi
@@ -471,6 +478,14 @@ fi
 # used below for the session/users grant so a below-tier top-up racing
 # against another request for the same MAC can't read a stale balance.
 _lock
+# Again, now that nobody else can write it: a NodeMCU that got no answer in time sends the report a second time, and the page's rescue may run at the
+# same moment. Both passed the test above, and the coins were credited twice.
+if [ -f "$RESULT_PATH" ]; then
+    _unlock
+    PREV_MIN=$(awk '{print $2+0}' "$RESULT_PATH")
+    _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+    _ok "{\"ok\":true,\"minutes\":${PREV_MIN:-0},\"duplicate\":true${_PB}}"
+fi
 BANKED=$(_bank_get "$CLIENT_MAC")
 case "$BANKED" in ''|*[!0-9]*) BANKED=0 ;; esac
 TOTAL_FOR_TIME=$(( BANKED + AMOUNT ))
@@ -690,6 +705,11 @@ case "$DBYTES" in 0|'') ;; *)
         esac
     fi ;;
 esac
+# Credited. The marker and the end of the flash mirror belong into the same lock: until they are written, a second report or a power cut (boot replay)
+# would credit these coins again.
+# AMOUNT MINUTES BYTES MODE (A-18). A time-only install keeps the two-field marker exactly as before; coin.sh reads a missing field as 0 / grant.
+if [ "$DATA_ON" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
+_clear_pending "$SID"
 _unlock
 
 # --- Income tracking + coin-sale notification ----------------------------
@@ -775,10 +795,7 @@ if [ "${AMOUNT:-0}" -gt 0 ]; then
 fi
 # -------------------------------------------------------------------------
 
-# AMOUNT MINUTES BYTES MODE (A-18). A time-only install keeps the two-field marker exactly as before; coin.sh reads a missing field as 0 / grant.
-if [ "$DATA_ON" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
 rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PATH}.rem" "/tmp/coin_lock_${CALL_NODE}"
-_clear_pending "$SID"   # coins credited → drop the non-volatile crash mirror
 
 # Only with a data rate: the bytes granted, and "choose" when both types exist and nothing was granted (spec 2.3). "ok":true stays (A-22).
 _DREPLY=""

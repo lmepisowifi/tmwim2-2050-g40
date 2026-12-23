@@ -26,6 +26,15 @@ if [ -z "$MSG" ]; then
     exit 1
 fi
 
+# ── Not in the middle of a rebase ────────────────────────────────────────────
+# A pull or git am that stopped half-way leaves git without a branch: a commit made now would sit on a half-finished history.
+G=$(git rev-parse --git-dir)
+if [ -d "$G/rebase-merge" ] || [ -d "$G/rebase-apply" ] || [ -f "$G/MERGE_HEAD" ] || ! git symbolic-ref -q HEAD >/dev/null; then
+    echo "Stopped: git is in the middle of a rebase, merge or git am, or not on a branch. Nothing was changed."
+    echo "Look at 'git status'. To give up what is half-done:  git rebase --abort   (or  git am --abort)"
+    exit 1
+fi
+
 # ── Auto-increment patch version from latest git tag ────────────────────────
 if [ -n "$FORCE_VER" ]; then
     NEW_VER="$FORCE_VER"

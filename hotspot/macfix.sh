@@ -119,6 +119,20 @@ MACFIX_MAP_MAX_AGE=${MACFIX_MAP_MAX_AGE:-2592000}
 # and so always writes.
 MACFIX_MAP_REFRESH=${MACFIX_MAP_REFRESH:-3600}
 
+# A coin session that is open while the phone changes its address: $1 becomes $2 in the session, the lock, the waiting line and the flash mirror.
+# Without it the page got "Session mismatch" and the coins went to the old address. Call inside _lock.
+_mf_coin_move() {
+    local _f _hit=0
+    for _f in /tmp/coin_sessions/* /tmp/coin_lock_* /tmp/coin_queue_*.txt /lmepisowifi/hotspot_data/coin_pending/*; do
+        [ -f "$_f" ] || continue
+        case "$_f" in *.tmp|*.result|*.amt|*.miss|*.rem|*.gone) continue ;; esac
+        $BB grep -q -F "$1" "$_f" 2>/dev/null || continue
+        $BB sed "s/$1/$2/" "$_f" > "$_f.tmp" 2>/dev/null && [ -s "$_f.tmp" ] && $BB mv "$_f.tmp" "$_f"
+        case "$_f" in */coin_pending/*) _hit=1 ;; esac
+    done
+    [ $_hit = 0 ] || $BB sync
+}
+
 _mf_now() { $BB awk '{print int($1)}' /proc/uptime 2>/dev/null || date +%s; }
 
 # D-44. $1 = the timestamp stored in the fingerprint's row. Returns 0 when the row is recent enough to leave the file alone: 0 <= now - $1 <
@@ -671,6 +685,7 @@ mf_reconcile() {
         # (free) time on the new MAC's paid time.
         [ "$_mf_time_moved" = 1 ] && type rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
         [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
+        _mf_coin_move "$PREV_MAC" "$CLIENT_MAC"
         _mf_log_migration "applied" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
     fi
 

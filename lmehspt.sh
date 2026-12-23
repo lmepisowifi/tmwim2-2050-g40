@@ -4040,6 +4040,12 @@ fi
         # Checks that repair what something else (mostly the vendor's own programs) took away start a dozen programs, so they run every 5th round
         # (_slow=1). Time that runs out, the bridge and everything asked for by the web pages stay at every round.
         _round=$((_round + 1)); _slow=0
+        # The markers of finished coin sessions are needed for minutes, but nothing removed them until the next start. Every half hour the ones that are
+        # older than the last time go. Compared with a file and not with the clock, which jumps when the time is set.
+        if [ $((_round % 1800)) -eq 0 ]; then
+            [ ! -f /tmp/coin_sessions/.old ] || $BB find /tmp/coin_sessions -name '*.result' ! -newer /tmp/coin_sessions/.old 2>/dev/null | while read -r _x; do rm -f "$_x"; done
+            : > /tmp/coin_sessions/.old
+        fi
         [ $((_round % 5)) -eq 1 ] && _slow=1
 
         # Re-evaluate upstream interface (repurpose may have been toggled)

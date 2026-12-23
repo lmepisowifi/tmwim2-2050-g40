@@ -683,9 +683,9 @@ cfg_val_ok() {
         NODEMCU_MAC)
             printf '%s' "$2" | $BB grep -qE '^[0-9A-Fa-f]{12}$' ;;
         COIN_RATES)
-            # "PESO:MINUTES" or "PESO:MINUTES:VALIDITY", space separated. Also
+            # "PESO:MINUTES" or "PESO:MINUTES:VALIDITY", whole numbers (1:7.5 took the coin and gave no time), space separated. Also
             # echoed raw into JSON that the unauthenticated portal reads.
-            printf '%s' "$2" | $BB grep -qE '^[0-9.]+(:[0-9.]+){1,2}( [0-9.]+(:[0-9.]+){1,2})*$' ;;
+            printf '%s' "$2" | $BB grep -qE '^[0-9]{1,6}(:[0-9]{1,8}){1,2}( [0-9]{1,6}(:[0-9]{1,8}){1,2})*$' ;;
         DATA_RATES)
             # "PESO:MB" or "PESO:MB:VALIDITY_MIN", space separated (spec 5.1.1). Same shape as
             # COIN_RATES but integer pesos, MB may carry up to 6 decimals, validity is integer

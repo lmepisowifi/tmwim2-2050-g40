@@ -95,6 +95,14 @@
 - **Two repeaters in the same LAN are refused.** Switching on the repeater of both bands made a loop when they led to the same network.
 - **LAN > Bridging**, as on the stock web page: the ageing time, 802.1d Spanning Tree, and the MAC table. The table shows which device is behind which LAN port or WiFi name, also on the hotspot.
 - **LAN > Loop Detection**, as on the stock web page, with the status of every LAN port. M2-2050-G40 only: the PGN6401V's firmware does not have it.
+- **A long coin session is no longer taken away.** When a customer inserted coins for more than 45 seconds and somebody else was waiting or tapped Insert Coin, the router deleted the first session. The slot was then blocked for about five minutes and the owner got a false "offline" alert.
+- **Coins are credited once, also when the coin slot reports twice.** A repeated report that arrived while the first one was still being worked on was credited again, and counted again as income.
+- **A power cut right after coins were credited no longer credits them again at the next start,** and the last coin before a power cut is on flash at once instead of up to half a minute later.
+- **A phone that changes its MAC address while coins are being inserted keeps them.** They went to the old address.
+- **Opening the coin slot and closing the page counts as an empty try.** It never did, so one phone could block a slot again and again.
+- **Coins of a customer who closed the page are kept** as saved coins when the coin slot never reports.
+- **Time rates take whole numbers only.** A rate like 1:7.5 took the coin and gave no time.
+- **release.sh stops when git is in the middle of a rebase,** before it changes anything.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

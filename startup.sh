@@ -93,9 +93,9 @@
         COIN_PENDING_DIR="/lmepisowifi/hotspot_data/coin_pending"
         [ -d "$COIN_PENDING_DIR" ] || exit 0
 
-        # Wait (up to ~90s) for lmehspt.sh to publish the runtime coin config.
+        # Wait for lmehspt.sh to publish the runtime coin config. It waits for the vendor's start-up itself, up to 5 minutes.
         i=0
-        while [ ! -f /tmp/coin_config.env ] && [ "$i" -lt 90 ]; do
+        while [ ! -f /tmp/coin_config.env ] && [ "$i" -lt 600 ]; do
             sleep 1
             i=$((i + 1))
         done

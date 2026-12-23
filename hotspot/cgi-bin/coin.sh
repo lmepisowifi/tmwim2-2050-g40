@@ -435,6 +435,40 @@ _persist_pending() {
     printf '%s %s %s %s %s\n' "$1" "$2" "$3" "$4" "${5:-1}" \
         > "${COIN_PENDING_DIR}/${1}.tmp" 2>/dev/null \
         && mv "${COIN_PENDING_DIR}/${1}.tmp" "${COIN_PENDING_DIR}/${1}" 2>/dev/null
+    $BB sync    # without it the kernel keeps the coin in RAM for up to half a minute (this runs once per coin, not per poll)
+}
+
+# _lock_holds SID TIME STATE - does this lock still hold the slot? Every coin starts the customer's time anew, so an open session gets much older
+# than COIN_TIMEOUT. What counts is when its page last asked (the session file). A page that was closed: the NodeMCU waits 5 minutes for it to come
+# back and takes nobody else until then, so its session (and the coins in it) must stay that long too.
+_lock_holds() {
+    local _lh_s="$_R1 $_R2 $_R3 $_R4" _lh_seen="$2" _lh_max=$(( COIN_TIMEOUT + 15 ))
+    case "$2" in ''|*[!0-9]*|??????????*) return 1 ;; esac
+    if [ "$3" = "CANCELLING" ]; then _lh_max=10
+    elif [ "$3" = "ACTIVE" ] && [ -n "$1" ] && [ -f "/tmp/coin_sessions/$1" ] && [ ! -f "/tmp/coin_sessions/$1.result" ]; then
+        _rd "/tmp/coin_sessions/$1"; _lh_seen=${_R3:-$2}
+        case "$_lh_seen" in ''|*[!0-9]*|??????????*) _lh_seen=$2 ;; esac
+        [ "$_lh_seen" -ge "$2" ] || _lh_seen=$2
+        _lh_max=$(( COIN_TIMEOUT + 25 + ${COIN_RECONNECT_GRACE:-300} ))
+    fi
+    set -- $_lh_s; _R1=$1; _R2=$2; _R3=$3; _R4=$4
+    [ $(( NOW - _lh_seen )) -lt "$_lh_max" ]
+}
+# _rescue_sid SID NODE - a session that nobody finished: its verified coins go to its customer's saved coins, once
+_rescue_sid() {
+    local _rs_a _rs_m
+    _rd "/tmp/coin_sessions/$1.amt"; _rs_a=$_R1; _rd "/tmp/coin_sessions/$1"; _rs_m=$_R1
+    case "$_rs_a" in ''|0|*[!0-9]*) return 0 ;; esac
+    [ -n "$_rs_m" ] || return 0
+    _lock
+    if [ -f "/tmp/coin_sessions/$1.result" ]; then _unlock; return 0; fi
+    _bank_add "$_rs_m" "$_rs_a"
+    printf '%s 0\n' "$_rs_a" > "/tmp/coin_sessions/$1.result"
+    _clear_pending "$1"
+    _unlock
+    /lmepisowifi/hotspot/income.sh add "$_rs_a" >/dev/null 2>&1
+    _rs_m=$(tpl_render "$TPL_COINS_INSERTED" insertcoinamt "$_rs_a" mac "$_rs_m" nodemcu "$(_node_label "$2")")
+    ( /lmepisowifi/hotspot/notify.sh "$_rs_m" "" coins_inserted >/dev/null 2>&1 </dev/null & )
 }
 
 # Drop the non-volatile mirror once a session is finished or abandoned.
@@ -894,9 +928,7 @@ start)
         [ -f "/tmp/coin_sessions/${_R1}" ] || continue
         _xl_time=$_R2
         case "$_xl_time" in ''|*[!0-9]*) continue ;; esac
-        _xl_stale=$(( COIN_TIMEOUT + 15 ))
-        [ "$_R4" = "CANCELLING" ] && _xl_stale=10
-        [ $(( NOW - _xl_time )) -lt "$_xl_stale" ] || continue
+        _lock_holds "$_R1" "$_xl_time" "$_R4" || continue
         _err "You already have a coin session open on another slot. Finish or cancel it first."
     done
 
@@ -910,8 +942,7 @@ start)
         _HAS_LOCK=1; _rd "$LOCK_FILE"
         LOCK_SID=$_R1; LOCK_TIME=$_R2; LOCK_MAC=$_R3; LOCK_STATE=$_R4
         case "$LOCK_TIME" in ''|*[!0-9]*|0?*|??????????*) ;; *)
-            _ql_stale=$(( COIN_TIMEOUT + 15 )); [ "$LOCK_STATE" = "CANCELLING" ] && _ql_stale=10
-            if [ "$LOCK_MAC" != "$CLIENT_MAC" ] && [ $(( NOW - LOCK_TIME )) -lt "$_ql_stale" ] && [ "${COIN_QUEUE_ENABLED:-1}" != "0" ] \
+            if [ "$LOCK_MAC" != "$CLIENT_MAC" ] && _lock_holds "$LOCK_SID" "$LOCK_TIME" "$LOCK_STATE" && [ "${COIN_QUEUE_ENABLED:-1}" != "0" ] \
                && { [ "${COIN_REQUIRE_INTERNET:-0}" != "1" ] || [ -f "${INTERNET_UP_FILE:-/tmp/internet_up}" ]; }; then _Q_LATER=1; fi ;;
         esac
     fi
@@ -925,20 +956,13 @@ start)
     # 2. Check Lock
     LOCKED=0
     if [ "$_HAS_LOCK" = 1 ]; then
-        LOCK_AGE=$(( NOW - LOCK_TIME ))
-
         # A CANCELLING lock should clear itself quickly — NodeMCU normally
         # finalizes within about a second of a cancel/done. Don't make a
         # client who immediately re-clicks "Insert Coin" wait up to
         # COIN_TIMEOUT+15s just because the teardown POST hasn't landed yet
         # (or, if NodeMCU lost power mid-cancel, never will).
-        if [ "$LOCK_STATE" = "CANCELLING" ]; then
-            STALE_AFTER=10
-        else
-            STALE_AFTER=$(( COIN_TIMEOUT + 15 ))
-        fi
-
-        if [ "$LOCK_AGE" -lt "$STALE_AFTER" ]; then
+        # (_lock_holds has the limits.)
+        if _lock_holds "$LOCK_SID" "$LOCK_TIME" "$LOCK_STATE"; then
             if [ "$LOCK_MAC" = "$CLIENT_MAC" ]; then
                 if [ "$LOCK_STATE" = "PENDING" ]; then
                     _err "Connecting to coin slot, please wait a moment..."
@@ -1090,6 +1114,8 @@ start)
             # this SID's own poll-driven expiry has normally already run (and
             # already cleared its mirror), but drop it here too in case it's
             # somehow still sitting on flash, for the same reason as above.
+            # Coins of a customer who closed the page and whose NodeMCU never reported go to their saved coins first.
+            _rescue_sid "$LOCK_SID" "$NODE_ID"
             _clear_pending "$LOCK_SID"
             rm -f "$LOCK_FILE" "/tmp/coin_sessions/${LOCK_SID}" \
                 "/tmp/coin_sessions/${LOCK_SID}.miss" "/tmp/coin_sessions/${LOCK_SID}.amt" \
