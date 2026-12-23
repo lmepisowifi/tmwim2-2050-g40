@@ -103,6 +103,13 @@
 - **Coins of a customer who closed the page are kept** as saved coins when the coin slot never reports.
 - **Time rates take whole numbers only.** A rate like 1:7.5 took the coin and gave no time.
 - **release.sh stops when git is in the middle of a rebase,** before it changes anything.
+- **When the stock firmware resets its firewall, the hotspot's rules come back within seconds.** After such a reset (saving a WAN, or the WAN restarting by itself) everyone was online without paying until the hotspot was restarted.
+- **No free internet through port 53.** A VPN that listens on the DNS port worked before the payment. Name lookups now go only to the hotspot's own DNS server.
+- **A full flash no longer erases customers' balances.** The new file was cut short without an error and replaced everybody's time and data. Now the old file stays and the system log says so.
+- **Pressing Start twice, or while the router is still starting, no longer runs two hotspots.** Stop ended only one of them. The page says "Starting…" now, and a Stop during the start works.
+- **Data: a customer who left no longer pays for the downloads of the phone that got their address,** and a typed-in address no longer downloads without being counted.
+- **Auto-pause works when another phone has the old address,** and time is not doubled when a phone changes its MAC address in the moment of a pause.
+- **After a power cut without internet, phones are still recognised when their MAC address changes,** and expired vouchers are refused until the clock is set.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

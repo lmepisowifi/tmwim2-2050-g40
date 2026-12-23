@@ -142,6 +142,7 @@ data_release() { $BB rm -f "$DATA_HOLD" 2>/dev/null; }
 # (lines kept), 1 (every line matched, also an empty file: normal when the last row is removed), 2+ (read error).
 _data_file_stage_excl() {   # $1 = MAC: stage "${DATA_FILE}.tmp" with every line except the one starting "$1 ", WITHOUT committing
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$DATA_FILE" ] && existed=1
     if [ "$existed" -eq 1 ]; then
         $BB grep -v "^${mac} " "$DATA_FILE" > "${DATA_FILE}.tmp" 2>/dev/null || rc=$?

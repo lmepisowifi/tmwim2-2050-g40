@@ -259,6 +259,7 @@ _fmt_secs() {
 # INSIDE _lock.
 _users_file_stage_excl() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     $BB grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
@@ -301,6 +302,7 @@ _users_file_commit() {
 # caller must not treat the redemption as successful in that case.
 _voucher_file_replace_excl() {
     local code="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$VOUCHER_FILE" ] && existed=1
     $BB grep -v "^${code} " "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 0 ] || [ "$rc" -le 1 ]; then
@@ -721,6 +723,8 @@ else
 
     if [ -n "$VALID_UNTIL" ] && [ "$VALID_UNTIL" != "" ]; then
         NOW_EPOCH=$(date +%s 2>/dev/null)
+        # Before the clock is set (1970, after a power cut) every voucher looked valid, the expired ones too.
+        case "$NOW_EPOCH" in ''|*[!0-9]*|?|??|???|????|?????|??????|???????|????????|?????????) echo '{"ok":false,"error":"clock_not_ready"}'; exit 0 ;; esac
         if [ -n "$NOW_EPOCH" ] && [ "$NOW_EPOCH" -gt "$VALID_UNTIL" ]; then
             echo '{"ok":false,"error":"expired"}'
             exit 0

@@ -325,6 +325,7 @@ _mf_fmt_secs() {
 _mf_reconcile_row() {
     local file="$1" old="$2" new="$3" kind="$4"
     local old_row new_row rc=0 existed=0 now
+    case "$file" in /tmp/*) ;; *) ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1 ;; esac
 
     [ -e "$file" ] && existed=1
     old_row=$($BB grep "^${old} " "$file" 2>/dev/null | $BB head -1)
@@ -686,13 +687,19 @@ mf_reconcile() {
         [ "$_mf_time_moved" = 1 ] && type rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
         [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
         _mf_coin_move "$PREV_MAC" "$CLIENT_MAC"
+        # the upload mark of the old address: the watchdog gives the new one its own
+        [ "$_mf_time_moved" = 1 ] && iptables -t mangle -S FORWARD 2>/dev/null | $BB grep -i -e "--mac-source $PREV_MAC " | $BB sed 's/^-A/-D/' \
+            | while read -r _mf_rule; do iptables -t mangle $_mf_rule 2>/dev/null; done
         _mf_log_migration "applied" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
     fi
 
     local now
     now=$(date +%s 2>/dev/null || _mf_now)
     case "$now" in ''|*[!0-9]*) now=0 ;; esac
-    $BB awk -v id="$MF_FP_ID " -v cutoff="$(( now - MACFIX_MAP_MAX_AGE ))" 'index($0, id) != 1 && $3 >= cutoff' "$MACFIX_MAP_FILE" \
+    # A row written before the clock was set (1970, after a power cut) is as old as now, not 30 days too old: it was thrown away, and the phone was
+    # not recognised any more when it came back with a new address.
+    $BB awk -v id="$MF_FP_ID " -v now="$now" -v cutoff="$(( now - MACFIX_MAP_MAX_AGE ))" '
+        index($0, id) == 1 { next } $3 < 1000000000 && now > 1000000000 { $3 = now } $3 >= cutoff' "$MACFIX_MAP_FILE" \
         > "${MACFIX_MAP_FILE}.tmp" 2>/dev/null
     # No identity (sha256sum is missing): no row, it would be taken for everybody's.
     [ -z "$MF_FP_ID" ] || printf '%s %s %s\n' "$MF_FP_ID" "$CLIENT_MAC" "$now" >> "${MACFIX_MAP_FILE}.tmp"

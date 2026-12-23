@@ -280,7 +280,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <script>
 toastr.options = {positionClass:'toast-bottom-right',timeOut:3000,progressBar:true,closeButton:true};
 // The screen is shown by the class; it goes away by itself after a minute, so that a lost answer cannot block the page for good
-var _ovTimer;
+var _ovTimer, _startTimer;
 function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').classList.add('visible'); clearTimeout(_ovTimer); _ovTimer=setTimeout(hideOverlay,60000); }
 function hideOverlay(){ clearTimeout(_ovTimer); document.getElementById('overlay').classList.remove('visible'); }
 
@@ -296,12 +296,12 @@ async function toggleHotspot(){
         .then(function(r){return r.json();})
         .then(function(d){
             hideOverlay(); tog.classList.remove('busy');
-            if(d.ok){ applyRunningUI(d.running); toastr.success(d.running?'Hotspot started':'Hotspot stopped'); setTimeout(function(){location.reload();},800); }
+            if(d.ok){ applyRunningUI(d.running,d.starting); toastr.success(d.running?'Hotspot started':d.starting?'The hotspot is starting':'Hotspot stopped'); setTimeout(function(){location.reload();},800); }
             else toastr.error('Failed: '+(d.error||'unknown'));
         })
         .catch(function(){hideOverlay();tog.classList.remove('busy');toastr.error('Network error');});
 }
-function applyRunningUI(running){
+function applyRunningUI(running,starting){
     var tog=document.getElementById('hotspot-power-toggle');
     var badge=document.getElementById('hsp-status-badge');
     var txt=document.getElementById('hsp-status-text');
@@ -309,6 +309,10 @@ function applyRunningUI(running){
     if(running){
         tog.classList.add('on'); badge.className='status-badge running';
         txt.textContent='Running'; sub.textContent='Hotspot is active — clients can connect and authenticate.';
+    } else if(starting){      // the switch is on: tapping it stops the start
+        tog.classList.add('on'); badge.className='status-badge running';
+        txt.textContent='Starting…'; sub.textContent='Waiting for the router to finish its own start. After a restart this can take a few minutes.';
+        clearTimeout(_startTimer); _startTimer=setTimeout(function(){location.reload();},15000);
     } else {
         tog.classList.remove('on'); badge.className='status-badge stopped';
         txt.textContent='Stopped'; sub.textContent='Hotspot is not running. Toggle to start.';
@@ -353,7 +357,7 @@ function loadConfig(){
         .then(function(r){return r.json();})
         .then(function(d){
             if(!d.ok){toastr.error('Failed to load config');return;}
-            _cfg=d; applyRunningUI(d.hotspot_running);
+            _cfg=d; applyRunningUI(d.hotspot_running,d.hotspot_starting);
             setRateField('r-global-val','r-global-unit', d.global_rate||'50mbit');
             setRateField('r-user-val',  'r-user-unit',   d.per_user_rate||'5mbit');
             setRateField('r-burst-val', 'r-burst-unit',  d.per_user_burst||'10k');

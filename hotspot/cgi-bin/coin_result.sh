@@ -160,6 +160,7 @@ _bank_get() {
 # _users_file_stage_excl elsewhere in this file. Call inside _lock.
 _bank_set() {
     local mac="$1" amt="${2:-0}"
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     case "$amt" in ''|*[!0-9]*) amt=0 ;; esac
     mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
     $BB grep -v "^${mac} " "$COIN_BANK_FILE" > "${COIN_BANK_FILE}.tmp" 2>/dev/null
@@ -222,6 +223,7 @@ _lock() {
 # INSIDE _lock.
 _users_file_stage_excl() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then

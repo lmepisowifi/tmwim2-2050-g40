@@ -144,6 +144,17 @@ _rv_grep_row() {
     $BB grep "^$2 " "$1" 2>/dev/null | $BB head -1
 }
 
+# Is there room on the flash to write a customer file anew? With a full flash the new file was cut short without an error (BusyBox grep and echo say
+# nothing), and the mv after it replaced everybody's balance with what had fitted. All writers of such files ask here first and leave the old file.
+_flash_room() {
+    local _k
+    _k=$($BB df -k /lmepisowifi/hotspot_data 2>/dev/null | $BB awk 'END { print $(NF - 2) }')
+    case "$_k" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$_k" -lt 96 ] || return 0
+    logger -t lmehspt "the flash is full ($_k KB free): customer data is not written. Remove uploaded sounds, pictures or pages." 2>/dev/null
+    return 1
+}
+
 # Stages "$1.tmp" with every line of file $1 except MAC $2's, WITHOUT
 # committing — same exclude-then-recommit idiom (and the same refuse-on-
 # read-error guard) as _users_file_stage_excl elsewhere in this project.
@@ -151,6 +162,7 @@ _rv_grep_row() {
 _rv_stage_excl() {
     local file="$1" mac="$2" existed=0 rc=0
     [ -e "$file" ] && existed=1
+    case "$file" in /tmp/*) ;; *) _flash_room || return 1 ;; esac
     $BB grep -v "^${mac} " "$file" > "${file}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
         rm -f "${file}.tmp" 2>/dev/null

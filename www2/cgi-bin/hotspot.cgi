@@ -151,6 +151,7 @@ _lock() {
 # Call this INSIDE _lock.
 _users_file_stage_excl() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     $BB grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
@@ -168,6 +169,7 @@ _users_file_stage_excl() {
 # error; caller must not report success in that case.
 _voucher_file_replace_excl() {
     local code="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$VOUCHER_FILE" ] && existed=1
     $BB grep -v "^${code} " "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 0 ] || [ "$rc" -le 1 ]; then
@@ -186,6 +188,7 @@ _voucher_file_replace_excl() {
 # "ID|" rather than a space-delimited code.
 _nodemcu_file_replace_excl() {
     local id="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$NODEMCU_EXTRA_FILE" ] && existed=1
     $BB grep -v "^${id}|" "$NODEMCU_EXTRA_FILE" > "${NODEMCU_EXTRA_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 0 ] || [ "$rc" -le 1 ]; then
@@ -298,6 +301,7 @@ _nodemcu_conn() {
 # any nonzero exit here reliably means awk couldn't process the file.
 _users_file_stage_excl_paused() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     $BB awk -v m="$mac" '$1==m && $2=="paused"{next}{print}' "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -ne 0 ]; then
@@ -762,6 +766,11 @@ set_globals_var() {
     _cfg_unlock
 }
 
+# lmehspt.sh is on its way (it waits for the vendor's start-up after a boot)
+hotspot_starting() {
+    local pid=""; { read -r pid < /tmp/lmehspt.starting/pid; } 2>/dev/null
+    [ -n "$pid" ] && [ -d "/proc/$pid" ] && ! hotspot_running
+}
 # Is the hotspot watchdog currently alive?
 hotspot_running() {
     [ -f /tmp/hotspot_watchdog.pid ] || return 1
@@ -1091,7 +1100,7 @@ if qs_has "action=config_get"; then
 \"free_wifi_claims\":$FW_CLAIMS,
 \"hwnat_state\":\"$HWV\",
 \"internet_up\":$INET_UP,
-\"hotspot_running\":$HSP_RUNNING,
+\"hotspot_running\":$HSP_RUNNING,\"hotspot_starting\":$(hotspot_starting && echo true || echo false),
 \"data_rates\":\"$(esc_json "$DR")\",
 \"time_enabled\":$TIME_EN,
 \"data_enabled\":$DATA_EN,
@@ -1280,7 +1289,7 @@ if qs_has "action=hotspot_start"; then
     RUNNING="false"; hotspot_running && RUNNING="true"
     MSG="started"
     [ "$RUNNING" = "false" ] && MSG="starting — WLAN still initialising, check again in a moment"
-    ok_json "{\"ok\":true,\"running\":$RUNNING,\"msg\":\"$MSG\"}"
+    ok_json "{\"ok\":true,\"running\":$RUNNING,\"starting\":$(hotspot_starting && echo true || echo false),\"msg\":\"$MSG\"}"
 fi
 
 # ================================================================
@@ -4052,7 +4061,7 @@ if qs_has "action=ifaces_get"; then
 \"hotspot_interfaces\":\"$(esc_json "$HIF")\",
 \"portal_ip\":\"$(esc_json "$PIP")\",
 \"portal_port\":\"$(esc_json "$PPT")\",
-\"hotspot_running\":$HSP_RUNNING,
+\"hotspot_running\":$HSP_RUNNING,\"hotspot_starting\":$(hotspot_starting && echo true || echo false),
 \"wan_port_iface\":\"$(esc_json "$WAN_PORT_IF")\",
 \"bridge_members\":$BRIDGE_MEMBERS,
 \"interfaces\":$IFACE_LIST}"

@@ -446,6 +446,7 @@ _lock_try() {
 # INSIDE _lock.
 _users_file_stage_excl() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     $BB grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
@@ -520,6 +521,7 @@ _fmt_secs() {
 }
 sync_to_persistent_db() {
     local USERS_TMP="${USERS_FILE}.tmp"
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     local NOW
     NOW=$($BB awk '{print int($1)}' /proc/uptime)
 
@@ -581,6 +583,7 @@ sync_to_persistent_db() {
 _backup_rotate() {
     # $1=source $2=backup_a $3=backup_b $4=gen_marker
     local src="$1" a="$2" b="$3" genf="$4" gen target
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -s "$src" ] || return 0
     gen=$($BB cat "$genf" 2>/dev/null)
     if [ "$gen" = "a" ]; then target="$b"; gen="b"; else target="$a"; gen="a"; fi
@@ -1495,7 +1498,7 @@ setup_firewall() {
     iptables -t filter -N HOTSPOT_FWD 2>/dev/null
     iptables -t filter -F HOTSPOT_FWD
     iptables -t filter -A HOTSPOT_FWD -m state --state ESTABLISHED,RELATED -o $HOTSPOT_BR -j ACCEPT
-    iptables -t filter -A HOTSPOT_FWD -p udp --dport 53 -j ACCEPT
+    hotspot_dns_rules
     iptables -t filter -A HOTSPOT_FWD -d $PORTAL_IP -j ACCEPT
     iptables -t filter -A HOTSPOT_FWD -j DROP
     iptables -t filter -D FORWARD -i $HOTSPOT_BR -j HOTSPOT_FWD 2>/dev/null
@@ -2312,7 +2315,7 @@ _HS_AWK='
         hw = ""; for (i = 2; i < NF; i++) if ($i == "lladdr") hw = tolower($(i + 1))
         if (hw == "" || $NF == "FAILED" || $1 !~ /^[0-9.]+$/) next
         st = ($NF == "REACHABLE" || $NF == "PERMANENT") ? 3 : ($NF == "DELAY" || $NF == "PROBE") ? 2 : 1
-        nst[hw, ++ncnt[hw]] = st; sc = st * 2 + ((hw in known) && $1 == known[hw])
+        at[$1] = hw; nst[hw, ++ncnt[hw]] = st; sc = st * 2 + ((hw in known) && $1 == known[hw])
         if (sc > nbest[hw]) { nbest[hw] = sc; nip[hw] = $1; ntop[hw] = st }
         next
     }
@@ -2746,11 +2749,35 @@ setup_qos() {
 # SESSION MANAGEMENT (3-COLUMN AWARE)
 # ============================================================
 
+# Name lookups before the payment: only to the hotspot's own DNS server, whatever server the phone asks. With port 53 open to everybody, a VPN server
+# that listens there gave free internet.
+hotspot_dns_rules() {
+    local _d _r=""
+    for _d in $DHCP_DNS 1.1.1.1; do case "$_d" in *[!0-9.]*|'') ;; *.*.*.*) break ;; esac; done
+    read -r _r 2>/dev/null < /tmp/hotspot_dns.mark
+    if [ -n "$_r" ]; then
+        while iptables -t nat -D HOTSPOT -p udp --dport 53 -j DNAT --to-destination "$_r" 2>/dev/null; do :; done
+        while iptables -t filter -D HOTSPOT_FWD -p udp --dport 53 -d "$_r" -j ACCEPT 2>/dev/null; do :; done
+    fi
+    iptables -t nat -A HOTSPOT -p udp --dport 53 -j DNAT --to-destination "$_d"
+    iptables -t filter -I HOTSPOT_FWD 1 -p udp --dport 53 -d "$_d" -j ACCEPT
+    printf '%s\n' "$_d" > /tmp/hotspot_dns.mark
+}
+
 pause_session() {
     local mac=$1 expiry=$2 now=$3 total=$4 reason=${5:-Automatically}
     local remaining=$(( expiry - now )) _p_exp
     [ "$remaining" -le 0 ] && return
     [ -z "$total" ] && total=$remaining
+
+    _lock
+    # A coin or a voucher credited since the caller read the row counts too: take what the row says now. No row any more: the phone changed its address
+    # (macfix.sh moved the time to the new one), or it ended. Paused from the old numbers, the customer had the time twice.
+    _p_exp=$($BB awk -v m="$mac" '$1 == m { print $2; exit }' "$SESSION_FILE" 2>/dev/null)
+    case "$_p_exp" in ''|*[!0-9]*) _unlock; return ;; esac
+    total=$(( total + _p_exp - expiry )); remaining=$(( _p_exp - now ))
+    # First the place where the paused time goes. Without it (flash full or unreadable) the session goes on.
+    _users_file_stage_excl "$mac" || { _unlock; return; }
 
     iptables -t nat -D HOTSPOT -m mac --mac-source "$mac" -j RETURN 2>/dev/null
     iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
@@ -2771,14 +2798,10 @@ pause_session() {
     # read to misinterpret. No-op for a purely no-expiry balance.
     rv_freeze "$mac" "$now" "$remaining"
 
-    _lock
-    # A coin or a voucher credited since the caller read the row counts too: take what the row says now.
-    _p_exp=$($BB awk -v m="$mac" '$1 == m { print $2; exit }' "$SESSION_FILE" 2>/dev/null)
-    case "$_p_exp" in ''|*[!0-9]*) ;; *) total=$(( total + _p_exp - expiry )); remaining=$(( _p_exp - now )) ;; esac
     $BB grep -v "^$mac " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
     $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
 
-    if _users_file_stage_excl "$mac"; then
+    if [ -f "${USERS_FILE}.tmp" ]; then
         echo "$mac paused $remaining $total $(_fmt_secs "$remaining")" >> "${USERS_FILE}.tmp"
         _users_file_commit
         # Only check_inactivity() ever calls pause_session() without a
@@ -3236,6 +3259,7 @@ check_inactivity() {
             m = tolower($1); r = m; gsub(/:/, "", r)
             if ($2 == "" || $2 + 0 <= now || (r in wl) || !(m in ul)) next
             a = addr(m); if (FIX) print "FIX", $1, "-"
+            if (!(m in nip) && (a in at) && at[a] != m) a = ""      # gone, and another phone has that address: its answer and traffic are not his
             c = cid(a); p = sprintf("%.0f", ul[m] + ((c != "" && ("2:" c) in dl) ? dl["2:" c] : 0))
             if (($1 in row) && lp[$1] "" == p) {
                 if (now - (la[$1] == "" ? now : la[$1]) >= lim) print "IDLE", $1, $2, ($3 == "" ? $2 - now : $3), p, (a == "" ? "-" : a)
@@ -3761,8 +3785,21 @@ if [ "${HOTSPOT_ENABLED:-1}" != "1" ] && [ "$1" != "--force" ] && [ -z "$LMEHSPT
 fi
 
 if [ -z "$LMEHSPT_LIB_ONLY" ]; then
+# One start at a time. At boot this script waits up to minutes for the vendor's start-up; the page said "Stopped", Start then ran a second hotspot beside
+# this one, and Stop ended only one of the two. The marker says "starting" to the page, and a Stop meanwhile ends the start.
+STARTING=/tmp/lmehspt.starting
+if ! mkdir $STARTING 2>/dev/null; then
+    _sp=""; read -r _sp 2>/dev/null < $STARTING/pid
+    [ -n "$_sp" ] || { $BB sleep 1; read -r _sp 2>/dev/null < $STARTING/pid; }
+    if [ -n "$_sp" ] && [ "$_sp" != "$$" ] && $BB grep -q lmehspt "/proc/$_sp/cmdline" 2>/dev/null; then exit 0; fi
+    mkdir -p $STARTING
+fi
+echo $$ > $STARTING/pid
+trap 'rm -f $STARTING/pid; rmdir $STARTING 2>/dev/null' EXIT
+_stopped_meanwhile() { [ "$1" != "--force" ] && $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null; }
 nodemcu_fix_ip
 wait_for_wlan_ready
+_stopped_meanwhile "$1" && exit 0
 restart_stale_bot  # R4: a bot that started before this update must not keep running the old code
 cleanup_old_hotspot
 hwnat_off          # D-17: keep hardware NAT off while the hotspot runs (silent if it already is)
@@ -3934,8 +3971,15 @@ fi
     LAST_INETCHECK=0
     LAST_ACTIVITY=0
     _round=0
+    trap - EXIT
+    read -r _wd_self _wd_x < /proc/self/stat
     [ "$DATA_LIB_OK" = "1" ] && _data_self_pid     # this subshell's real PID, for DATA_LOCK (spec 3.3): $$ here is the dead parent script
     while true; do
+        # Another hotspot's watchdog has the pid file: this one is a leftover (a start beside a start). The parent needs a moment to write the file.
+        if [ "$_round" -ge 5 ]; then
+            _wd_x=""; read -r _wd_x 2>/dev/null < /tmp/hotspot_watchdog.pid
+            [ -z "$_wd_x" ] || [ "$_wd_x" = "$_wd_self" ] || exit 0
+        fi
         # Re-source the runtime config every tick so config_set / qos_apply
         # changes take effect without a hotspot restart.
         # INACTIVITY_TIMEOUT is read by check_inactivity() each call.
@@ -3985,6 +4029,7 @@ fi
             done
             rm -f /tmp/udhcpd.leases
             start_dhcp
+            hotspot_dns_rules
             # A save can re-pack NodeMCU addresses (hotspot.cgi's
             # _dhcp_renormalize_ips): re-point the FORWARD DROP isolation at
             # the current IPs, flush stale ARP, and nudge ONLY the units that
@@ -4103,9 +4148,10 @@ fi
         done
         [ "$need_setup" = "1" ] && setup_network
 
-        # The vendor's firewall is rebuilt as a whole, so one chain tells it; every round, because without it nobody pays and data sessions,
-        # whose counters are in that chain, are paused after 10 s.
-        if ! iptables -t filter -L HOTSPOT_FWD -n >/dev/null 2>&1 || { [ "$_slow" = "1" ] && ! iptables -t nat -L HOTSPOT -n >/dev/null 2>&1; }; then
+        # The vendor's firewall is rebuilt as a whole, so one rule tells it; every round, because without it nobody pays and data sessions,
+        # whose counters are in that chain, are paused after 10 s. The rule that leads INTO the chain is what counts: the vendor's WAN restart
+        # empties FORWARD and PREROUTING (iptables -F), the hotspot's chains stay, and everybody was online without paying.
+        if ! iptables -C FORWARD -i $HOTSPOT_BR -j HOTSPOT_FWD 2>/dev/null || { [ "$_slow" = "1" ] && ! iptables -t nat -C PREROUTING -i $HOTSPOT_BR -j HOTSPOT 2>/dev/null; }; then
             setup_firewall
             restore_fw_sessions
             setup_whitelist
@@ -4333,4 +4379,7 @@ echo $! > /tmp/hotspot_watchdog.pid
 if [ "$DATA_LIB_OK" = "1" ] && _data_in_use; then
     data_meter_start
 fi
+rm -f $STARTING/pid; rmdir $STARTING 2>/dev/null
+# Stop was pressed while this was starting: it found nothing to stop.
+if _stopped_meanwhile "$1"; then cleanup_old_hotspot; rm -f /tmp/hotspot_watchdog.pid; fi
 fi # end LMEHSPT_LIB_ONLY guard — nothing below this line runs in --lib moded

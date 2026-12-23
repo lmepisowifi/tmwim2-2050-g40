@@ -93,6 +93,7 @@ _greedy() {
 }
 _users_file_stage_excl() {
     local mac="$1" existed=0 rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     [ -e "$USERS_FILE" ] && existed=1
     grep -v "^${mac} " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 1 ] && [ "$rc" -gt 1 ]; then
@@ -261,6 +262,7 @@ _bank_add() {
     _ba_mac="$1"; _ba_add="${2:-0}"
     case "$_ba_add" in ''|*[!0-9]*) _ba_add=0 ;; esac
     [ "$_ba_add" -gt 0 ] || return 0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     $BB mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
     _bank_get "$_ba_mac"
     _ba_after=$(( _BANK + _ba_add ))
@@ -658,6 +660,7 @@ _lock_bounded() {
 # a grep read error (rc > 1) refuses to overwrite the bank. Call inside _lock. Returns 1 when nothing was written.
 _bank_set() {
     local mac="$1" amt="${2:-0}" rc=0
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1
     case "$amt" in ''|*[!0-9]*) amt=0 ;; esac
     $BB mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
     if [ -e "$COIN_BANK_FILE" ]; then

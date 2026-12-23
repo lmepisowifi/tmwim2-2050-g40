@@ -25,6 +25,12 @@ BEGIN {
     rtot = 2 * rate; next_t = tmax; nrows = 0
     split(gw, ga, "."); nsize = (bits == 22) ? 1024 : (bits == 23) ? 512 : 256; nnet = int((ga[3] * 256 + ga[4]) / nsize)
 }
+# class of an address: position in the portal's network + 400, above 254 + 1400 (ip_to_cid in lmehspt.sh); "" outside it or for positions without one
+function cidof(a,   o, h) {
+    if (split(a, o, ".") != 4 || o[1] != ga[1] || o[2] != ga[2] || int((o[3] * 256 + o[4]) / nsize) != nnet) return ""
+    h = (o[3] * 256 + o[4]) % nsize
+    return (h < 5 || h > nsize - 2) ? "" : (h <= 254) ? h + 400 : h + 1400
+}
 FILENAME == f_ul {
     if ($3 == "ACCEPT")
         for (i = 9; i < NF; i++)
@@ -37,7 +43,7 @@ FILENAME == f_tc {
     next
 }
 FILENAME == f_arp {
-    if (FNR > 1 && $6 == br && $3 != "0x0") { m = tolower($4); if (!(m in ip)) ip[m] = $1 }
+    if (FNR > 1 && $6 == br && $3 != "0x0") { m = tolower($4); if (!(m in ip)) ip[m] = $1; k = cidof($1); if (k != "") own[k] = m }
     next
 }
 FILENAME == f_wl { w = tolower($1); gsub(/:/, "", w); if (w != "") wl[w] = 1; next }
@@ -48,11 +54,10 @@ FILENAME == f_act {
     # follow an IP change: same rule as ip_to_cid in lmehspt.sh (position in the portal's network + 400, above 254 + 1400)
     ncid = cid
     if (mac in ip) {
-        n = split(ip[mac], o, ".")
-        if (n == 4 && o[1] == ga[1] && o[2] == ga[2] && int((o[3] * 256 + o[4]) / nsize) == nnet) {
-            h = (o[3] * 256 + o[4]) % nsize
-            if (h >= 5 && h <= nsize - 2) ncid = (h <= 254) ? h + 400 : h + 1400
-        }
+        ncid = cidof(ip[mac])
+        # An address without a class (positions 1 to 4, or a foreign network) is one the customer typed in: its downloads run through the class
+        # of the unpaid, which nobody counts. The row keeps its old time, so the watchdog pauses it after 10 s, as when it cannot be metered.
+        if (ncid == "") { print $0 > out; print "MISSING " mac " " (mac in hasul) " 0"; next }
     }
     if (!(mac in hasul) || !(cid in hasdl)) {          # cannot meter: keep the row, keep its old TS
         print $0 > out
@@ -63,6 +68,7 @@ FILENAME == f_act {
     u = ul[mac]; d = dl[cid]
     du = (u >= ulb) ? u - ulb : u                      # lower than last reading = rule recreated: count it all
     dd = (d >= dlb) ? d - dlb : d
+    if (!(mac in ip) && (cid in own) && own[cid] != mac) dd = 0     # gone, and somebody else has the address now: his downloads
     if (rebase == "ul" || rebase == "all") du = 0       # upload rules were recreated: their counters restarted
     if (rebase == "dl" || rebase == "all") dd = 0       # download classes were recreated
     if (ncid != cid) {                                 # new class: charge the old one's delta, then re-base on the new one
