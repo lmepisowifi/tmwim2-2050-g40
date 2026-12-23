@@ -98,6 +98,8 @@
     --shadow-lg: rgba(0, 0, 0, 0.14);
     --navbar-collapse-bg: rgba(255, 255, 255, 0.95);
 
+    color-scheme: light;                        /* checkboxes, radio buttons and scrollbars the browser draws */
+
     /* status text / fills: pastel-on-dark -> deeper shades readable on light */
     --lme-ok: #1a7f37;
     --lme-port-up: #4d7c0f;   /* LAN port tile, link up (dark-mode fallback lives in index.html) */
@@ -230,7 +232,7 @@ body {
 
 /* Laptop-width desktops: the menu has ten top-level entries, so trim the side padding
    (and the gap before the right-hand buttons) to keep it on one line without scrolling. */
-@media (min-width: 992px) and (max-width: 1399.98px) {
+@media (min-width: 1200px) and (max-width: 1499.98px) {
     .navbar-nav .nav-link {
         padding: 0 10px !important;
         white-space: nowrap;
@@ -243,13 +245,14 @@ body {
         margin-left: 6px;
     }
 }
-@media (min-width: 992px) and (max-width: 1199.98px) {
+/* The menu is shown in full from 1200 px on (navbar-expand-xl in js/nav.js). Below that, also on a tablet held sideways, it does not
+   fit beside the buttons, and Logout would be off the screen. */
+@media (min-width: 1200px) and (max-width: 1359.98px) {
     .navbar-nav .nav-link {
         padding: 0 7px !important;
         font-size: 12.5px;
     }
-    .brand-text { margin-right: 6px; }
-    .header-divider { margin-right: 6px; }
+    .navbar .brand-text, .navbar .header-divider { display: none; }
 }
 
 .dropdown-item {
@@ -604,7 +607,7 @@ body {
 }
 
 /* Remove dropdown-menu margin in collapsed hamburger nav */
-@media (max-width: 991.98px) {
+@media (max-width: 1199.98px) {
 }
 
 /* ========================================= THEME TOGGLE ========================================= */
@@ -659,7 +662,7 @@ body {
 }
 
 /* ========================================= MOBILE MENU BLUR FIX ========================================= */
-@media (max-width: 991.98px) {
+@media (max-width: 1199.98px) {
     .navbar-collapse {
         position: absolute;
         top: 46px; 
@@ -837,7 +840,7 @@ input:-webkit-autofill:focus {
 }
 
 /* ========================================= DESKTOP NAVBAR FIXES ========================================= */
-@media (min-width: 992px) {
+@media (min-width: 1200px) {
     
     /* 1. Fix: Keep underline & gradient background visible when the active dropdown is open */
     .nav-link.active.dropdown-toggle.show {

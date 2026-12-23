@@ -186,6 +186,15 @@ start_detached() {
     ) </dev/null >>"$APPLY_LOG" 2>&1 &
 }
 
+# mib_refused RC VALUE — 0 if $OUT, the reply of `mib set`, says that it failed. The reply repeats the value, and a password may be
+# "Failsafe1", so the value is taken out first.
+mib_refused() {
+    [ "$1" -eq 0 ] || return 0
+    _mo="$OUT"
+    case "$_mo" in *"=$2"*) _mo="${_mo%%"=$2"*}${_mo#*"=$2"}" ;; esac
+    printf '%s' "$_mo" | $BB grep -qi "fail\|out of range"
+}
+
 # ── MIB access ────────────────────────────────────────────────────────────────
 # `mib get ATM_VC_TBL` prints every record as
 #   ATM_VC_TBL.<n>:
@@ -382,7 +391,11 @@ fget() {
 apply_running && err_json "busy" "the previous change is still being applied — wait a few seconds"
 
 # One mutation at a time — mib set/commit is not re-entrant across CGIs.
-mkdir "$LOCK" 2>/dev/null || err_json "busy" "another WAN change is in progress"
+if ! mkdir "$LOCK" 2>/dev/null; then
+    _la=$($BB stat -c %Y "$LOCK" 2>/dev/null)          # one that is older than a change can take was left by a page that was killed
+    case "$_la" in ''|*[!0-9]*) _la=$(date +%s) ;; esac
+    { [ $(( $(date +%s) - _la )) -gt "$APPLY_MAXAGE" ] && rmdir "$LOCK" 2>/dev/null && mkdir "$LOCK" 2>/dev/null; } || err_json "busy" "another WAN change is in progress"
+fi
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
 # ── shared validators (also used by the save path below) ──────────────────────
@@ -629,7 +642,7 @@ if [ "$ACTION" = "create" ]; then
     # Required fields for a working record
     set_or_fail() {
         OUT=$(mib set "$CHAIN.$NEW_IDX.$1" "$2" 2>&1)
-        if [ $? -ne 0 ] || printf '%s' "$OUT" | $BB grep -qi "fail\|out of range"; then
+        if mib_refused $? "$2"; then
             mib del "$CHAIN.$NEW_IDX" >/dev/null 2>&1
             mib commit >/dev/null 2>&1
             err_json "set_failed" "the device rejected $1=$2 during create; entry rolled back"
@@ -985,7 +998,7 @@ while IFS="$TAB" read -r M NV; do
     [ -z "$M" ] && continue
     OV=$(fld "$DUMP" "$M")
     OUT=$(mib set "$CHAIN.$IDX.$M" "$NV" 2>&1)
-    if [ $? -ne 0 ] || printf '%s' "$OUT" | $BB grep -qi "fail\|out of range"; then
+    if mib_refused $? "$NV"; then
         FAILED="$M"
         break
     fi

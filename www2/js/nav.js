@@ -342,7 +342,7 @@ setInterval(function () {
 
     function buildNavHtml(filteredNAV, hotspotRunning, aiOn) {
         return [
-            '<nav class="navbar navbar-expand-lg bg-body-tertiary">',
+            '<nav class="navbar navbar-expand-xl bg-body-tertiary">',
             '  <div class="container-fluid">',
             '    <a class="navbar-brand d-flex align-items-center" href="/index.html">',
             '      <img src="/img/logo.png" alt="Icon" class="header-icon">',

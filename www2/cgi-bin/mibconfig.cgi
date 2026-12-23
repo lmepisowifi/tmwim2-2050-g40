@@ -246,6 +246,16 @@ if echo "$QS" | $BB grep -q "action=restore"; then
         cp "$TARGET_PATH" "${TARGET_PATH}.bak.tmp" 2>/dev/null && $BB mv "${TARGET_PATH}.bak.tmp" "${TARGET_PATH}.bak" \
             || { rm -f "$TMP" "${TARGET_PATH}.bak.tmp"; err_json "copy_failed"; }
     fi
+    # Quick Setup can also change the PON mode and the WAN port, which are in the hardware configuration: its copy belongs to this one.
+    HS_PATH=$(path_for hs); HS_SRC="$HS_PATH.quicksetup.bak"
+    if [ "$FROM" = "quickbak" ] && [ -f "$HS_SRC" ] && $BB head -c 4096 "$HS_SRC" | $BB grep -q "Config_Information_File" \
+        && $BB tail -c 256 "$HS_SRC" | $BB grep -q "</Config_Information_File"; then
+        if cp "$HS_SRC" "$HS_PATH.upload.tmp" 2>/dev/null && $BB cmp -s "$HS_SRC" "$HS_PATH.upload.tmp" && cp "$HS_PATH" "$HS_PATH.bak" 2>/dev/null; then
+            $BB mv "$HS_PATH.upload.tmp" "$HS_PATH"
+        else
+            rm -f "$HS_PATH.upload.tmp" "$TMP"; err_json "copy_failed"
+        fi
+    fi
     $BB mv "$TMP" "$TARGET_PATH"
     sync
 

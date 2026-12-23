@@ -46,6 +46,8 @@ LOCKD=/tmp/quicksetup.lock
 RUNNER=/lmepisowifi/www2/sh/quicksetup.sh
 MERGE_FILE=/lmepisowifi/www2/data/merged_ssid.json
 NM_IFACES=/lmepisowifi/www2/data/nodemcu_ifaces.txt
+NM_LEGACY=/lmepisowifi/www2/data/nodemcu_iface.json
+NM_EXTRA=/lmepisowifi/hotspot_data/nodemcus_extra.txt
 STATIC_ENV=/lmepisowifi/www2/data/br0_static.env
 REPURPOSE=/tmp/repurpose_active
 RP_LIB=/lmepisowifi/www2/sh/repurpose_lib.sh
@@ -133,23 +135,79 @@ merge_get() { # KEY DEFAULT
     printf '%s' "$_mv"
 }
 
-# A coin-slot NodeMCU rides on a band's MAIN access point (iface 0) when its
-# sync binding is on. Only wlanbasic.cgi pushes new credentials to the NodeMCU,
-# so Quick Setup leaves such a band completely alone.
-nm_bound() { # band 24|5
-    [ -f "$NM_IFACES" ] || { echo 0; return; }
-    $BB awk -F'|' -v b="$1" '$2 == "1" && $3 == b && $4 == "0" { f = 1 } END { print f ? 1 : 0 }' "$NM_IFACES"
+# A coin-slot NodeMCU rides on one WiFi name of the hotspot. When its sync is on, a new name or password has to reach the NodeMCU
+# first, which only wlanbasic.cgi does, so Quick Setup leaves such a band alone. Same rules as nm_unit_ids(), nm_unit_active_here() and
+# nm_migrate_legacy_bind() in there: a unit counts only while it is registered with an IP address, and unit 1 without a row of its own
+# has the old file's setting, or is bound to 2.4 GHz.
+nm_load() { # NM_BOUND = " band:idx band:idx "
+    NM_BOUND=" "
+    [ -f /lmepisowifi/lmehspt.sh ] || return 0       # no hotspot module, no coin slot
+    _ip1=$( [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env >/dev/null 2>&1; printf '%s' "$NODEMCU_IP" )
+    [ -n "$_ip1" ] || [ -f /tmp/coin_config.env ] || \
+        _ip1=$($BB sed -n 's/^NODEMCU_IP="\{0,1\}\([0-9.]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | $BB tail -n 1)
+    _ids=" "
+    [ -n "$_ip1" ] && _ids=" 1 "
+    [ -f "$NM_EXTRA" ] && _ids="$_ids$($BB awk -F'|' '$1 ~ /^[0-9]+$/ && $3 != "" { printf "%s ", $1 }' "$NM_EXTRA") "
+    if [ -f "$NM_IFACES" ]; then
+        NM_BOUND=" $($BB awk -F'|' -v ids="$_ids" '$2 == "1" && index(ids, " " $1 " ") { printf "%s:%s ", $3, $4 }' "$NM_IFACES")"
+    elif [ -n "$_ip1" ]; then
+        if [ -f "$NM_LEGACY" ]; then
+            _j() { $BB sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\([0-9]\{1,\}\).*/\1/p" "$NM_LEGACY" | $BB head -n 1; }
+            [ "$(_j enabled)" = "1" ] && NM_BOUND=" $(_j band):$(_j iface) "
+        else
+            NM_BOUND=" 24:0 "
+        fi
+    fi
 }
+nm_here() { case "$NM_BOUND" in *" $1:$2 "*) return 0 ;; esac; return 1; }           # BAND IDX
+nm_on_band() { case "$NM_BOUND" in *" $1:"*) return 0 ;; esac; return 1; }            # BAND
 
+# L24/L5 = 1: this band stays as it is. Y24/Y5 say why: coin (coin slot) or wan (the band is the client of another WiFi, WAN > DHCP
+# Client). G24/G5 = 1: a coin slot uses one of the band's guest names, so the band must stay on. P24/P5: the guest name on the OTHER
+# band that is merged with this band's main name and gets the same name and password.
 compute_locks() {
-    B24=$(nm_bound 24); B5=$(nm_bound 5)
-    L24=$B24; L5=$B5
+    nm_load
+    L24=0; L5=0; Y24=""; Y5=""; G24=0; G5=0; P24=""; P5=""
+    nm_here 24 0 && { L24=1; Y24=coin; }
+    nm_here 5 0  && { L5=1;  Y5=coin; }
+    nm_on_band 24 && G24=1
+    nm_on_band 5  && G5=1
     ME=$(merge_get enabled 0)
     M24=$(merge_get iface24 -1); M5=$(merge_get iface5 -1)
     MERGE_MAIN=0
-    [ "$ME" = "1" ] && [ "$M24" = "0" ] && [ "$M5" = "0" ] && MERGE_MAIN=1
-    # merged main APs mirror each other, so a bound one locks both
-    if [ "$MERGE_MAIN" = "1" ] && { [ "$B24" = "1" ] || [ "$B5" = "1" ]; }; then L24=1; L5=1; fi
+    if [ "$ME" = "1" ]; then
+        if [ "$M24" = "0" ] && [ "$M5" = "0" ]; then
+            MERGE_MAIN=1
+            # merged main APs mirror each other, so a bound one locks both
+            if [ "$L24" = "1" ] || [ "$L5" = "1" ]; then L24=1; L5=1; Y24=coin; Y5=coin; fi
+        elif [ "$M24" = "0" ] && [ "$M5" -gt 0 ]; then
+            P24=$M5; nm_here 5 "$M5" && { L24=1; Y24=coin; }
+        elif [ "$M5" = "0" ] && [ "$M24" -gt 0 ]; then
+            P5=$M24; nm_here 24 "$M24" && { L5=1; Y5=coin; }
+        fi
+    fi
+    RPL=" $(repurposed_list | $BB tr '\n' ' ')"
+    case "$RPL" in *" wlan1 "*) L24=1; Y24=wan ;; esac
+    case "$RPL" in *" wlan0 "*) L5=1;  Y5=wan ;; esac
+}
+
+# The hotspot's own network, "" without the module. Read as text: globals.env holds more than this. Same as lme.cgi's LAN address.
+hs_net() {
+    HS_IP=""; HS_BITS=24
+    [ -f /lmepisowifi/lmehspt.sh ] || return 0
+    HS_IP=$($BB sed -n 's/^PORTAL_IP="\{0,1\}\([0-9.]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | $BB tail -n 1)
+    HS_BITS=$($BB sed -n 's/^PORTAL_BITS="\{0,1\}\([0-9]*\).*/\1/p' /lmepisowifi/globals.env 2>/dev/null | $BB tail -n 1)
+    is_uint "$HS_BITS" 8 30 || HS_BITS=24
+}
+
+# special_sec PREFIX.IDX: prints radius, wep, wpa or wpa12 for a security that Quick Setup cannot set itself, else nothing
+special_sec() {
+    case "$(num "$(mf "$1.encrypt")" 0)" in
+        1) echo wep ;;
+        2) [ "$(mf "$1.wpaAuth")" = "1" ] && echo radius || echo wpa ;;
+        6) [ "$(mf "$1.wpaAuth")" = "1" ] && echo radius || echo wpa12 ;;
+        4) [ "$(mf "$1.wpaAuth")" = "1" ] && echo radius ;;
+    esac
 }
 
 # Interfaces repurposed as a WAN (DHCP Client page). Read through the same
@@ -178,7 +236,7 @@ job_busy() {
     _m=$(date +%s)
     _t=$($BB cat "$LOCKD/ts" 2>/dev/null | $BB tr -d '\r\n ')
     case "$_t" in ''|*[!0-9]*) _t=$_m ;; esac
-    if [ $((_m - _t)) -gt "$STALE_AFTER" ]; then rm -rf "$LOCKD" 2>/dev/null; return 1; fi
+    if [ $((_m - _t)) -gt "$STALE_AFTER" ]; then rm -rf "$LOCKD" 2>/dev/null; rm -f "$JOB" /tmp/quicksetup.undo; return 1; fi
     return 0
 }
 
@@ -195,8 +253,8 @@ if echo "$QS" | $BB grep -q "action=context"; then
         _ss=$(mf "$_T.0.ssid"); _dis=$(num "$(mf "$_T.0.wlanDisabled")" 1)
         _md=$(num "$(mf "$_T.0.wlanMode")" 0);  _en=$(num "$(mf "$_T.0.encrypt")" 0)
         _pk=$(mf "$_T.0.wpaPSK");               _vd=$(num "$(mf "$_T.5.wlanDisabled")" 1)
-        printf '{"ssid":"%s","disabled":%s,"mode":%s,"encrypt":%s,"psk":"%s","vxd_disabled":%s}' \
-            "$(json_esc "$_ss")" "$_dis" "$_md" "$_en" "$(json_esc "$_pk")" "$_vd"
+        printf '{"ssid":"%s","disabled":%s,"mode":%s,"encrypt":%s,"special":"%s","psk":"%s","vxd_disabled":%s,"vxd_ssid":"%s"}' \
+            "$(json_esc "$_ss")" "$_dis" "$_md" "$_en" "$(special_sec "$_T.0")" "$(json_esc "$_pk")" "$_vd" "$(json_esc "$(mf "$_T.5.ssid")")"
     }
     tf() { [ "$1" = "1" ] && printf 'true' || printf 'false'; }
 
@@ -217,7 +275,9 @@ if echo "$QS" | $BB grep -q "action=context"; then
         "$(json_esc "$(mf DHCPS_DNS1)")" "$(json_esc "$(mf DHCPS_DNS2)")"
     printf '"static":{"gw":"%s","dns1":"%s","dns2":"%s"},' "$(json_esc "$ENVGW")" "$(json_esc "$ENVD1")" "$(json_esc "$ENVD2")"
     printf '"merge":{"enabled":%s,"main_pair":%s},' "$(tf "$ME")" "$(tf "$MERGE_MAIN")"
-    printf '"locked":{"24":%s,"5":%s},' "$(tf "$L24")" "$(tf "$L5")"
+    printf '"locked":{"24":%s,"5":%s},"lock_why":{"24":"%s","5":"%s"},"keep_on":{"24":%s,"5":%s},' "$(tf "$L24")" "$(tf "$L5")" "$Y24" "$Y5" "$(tf "$G24")" "$(tf "$G5")"
+    hs_net
+    printf '"hotspot":{"ip":"%s","bits":%s},' "$HS_IP" "$HS_BITS"
     printf '"repurposed":%s,' "$(repurposed_json)"
     printf '"wlan":{"24":%s,"5":%s}}' "$(band_json 24)" "$(band_json 5)"
     exit 0
@@ -276,7 +336,12 @@ case "${CONTENT_LENGTH:-0}" in *[!0-9]*|"") CONTENT_LENGTH=0 ;; esac
 read -n "$CONTENT_LENGTH" POST_DATA
 
 job_busy && err_json "busy" "A quick setup is already being applied — wait for it to finish."
-[ -f /tmp/wanprofile.applying ] && err_json "busy" "A WAN change is still being applied — wait a few seconds and try again."
+if [ -f /tmp/wanprofile.applying ]; then     # as in wan-profile.cgi: one that is older than 240 s was left by a job that was killed
+    _at=$($BB cat /tmp/wanprofile.applying 2>/dev/null | $BB tr -d '\r\n '); _now=$(date +%s)
+    case "$_at" in ''|*[!0-9]*) _at=0 ;; esac
+    if [ $((_now - _at)) -le 240 ]; then err_json "busy" "A WAN change is still being applied — wait a few seconds and try again."; fi
+    rm -f /tmp/wanprofile.applying
+fi
 
 # Decode the body once into key=value lines. A decoded value holding a control
 # character (newline, NUL, ...) is refused outright rather than risk it
@@ -304,10 +369,10 @@ chmod 600 "$DEC" 2>/dev/null
 
 fg() { $BB awk -v k="$1" 'index($0, k "=") == 1 { print substr($0, length(k) + 2); exit }' "$DEC"; }
 
-# netchk IP MASK [PS PE GW OIP OMASK] — "ok" or the reason (all arithmetic in awk:
+# netchk IP MASK [PS PE GW OIP OMASK] — and HS_IP/HS_BITS, the hotspot's network — "ok" or the reason (all arithmetic in awk:
 # 32-bit shell arithmetic isn't safe for addresses on this MIPS busybox)
 netchk() {
-    $BB awk -v ip="$1" -v mask="$2" -v ps="$3" -v pe="$4" -v gw="$5" -v oip="$6" -v omask="$7" '
+    $BB awk -v ip="$1" -v mask="$2" -v ps="$3" -v pe="$4" -v gw="$5" -v oip="$6" -v omask="$7" -v hip="$HS_IP" -v hbits="$HS_BITS" '
     function n(s,  a, k) {
         if (split(s, a, ".") != 4) return -1
         for (k = 1; k <= 4; k++) if (a[k] !~ /^[0-9]+$/ || a[k] + 0 > 255) return -1
@@ -324,6 +389,12 @@ netchk() {
         a1 = int(x / 16777216)
         if (a1 == 0 || a1 == 127 || a1 >= 224) bad("That address cannot be used for a LAN. Use a private range such as 192.168.x.x or 10.x.x.x.")
         if (x == net || x == bc) bad("That address is the network or broadcast address of its subnet.")
+        h = n(hip)
+        if (h > 0) {
+            hs = 4294967296; for (k = 0; k < hbits + 0; k++) hs /= 2
+            hn = h - h % hs
+            if (!(hn + hs - 1 < net || hn > bc)) bad("That network overlaps the hotspot network (" int(hn / 16777216) "." int(hn / 65536) % 256 "." int(hn / 256) % 256 "." hn % 256 "/" hbits "). Choose another address, or change the hotspot first under Hotspot > DHCP Settings.")
+        }
         if (ps != "") {
             s = n(ps); e = n(pe)
             if (s < 0 || e < 0) bad("Invalid DHCP range.")
@@ -351,6 +422,7 @@ netchk() {
     }'
 }
 
+hs_net
 MODE=$(fg mode)
 case "$MODE" in router|ap|extender) ;; *) err_json "bad_mode" "choose a setup mode" ;; esac
 compute_locks
@@ -362,7 +434,8 @@ if [ "$MODE" != "extender" ]; then
         pon)
             case "$(fg up_pon)" in auto|1|2|3) ;; *) err_json "bad_upstream" "choose a fiber mode (auto-detect, GPON, EPON or Fiber Ethernet)" ;; esac ;;
         rj45)
-            is_uint "$(fg up_port)" 0 1 || err_json "bad_upstream" "choose which LAN port is the WAN uplink" ;;
+            is_uint "$(fg up_port)" 0 1 || err_json "bad_upstream" "choose which LAN port is the WAN uplink"
+            case "$RPL" in *" eth0.$(( $(fg up_port) + 2 )).0 "*) err_json "bad_upstream" "LAN $(( $(fg up_port) + 1 )) is already used as a WAN under WAN > DHCP Client. Turn that off first, or choose another port." ;; esac ;;
         *) err_json "bad_upstream" "choose where the internet comes from (fiber or an RJ45 port)" ;;
     esac
 
@@ -376,7 +449,9 @@ if [ "$MODE" != "extender" ]; then
                 _cm=$(mf "ATM_VC_TBL.$_i.ChannelMode"); _en=$(mf "ATM_VC_TBL.$_i.ChannelStatus")
                 if [ "$_en" != "0" ]; then
                     if [ "$MODE" = "ap" ] && [ "$_cm" = "0" ]; then _ok=1; fi
-                    if [ "$MODE" = "router" ] && { [ "$_cm" = "1" ] || [ "$_cm" = "2" ]; }; then _ok=1; fi
+                    # a profile for internet (bit 2 of the type) with the default route, not one for phone calls or remote management
+                    if [ "$MODE" = "router" ] && { [ "$_cm" = "1" ] || [ "$_cm" = "2" ]; } && [ "$(mf "ATM_VC_TBL.$_i.DefaultGW")" = "1" ] \
+                        && [ $(( $(num "$(mf "ATM_VC_TBL.$_i.applicationtype")" 2) & 2 )) -ne 0 ]; then _ok=1; fi
                 fi
                 _i=$((_i + 1))
             done
@@ -397,7 +472,9 @@ if [ "$MODE" != "extender" ]; then
                 _u=$(fg wan_user)
                 [ -n "$_u" ] || err_json "bad_pppoe" "enter the PPPoE username from your ISP"
                 [ "$(bytes "$_u")" -le 63 ] || err_json "bad_pppoe" "the PPPoE username is too long (63 characters max)"
-                [ "$(bytes "$(fg wan_pass)")" -le 63 ] || err_json "bad_pppoe" "the PPPoE password is too long (63 characters max)"
+                # the device stores 29 characters and cuts off the rest
+                [ "$(bytes "$(fg wan_pass)")" -le 29 ] || err_json "bad_pppoe" "the PPPoE password is too long (29 characters max)"
+                case "$_u$(fg wan_pass)" in *" "*) err_json "bad_pppoe" "the PPPoE username and password cannot contain spaces" ;; esac
             fi
             if [ "$WT" = "static" ]; then
                 is_ipv4 "$(fg wan_ip)"   || err_json "bad_wan_ip" "enter a valid WAN IP address"
@@ -406,6 +483,15 @@ if [ "$MODE" != "extender" ]; then
                 for _k in wan_dns1 wan_dns2; do
                     _v=$(fg "$_k"); [ -z "$_v" ] || is_ipv4 "$_v" || err_json "bad_wan_ip" "invalid WAN DNS server"
                 done
+                [ -n "$(fg wan_dns1)$(fg wan_dns2)" ] || err_json "bad_wan_ip" "enter a DNS server for the WAN: with a fixed address the ISP does not send one"
+                _hs=$HS_IP; HS_IP=""
+                R=$(netchk "$(fg wan_ip)" "$(fg wan_mask)" "" "" "$(fg wan_gw)" "" ""); HS_IP=$_hs
+                case "$R" in
+                    ok) ;;
+                    *gateway*own*) err_json "bad_wan_ip" "The WAN gateway cannot be the WAN address itself." ;;
+                    *gateway*) err_json "bad_wan_ip" "The WAN gateway must be inside the subnet of the WAN address." ;;
+                    *) err_json "bad_wan_ip" "The WAN address and its subnet mask do not fit together." ;;
+                esac
                 WAN_STATIC_IP=$(fg wan_ip); WAN_STATIC_MASK=$(fg wan_mask)
             fi
             if [ "$MODE" = "ap" ]; then
@@ -422,8 +508,17 @@ for B in 24 5; do
     [ "$_L" = "1" ] && continue
     ON=$(fg "w${B}_on")
     case "$ON" in 0|1) ;; *) err_json "bad_wifi" "invalid WiFi on/off value" ;; esac
-    [ "$ON" = "1" ] || continue
     LABEL="2.4 GHz"; [ "$B" = "5" ] && LABEL="5 GHz"
+    if [ "$ON" != "1" ]; then
+        eval "_g=\$G$B"
+        [ "$_g" = "1" ] && err_json "bad_wifi" "a coin slot uses one of the $LABEL WiFi names, so this band has to stay on"
+        continue
+    fi
+    if [ "$(fg "w${B}_sec")" = "keep" ]; then      # RADIUS, WEP or WPA, left as it is
+        if [ "$B" = "5" ]; then _T=WLAN_MBSSIB_TBL; else _T=WLAN1_MBSSIB_TBL; fi
+        [ -n "$(special_sec "$_T.0")" ] || err_json "bad_wifi" "choose a security type for the $LABEL WiFi"
+        continue
+    fi
     S=$(fg "w${B}_ssid")
     _n=$(bytes "$S")
     { [ "$_n" -ge 1 ] && [ "$_n" -le 32 ]; } || err_json "bad_ssid" "the $LABEL WiFi name must be 1-32 characters"
@@ -435,7 +530,7 @@ for B in 24 5; do
     esac
 done
 # merged SSID (main APs paired): both bands must carry identical credentials
-if [ "$MERGE_MAIN" = "1" ] && [ "$L24" != "1" ] && [ "$(fg w24_on)" = "1" ] && [ "$(fg w5_on)" = "1" ]; then
+if [ "$MERGE_MAIN" = "1" ] && [ "$L24" != "1" ] && [ "$(fg w24_on)" = "1" ] && [ "$(fg w5_on)" = "1" ] && [ "$(fg w24_sec)" != "keep" ] && [ "$(fg w5_sec)" != "keep" ]; then
     if [ "$(fg w24_ssid)" != "$(fg w5_ssid)" ] || [ "$(fg w24_sec)" != "$(fg w5_sec)" ] || [ "$(fg w24_pass)" != "$(fg w5_pass)" ]; then
         err_json "merge_mismatch" "the merged SSID feature is on, so both bands need the same name, security and password"
     fi
@@ -474,7 +569,7 @@ if [ "$MODE" = "router" ]; then
         1)
             PS=$(fg dhcp_start); PE=$(fg dhcp_end)
             is_ipv4 "$PS" && is_ipv4 "$PE" || err_json "bad_dhcp" "enter a valid DHCP start and end address"
-            is_uint "$(fg dhcp_lease)" 60 31536000 || err_json "bad_dhcp" "the lease time must be between 60 seconds and 1 year"
+            is_uint "$(fg dhcp_lease)" 1 31536000 || err_json "bad_dhcp" "the lease time must be between 1 second and 1 year"
             case "$(fg dhcp_dns_opt)" in
                 0) ;;
                 1)
@@ -491,7 +586,12 @@ if [ "$MODE" = "router" ]; then
     [ "$R" = "ok" ] || err_json "bad_lan" "$R"
 else
     case "$(fg lan_mode)" in
-        client) ;;
+        client)     # with an address: the one br0 has while no DHCP server answers
+            if [ -n "$LIP" ]; then
+                is_ipv4 "$LIP" && is_mask "$LMASK" || err_json "bad_lan" "enter a valid address and subnet mask for the time without a DHCP server"
+                R=$(netchk "$LIP" "$LMASK" "" "" "" "" "")
+                [ "$R" = "ok" ] || err_json "bad_lan" "$R"
+            fi ;;
         static)
             is_ipv4 "$LIP"   || err_json "bad_lan" "enter a valid LAN IP address"
             is_mask "$LMASK" || err_json "bad_lan" "enter a valid subnet mask"
@@ -509,8 +609,8 @@ fi
 
 # ── everything is valid: write the job and start it ──────────────────────────
 {
-    cat "$DEC"
-    printf 'lock24=%s\nlock5=%s\nclient_ip=%s\n' "$L24" "$L5" "$REMOTE_ADDR"
+    $BB grep -vE '^(lock24|lock5|why24|why5|mpart24|mpart5|client_ip)=' "$DEC"      # set by us, not by the request
+    printf 'lock24=%s\nlock5=%s\nwhy24=%s\nwhy5=%s\nmpart24=%s\nmpart5=%s\nclient_ip=%s\n' "$L24" "$L5" "$Y24" "$Y5" "$P24" "$P5" "$REMOTE_ADDR"
 } > "$JOB.tmp"
 chmod 600 "$JOB.tmp" 2>/dev/null
 $BB mv "$JOB.tmp" "$JOB"

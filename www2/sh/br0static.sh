@@ -69,6 +69,12 @@ do_apply() {
         say "apply: br0 is a DHCP client, leaving routes and DNS to the lease"
         return 0
     fi
+    # The DHCP server is on: this is the router of its network, for example after an older configuration was restored. The way out is
+    # the WAN then, not another router in the LAN.
+    if [ "$(dhcp_mode)" = "2" ]; then
+        say "apply: this device is the router, the saved gateway is not used"
+        return 0
+    fi
 
     GW=$(env_get GW); DNS1=$(env_get DNS1); DNS2=$(env_get DNS2)
 
@@ -127,8 +133,14 @@ do_boot() {
 }
 
 do_clear() {
-    _gw=$(env_get GW)
+    _gw=$(env_get GW); _d1=$(env_get DNS1); _d2=$(env_get DNS2)
     rm -f "$ENV_FILE"
+    if [ -n "$_d1$_d2" ] && [ -f "$RESOLV" ]; then
+        _tmp="/tmp/br0static.$$"
+        $BB awk -v a="$_d1" -v b="$_d2" '$1 == "nameserver" && ($2 == a || $2 == b) { next } { print }' "$RESOLV" > "$_tmp" 2>/dev/null \
+            && cat "$_tmp" > "$RESOLV" 2>/dev/null
+        rm -f "$_tmp"
+    fi
     if [ -n "$_gw" ] && is_ipv4 "$_gw"; then
         ip route del default via "$_gw" dev "$LAN_IF" 2>/dev/null
     fi

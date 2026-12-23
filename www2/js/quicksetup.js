@@ -33,7 +33,7 @@
     var S = null;          // wizard state, rebuilt on every open()
     var modal = null;      // bootstrap.Modal
     var el = {};           // cached DOM nodes
-    var pollTimer = null, probeTimer = null, applying = false;
+    var pollTimer = null, probeTimer = null, applying = false, isOpen = false;
 
     var STEP_LABEL = {
         mode: 'Setup type', upstream: 'Internet source', wan: 'WAN connection', lan: 'LAN',
@@ -99,8 +99,11 @@
         var net = x - (x % sz);
         return { net: net, bc: net + sz - 1, size: sz };
     }
-    function api(path, opts) {
-        return fetch(path, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, opts || {}))
+    // a request to an address that is gone would otherwise stay open for a minute or more
+    function api(path, opts, ms) {
+        var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, ms || 45000);
+        return fetch(path, Object.assign({ cache: 'no-store', credentials: 'same-origin', signal: ac.signal }, opts || {}))
+            .catch(function (e) { throw e && e.name === 'AbortError' ? new Error('The device did not answer.') : e; })
             .then(function (r) {
                 return r.text().then(function (t) {
                     var j = null;
@@ -112,7 +115,8 @@
                     }
                     return j;
                 });
-            });
+            })
+            .then(function (j) { clearTimeout(tm); return j; }, function (e) { clearTimeout(tm); throw e; });
     }
 
     // ── styles + modal shell (built once) ────────────────────────────────────
@@ -138,12 +142,14 @@
             '#qsModal .qs-warn{border:1px solid var(--lme-warn-border,#6b5a1f);background:rgba(255,193,7,.08);color:var(--lme-warn,#e6cf7a);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:12px}' +
             '#qsModal .qs-info{border:1px solid var(--lme-info-border,#2c4a63);background:rgba(13,202,240,.07);color:var(--lme-info,#9ccfe6);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:12px}' +
             '#qsModal .qs-err{border:1px solid var(--lme-danger-border,#6b2a2a);background:rgba(220,53,69,.1);color:var(--lme-danger,#f0a0a8);border-radius:8px;padding:10px 12px;font-size:12.5px;margin-bottom:12px}' +
-            '#qsModal .qs-sum{width:100%;font-size:13px}' +
-            '#qsModal .qs-sum td{padding:5px 0;vertical-align:top;border-bottom:1px solid var(--border-color)}' +
+            '#qsModal .qs-sum{width:100%;font-size:13px;table-layout:fixed}' +
+            '#qsModal .qs-sum td{overflow-wrap:anywhere;padding:5px 0;vertical-align:top;border-bottom:1px solid var(--border-color)}' +
             '#qsModal .qs-sum td:first-child{color:var(--text-secondary);width:36%;padding-right:10px}' +
             '#qsModal .qs-ap{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border:1px solid var(--border-color);border-radius:6px;margin-bottom:6px;cursor:pointer;font-size:13px}' +
             '#qsModal .qs-ap:hover{background:var(--bg-surface-hover)}' +
             '#qsModal .qs-ap.sel{border-color:var(--accent-color);background:var(--bg-surface-hover)}' +
+            '#qsModal .qs-ap{gap:10px}#qsModal .qs-ap>span{min-width:0;overflow-wrap:anywhere}#qsModal .qs-ap>span:last-child{flex:none;max-width:45%;text-align:right}' +
+            '#qsModal .qs-info,#qsModal .qs-warn,#qsModal .qs-err,#qsModal .qs-card{overflow-wrap:anywhere}' +
             '#qsModal .qs-ap small{color:var(--text-secondary)}' +
             '#qsModal .qs-bind{display:flex;flex-wrap:wrap;gap:6px 16px}';
         document.head.appendChild(st);
@@ -173,7 +179,7 @@
         el.body.addEventListener('input', onField);
         el.body.addEventListener('change', onField);
         el.body.addEventListener('click', onClick);
-        el.root.addEventListener('hidden.bs.modal', function () { stopTimers(); });
+        el.root.addEventListener('hidden.bs.modal', function () { isOpen = false; stopTimers(); });
     }
 
     function stopTimers() {
@@ -182,9 +188,10 @@
     }
 
     // ── state construction ───────────────────────────────────────────────────
-    function secFromEnc(enc) {
+    function secFromEnc(enc, special) {
         enc = +enc;
-        return enc === 0 ? 'open' : enc === 20 ? 'wpa2wpa3' : enc === 16 ? 'wpa3' : 'wpa2';
+        // WEP, WPA, WPA/WPA2 and sign-in against a RADIUS server can't be set here: such a WiFi stays as it is unless the user picks another security
+        return special ? 'keep' : enc === 0 ? 'open' : enc === 20 ? 'wpa2wpa3' : enc === 16 ? 'wpa3' : 'wpa2';
     }
     // Pick a default DHCP range for the current LAN subnet — but leave the
     // existing range alone while it still fits (don't clobber a custom pool just
@@ -207,8 +214,26 @@
         });
     }
 
+    // An address for the time when br0 is a DHCP client and gets no answer. Its present one may be the main router's (192.168.1.1).
+    function fallbackIp(ip, mask) {
+        var sn = subnetOf(ip, mask);
+        if (!sn || ipNum(ip) !== sn.net + 1 || sn.size < 16) return ip;
+        return numIp(sn.net + sn.size - 6);
+    }
+    function isRepurposed(ifname) { return (S.ctx.repurposed || []).indexOf(ifname) >= 0; }
+    function lanPortUsed(p) { return isRepurposed('eth0.' + (+p + 2) + '.0'); }      // the LAN port is a WAN already (WAN > DHCP Client)
+    function portOpts(list) { return list.map(function (x) { return lanPortUsed(x[0]) ? [x[0], x[1] + ' (already used as a WAN)'] : x; }); }
+    // itfGroup bits that can't be bridged: the uplink port and interfaces that are a WAN of their own
+    function bindTaken() {
+        var t = S.up.type === 'rj45' ? (1 << S.up.port) : 0;
+        for (var p = 0; p < 4; p++) if (lanPortUsed(p)) t |= 1 << p;
+        if (isRepurposed('wlan0')) t |= 1 << 4;
+        if (isRepurposed('wlan1')) t |= 1 << 9;
+        return t;
+    }
+
     function buildState(ctx, sys, wanList) {
-        var lan = ctx.lan || {};
+        var lan = ctx.lan || {}, stc = ctx.static || {};
         var profiles = (wanList && wanList.profiles) || [];
         var ponMode = (sys && sys.pon_mode != null) ? +sys.pon_mode : 1;
         var ponAuto = (sys && sys.pon_auto != null) ? +sys.pon_auto : 1;
@@ -219,31 +244,41 @@
             cur: { ponMode: ponMode, ponAuto: ponAuto, wanPort: wanPort },
             up: { type: ponMode === 0 ? 'rj45' : 'pon', pon: ponAuto === 1 ? 'auto' : String(ponMode || 1), port: (ponMode === 0 && wanPort >= 0 && wanPort <= 3) ? wanPort : 0 },
             wan: { action: 'replace', type: 'dhcp', user: '', pass: '', ip: '', mask: '255.255.255.0', gw: '', dns1: '', dns2: '', vlan: false, vid: '', vprio: '0', bind: BIND_ALL },
-            lan: { ip: lan.ip || '192.168.1.1', mask: lan.mask || '255.255.255.0', mode: (+lan.dhcp_mode === 3) ? 'client' : 'static', gw: '', dns1: '', dns2: '' },
+            lan: { ip: lan.ip || '192.168.1.1', mask: lan.mask || '255.255.255.0', mode: (+lan.dhcp_mode === 3) ? 'client' : 'static', gw: stc.gw || '', dns1: stc.dns1 || '', dns2: stc.dns2 || '', fb: '' },
             dhcp: { on: true, start: lan.pool_start || '', end: lan.pool_end || '', lease: +lan.lease || 86400, dnsOpt: +lan.dns_opt === 1 ? 1 : 0, dns1: lan.dns1 || '', dns2: lan.dns2 || '' },
             wifi: { same: false, b24: null, b5: null },
             uplink: { band: '5', manual: false, ssid: '', sec: 'wpa2', pass: '', enc: null, aps: [], scanning: false, scanned: false, msg: '', pick: -1 },
             apply: { phase: 'idle' }, err: ''
         };
-        if (+lan.dhcp_mode === 2 || +lan.dhcp_mode === 0) st.dhcp.on = (+lan.dhcp_mode === 2);
-        if (!st.dhcp.start || !st.dhcp.end) { S = st; autoPool(); st = S; }
         var w = ctx.wlan || {};
+        // The DHCP server is off now: because the user wants it off, or because the device was an access point or extender until now?
+        // In the second case a router needs it on again.
+        var wasAp = !!(stc.gw || stc.dns1 || stc.dns2) || ['24', '5'].some(function (b) { return w[b] && +w[b].vxd_disabled === 0; });
+        if (+lan.dhcp_mode === 0) st.dhcp.on = wasAp;
+        st.lan.fb = fallbackIp(st.lan.ip, st.lan.mask);
+        if (!st.dhcp.start || !st.dhcp.end) { S = st; autoPool(); st = S; }
         function band(b) {
             var x = w[b] || {};
-            return { on: +x.disabled === 0, ssid: x.ssid || '', sec: secFromEnc(x.encrypt), pass: x.psk || '' };
+            return { on: +x.disabled === 0, ssid: x.ssid || '', sec: secFromEnc(x.encrypt, x.special), pass: x.psk || '' };
         }
         st.wifi.b24 = band('24'); st.wifi.b5 = band('5');
         st.wifi.same = !!(ctx.merge && ctx.merge.main_pair) ||
             (st.wifi.b24.ssid !== '' && st.wifi.b24.ssid === st.wifi.b5.ssid && st.wifi.b24.pass === st.wifi.b5.pass && st.wifi.b24.sec === st.wifi.b5.sec);
         // a 5 GHz uplink is the default; fall back to 2.4 if 5 isn't usable
         st.uplink.band = (w['5'] && +w['5'].disabled === 0) ? '5' : '24';
+        // the merged names are required to be the same, whatever is stored
+        S = st; syncWifi();
         return st;
     }
 
     // existing profiles that make sense for the chosen mode
     function usableProfiles() {
         var want = S.mode === 'ap' ? [0] : [1, 2];
-        return (S.profiles || []).filter(function (p) { return +p.enable !== 0 && want.indexOf(+p.cmode) >= 0; });
+        return (S.profiles || []).filter(function (p) {
+            if (+p.enable === 0 || want.indexOf(+p.cmode) < 0) return false;
+            // for the internet, with the default route: not a profile for phone calls or the ISP's remote management
+            return S.mode === 'ap' || (+p.dgw === 1 && (p.app == null || (+p.app & 2) !== 0));
+        });
     }
     function profileText(p) {
         var t = +p.cmode === 0 ? 'Bridge' : +p.cmode === 2 ? 'PPPoE' : (+p.addrtype === 0 ? 'Static IP' : 'DHCP');
@@ -253,15 +288,16 @@
     function currentUpstreamChanged() {
         if (S.mode === 'extender') return false;
         var c = S.cur, u = S.up;
-        if (u.type === 'rj45') return !(c.ponMode === 0 && c.ponAuto === 0 && c.wanPort === +u.port);
-        if (u.pon === 'auto') return !(c.ponAuto === 1 && c.ponMode !== 0);
-        return !(c.ponAuto === 0 && c.ponMode === +u.pon);
+        // the same rule as apply_upstream() in quicksetup.sh
+        if (u.type === 'rj45') return !(c.ponMode === 0 && c.wanPort === +u.port);
+        if (u.pon === 'auto') return !(c.ponAuto === 1 && (c.ponMode === 1 || c.ponMode === 2));
+        return !(c.ponMode === +u.pon && c.wanPort === 5);
     }
 
     // ── open / close ─────────────────────────────────────────────────────────
     function open() {
         ensureShell();
-        stopTimers(); applying = false;
+        stopTimers(); applying = false; isOpen = true;
         el.title.textContent = 'Quick Setup';
         el.sub.textContent = '';
         el.body.innerHTML = '<div class="text-center py-5"><span class="qs-spin"></span>Reading the current settings…</div>';
@@ -269,14 +305,26 @@
         modal.show();
         Promise.all([
             api(QS + '?action=context'),
-            api('/cgi-bin/lme.cgi?action=system_status').catch(function () { return {}; }),
-            api('/cgi-bin/wan-profile.cgi?action=list').catch(function () { return { profiles: [] }; })
+            api('/cgi-bin/lme.cgi?action=system_status'),
+            api('/cgi-bin/wan-profile.cgi?action=list'),
+            api(QS + '?action=status').catch(function () { return {}; })
         ]).then(function (r) {
             if (!r[0] || r[0].ok !== true) throw new Error('The device did not return its current settings.');
+            // Guessing here would offer to delete a WAN connection that is not shown, or a reboot that is not announced.
+            if (!r[1] || r[1].pon_mode == null) throw new Error('The internet source could not be read.');
+            if (!r[2] || !Array.isArray(r[2].profiles)) throw new Error('The WAN profiles could not be read.');
             S = buildState(r[0], r[1], r[2]);
-            if (r[0].busy) {
-                S.err = 'A quick setup is still being applied on the device. Wait for it to finish, then reopen this.';
+            var last = r[3] || {};
+            if (r[0].busy) {              // started in another window, or before this page was reloaded: follow it
+                S.apply = { phase: 'running', msg: last.msg || 'Working…', step: last.step || 0, total: last.total || 0, lost: false, fails: 0, notes: [] };
+                setTarget(last.new_ip || '');
+                S.step = 'applying'; applying = true;
+                render(); pollStatus();
+                return;
             }
+            // the connection may have dropped before the end was shown
+            if (last.phase === 'failed') S.last = 'The last Quick Setup stopped: ' + last.msg;
+            else if (last.phase === 'done' && last.reboot_needed) S.last = 'After the last Quick Setup a reboot is still needed. ' + (last.notes || []).join(' ');
             render();
         }).catch(function (e) {
             el.body.innerHTML = '<div class="qs-err">' + esc(e.message || e) + '</div>' +
@@ -286,7 +334,8 @@
     }
 
     async function requestClose() {
-        if (applying) return;
+        if (applying && !S.apply.lost) return;
+        applying = false;
         var started = S && S.mode && S.step !== 'done' && S.apply.phase === 'idle';
         if (started && !(await lmeConfirm('Close Quick Setup? Nothing has been changed yet, and your answers will be lost.', {title:'Close Quick Setup', okText:'Close', cancelText:'Keep editing'}))) return;
         stopTimers();
@@ -302,32 +351,54 @@
         if (i > 0) { S.step = flow()[i - 1]; S.err = ''; render(); }
     }
     function goNext() {
-        if (S.step === 'review') return doApply();
+        if (S.step === 'review') {
+            if (Date.now() - S.reviewAt < 700) return;      // the second click of a double click on "Next"
+            return doApply();
+        }
+        tidy();
         var msg = validate(S.step);
         if (msg) { S.err = msg; render(true); return; }
         S.err = '';
         var i = stepIndex();
         S.step = flow()[i + 1];
+        if (S.step === 'review') S.reviewAt = Date.now();
         render();
         if (S.step === 'uplink' && !S.uplink.scanned && !S.uplink.scanning) scan();
+    }
+
+    // spaces around an address, a number or a user name are typing or pasting mistakes; in a WiFi name or password they count
+    function tidy() {
+        ['wan.user', 'wan.vid', 'wan.ip', 'wan.mask', 'wan.gw', 'wan.dns1', 'wan.dns2', 'lan.ip', 'lan.gw', 'lan.dns1', 'lan.dns2', 'lan.fb',
+            'dhcp.start', 'dhcp.end', 'dhcp.dns1', 'dhcp.dns2'].forEach(function (k) { setp(k, String(getp(k) == null ? '' : getp(k)).trim()); });
     }
 
     // ── validation (the backend validates again) ─────────────────────────────
     function validate(step) {
         var m = S.mode, i;
         if (step === 'mode') return m ? '' : 'Choose how you want to use this device.';
-        if (step === 'upstream') return '';
+        if (step === 'upstream') return S.up.type === 'rj45' && lanPortUsed(S.up.port) ?
+            'LAN ' + (+S.up.port + 1) + ' is already used as a WAN under WAN > DHCP Client. Turn that off first, or choose another port.' : '';
         if (step === 'wan') {
             if (S.wan.action === 'keep') return '';
             var w = S.wan;
             if (S.wan.vlan && !(/^\d+$/.test(w.vid) && +w.vid >= 1 && +w.vid <= 4094)) return 'Enter a VLAN ID between 1 and 4094, or turn VLAN off.';
             if (m === 'ap') return '';
-            if (w.type === 'pppoe' && !w.user.trim()) return 'Enter the PPPoE username your ISP gave you.';
+            if (w.type === 'pppoe') {
+                if (!w.user.trim()) return 'Enter the PPPoE username your ISP gave you.';
+                if (bytes(w.user) > 63) return 'The PPPoE username is too long (63 characters max).';
+                if (bytes(w.pass) > 29) return 'The PPPoE password is too long: this device stores 29 characters at most.';
+                if (/ /.test(w.user + w.pass)) return 'The PPPoE username and password can\'t contain spaces.';
+            }
             if (w.type === 'static') {
                 if (!isIp(w.ip)) return 'Enter a valid WAN IP address.';
                 if (maskSize(w.mask) < 0) return 'Enter a valid WAN subnet mask.';
                 if (!isIp(w.gw)) return 'Enter a valid gateway address.';
-                if ((w.dns1 && !isIp(w.dns1)) || (w.dns2 && !isIp(w.dns2))) return 'A DNS server address is not valid.';
+                var wn = subnetOf(w.ip, w.mask), wx = ipNum(w.ip), wg = ipNum(w.gw);
+                if (!wn || wx <= wn.net || wx >= wn.bc) return 'The WAN address and its subnet mask don\'t fit together.';
+                if (wg <= wn.net || wg >= wn.bc) return 'The gateway must be inside the subnet of the WAN address.';
+                if (wg === wx) return 'The gateway can\'t be the WAN address itself.';
+                if (!w.dns1) return 'Enter a DNS server: with a fixed address the ISP does not send one. If you were given none, use 1.1.1.1.';
+                if (!isIp(w.dns1) || (w.dns2 && !isIp(w.dns2))) return 'A DNS server address is not valid.';
             }
             return '';
         }
@@ -346,15 +417,21 @@
     }
     function validateLan() {
         var l = S.lan, d = S.dhcp;
-        if (S.mode !== 'router' && l.mode === 'client') return '';
-        if (!isIp(l.ip)) return 'Enter a valid LAN IP address.';
-        var sn = subnetOf(l.ip, l.mask);
+        var client = S.mode !== 'router' && l.mode === 'client', ip = client ? l.fb : l.ip;
+        if (!isIp(ip)) return client ? 'Enter a valid address for the time without an answer from the main router.' : 'Enter a valid LAN IP address.';
+        var sn = subnetOf(ip, l.mask);
         if (!sn) return 'Enter a valid subnet mask.';
         if (sn.size < 4 || sn.size > 16777216) return 'The subnet mask must be between 255.0.0.0 and 255.255.255.252.';
-        var x = ipNum(l.ip);
+        var x = ipNum(ip);
         if (x === sn.net || x === sn.bc) return 'That address is the network or broadcast address of its subnet.';
         var a1 = Math.floor(x / 16777216);
         if (a1 === 0 || a1 === 127 || a1 >= 224) return 'That address can\'t be used for a LAN. Use a private range such as 192.168.x.x or 10.x.x.x.';
+        var hs = S.ctx.hotspot || {};
+        if (isIp(hs.ip)) {
+            var hz = Math.pow(2, 32 - (+hs.bits || 24)), hn = ipNum(hs.ip); hn -= hn % hz;
+            if (!(hn + hz - 1 < sn.net || hn > sn.bc)) return 'That network overlaps the hotspot network (' + numIp(hn) + '/' + (+hs.bits || 24) + '). Choose another address, or change the hotspot first under Hotspot > DHCP Settings.';
+        }
+        if (client) return '';
         if (S.mode === 'router') {
             if (S.wan.action === 'replace' && S.wan.type === 'static' && isIp(S.wan.ip)) {
                 var ws = subnetOf(S.wan.ip, S.wan.mask);
@@ -385,16 +462,21 @@
     function bandLabel(b) { return b === '5' ? '5 GHz' : '2.4 GHz'; }
     function bandUsable(b) {
         var vxd = b === '5' ? 'wlan0-vxd' : 'wlan1-vxd';
-        if ((S.ctx.repurposed || []).indexOf(vxd) >= 0) return false;
+        if (isRepurposed(vxd) || lockWhy(b) === 'wan') return false;
         if (S.ctx.locked && S.ctx.locked[b]) return !!(S.ctx.wlan && S.ctx.wlan[b] && +S.ctx.wlan[b].disabled === 0);
         return !!S.wifi['b' + b].on;
+    }
+    function lockWhy(b) { return S.ctx.locked && S.ctx.locked[b] ? ((S.ctx.lock_why || {})[b] || 'coin') : ''; }
+    function specialName(b) {
+        var x = (S.ctx.wlan && S.ctx.wlan[b]) || {};
+        return ({ radius: 'sign-in against a RADIUS server', wep: 'WEP', wpa: 'WPA', wpa12: 'WPA/WPA2' })[x.special] || '';
     }
     function validateWifi() {
         var locked = S.ctx.locked || {};
         var bands = ['24', '5'];
         for (var i = 0; i < bands.length; i++) {
             var b = bands[i], c = S.wifi['b' + b];
-            if (locked[b] || !c.on) continue;
+            if (locked[b] || !c.on || c.sec === 'keep') continue;
             var n = bytes(c.ssid);
             if (n < 1 || n > 32) return 'The ' + bandLabel(b) + ' WiFi name must be 1-32 characters.';
             if (c.sec !== 'open' && (bytes(c.pass) < 8 || bytes(c.pass) > 63)) return 'The ' + bandLabel(b) + ' WiFi password must be 8-63 characters.';
@@ -451,7 +533,14 @@
     }
 
     function render(keepScroll) {
-        var scrollTop = el.body.scrollTop;
+        var scrollTop = el.body.scrollTop, act = document.activeElement, back = null, caret = null;
+        if (act && el.body.contains(act)) {        // the field that has the focus is drawn anew: remember which one, and the caret
+            ['data-k', 'data-v', 'data-act', 'data-i', 'data-bind', 'data-id'].forEach(function (n) {
+                var v = act.getAttribute(n);
+                if (v != null) back = (back || '') + '[' + n + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
+            });
+            try { caret = [act.selectionStart, act.selectionEnd]; } catch (e) {}
+        }
         var steps = flow(), idx = stepIndex();
         if (S.step === 'applying' || S.step === 'done') {
             el.title.textContent = 'Applying Quick Setup'; el.sub.textContent = '';
@@ -466,13 +555,17 @@
         if (S.err) h += '<div class="qs-err" id="qsErr">' + esc(S.err) + '</div>';
         h += R[S.step]();
         el.body.innerHTML = h;
+        if (back && (act = el.body.querySelector(back)) && !act.disabled) {
+            act.focus({ preventScroll: true });
+            if (caret && caret[0] != null) try { act.setSelectionRange(caret[0], caret[1]); } catch (e) {}
+        }
 
         var last = S.step === 'review';
         el.back.style.display = (idx > 0 && S.step !== 'applying' && S.step !== 'done') ? '' : 'none';
         el.next.style.display = (S.step === 'applying' || S.step === 'done') ? 'none' : '';
         el.next.textContent = last ? 'Apply' : 'Next';
-        el.next.disabled = !!(S.ctx && S.ctx.busy);
-        el.close.style.display = (S.step === 'applying') ? 'none' : '';
+        el.next.disabled = false;
+        el.close.style.display = (S.step === 'applying' && !S.apply.lost) ? 'none' : '';
         if (keepScroll) el.body.scrollTop = scrollTop;
         else el.body.scrollTop = 0;
         if (S.err) { var e = $('qsErr'); if (e && e.scrollIntoView) e.scrollIntoView({ block: 'nearest' }); }
@@ -482,7 +575,8 @@
 
     R.mode = function () {
         var m = S.mode;
-        return '<p style="font-size:13px;color:var(--text-secondary);">How do you want to use this device? ' +
+        return (S.last ? '<div class="qs-warn">' + esc(S.last) + '</div>' : '') +
+            '<p style="font-size:13px;color:var(--text-secondary);">How do you want to use this device? ' +
             '<strong style="color:var(--text-primary);">Nothing is changed until you press Apply on the last page.</strong></p>' +
             radioCard('mode', 'router', 'Router',
                 'Share your internet connection. This device connects to your ISP (through fiber or an Ethernet port) and runs your home network: it gives out IP addresses and shares the connection.') +
@@ -495,7 +589,7 @@
     R.upstream = function () {
         var u = S.up, ponSel = u.type === 'pon', rjSel = u.type === 'rj45';
         var ponExtra = select('Fiber mode', 'up.pon', [['auto', 'Auto-detect (recommended)'], ['1', 'GPON'], ['2', 'EPON'], ['3', 'Fiber Ethernet']], { cls: 'mb-0' });
-        var rjExtra = select('Which LAN port is plugged into your ISP?', 'up.port', [[0, 'LAN 1'], [1, 'LAN 2']], { cls: 'mb-0' }) +
+        var rjExtra = select('Which LAN port is plugged into your ISP?', 'up.port', portOpts([[0, 'LAN 1'], [1, 'LAN 2']]), { cls: 'mb-0' }) +
             '<div class="qs-hint">That port becomes the WAN port and stops working as a LAN port.</div>';
         return '<p style="font-size:13px;color:var(--text-secondary);">Where does your internet come from?</p>' +
             radioCard('up.type', 'pon', 'Fiber (PON)', 'The fiber cable from your ISP is plugged into this device\'s PON port.', { extra: ponExtra }) +
@@ -518,6 +612,10 @@
                     'This device has no internet (WAN) connection set up yet. Choose how your ISP connects you.') + '</p>';
         }
         if (w.action === 'replace') {
+            if (m === 'router' && (S.ctx.repurposed || []).length) {
+                h += '<div class="qs-warn">' + esc(S.ctx.repurposed.join(', ')) + ' is also used for the internet (WAN › DHCP Client). ' +
+                    'That connection stays, and as long as it has the default route there, it is the one that is used. Remove it there if the new connection is to replace it.</div>';
+            }
             if (m === 'ap') {
                 h += '<div class="qs-info">Bridge mode passes traffic between your ISP and the selected interfaces without routing or NAT. Your other router does that part.</div>';
             } else {
@@ -525,7 +623,8 @@
                     input('PPPoE password', 'wan.pass', { cls: 'mb-0', type: 'password' }) + '</div></div>';
                 var stat = '<div class="row g-2"><div class="col-sm-6">' + input('IP address', 'wan.ip', { cls: 'mb-0' }) + '</div><div class="col-sm-6">' +
                     input('Subnet mask', 'wan.mask', { cls: 'mb-0' }) + '</div><div class="col-sm-6">' + input('Gateway', 'wan.gw', { cls: 'mb-0' }) +
-                    '</div><div class="col-sm-6">' + input('DNS server (optional)', 'wan.dns1', { cls: 'mb-0' }) + '</div></div>';
+                    '</div><div class="col-sm-6">' + input('DNS server', 'wan.dns1', { cls: 'mb-0', ph: 'e.g. 1.1.1.1' }) + '</div><div class="col-sm-6">' +
+                    input('Second DNS server (optional)', 'wan.dns2', { cls: 'mb-0' }) + '</div></div>';
                 h += radioCard('wan.type', 'dhcp', 'Automatic (DHCP)', 'The most common type. Your ISP gives this device an address automatically. Nothing else to enter.') +
                     radioCard('wan.type', 'pppoe', 'PPPoE', 'Your ISP gave you a username and password.', { extra: pppoe }) +
                     radioCard('wan.type', 'static', 'Static IP', 'Your ISP gave you a fixed address, mask and gateway.', { extra: stat });
@@ -534,7 +633,7 @@
             if (w.vlan) h += '<div class="row g-2 mt-1"><div class="col-sm-4">' + input('VLAN ID (1-4094)', 'wan.vid', { cls: 'mb-0', ph: 'e.g. 10' }) + '</div></div>';
             h += '</div>';
             if (m === 'ap') {
-                var rjBit = (S.up.type === 'rj45') ? (1 << S.up.port) : 0;
+                var rjBit = bindTaken();
                 h += '<div class="qs-box"><h6>Interfaces connected to the bridge</h6>' +
                     '<div class="qs-hint mb-2" style="margin-top:-4px;">Everything is selected by default. Untick an interface to keep it on this device\'s own LAN instead.</div>';
                 BIND_GROUPS.forEach(function (g) {
@@ -542,7 +641,7 @@
                     g.items.forEach(function (it) {
                         var bit = it[0], used = (rjBit & (1 << bit)) !== 0, on = !used && (w.bind & (1 << bit)) !== 0;
                         h += '<label class="form-check-label" style="font-size:13px;' + (used ? 'opacity:.5;' : '') + '"><input class="form-check-input me-1" type="checkbox" data-bind="' + bit + '"' +
-                            (on ? ' checked' : '') + (used ? ' disabled' : '') + '>' + esc(it[1]) + (used ? ' (WAN uplink)' : '') + '</label>';
+                            (on ? ' checked' : '') + (used ? ' disabled' : '') + '>' + esc(it[1]) + (used ? (S.up.type === 'rj45' && bit === +S.up.port ? ' (WAN uplink)' : ' (used as a WAN)') : '') + '</label>';
                     });
                     h += '</div></div>';
                 });
@@ -595,9 +694,12 @@
             var stat = '<div class="row g-2"><div class="col-sm-6">' + input('IP address', 'lan.ip', { cls: 'mb-0', hint: 'An unused address in your main router\'s network, e.g. ' + esc(numIp(ipNum(guess) + 1)) }) +
                 '</div><div class="col-sm-6">' + maskSel + '</div><div class="col-sm-6">' +
                 input('Gateway (your main router)', 'lan.gw', { cls: 'mb-0', ph: guess, hint: 'Needed for updates and time sync' }) + '</div><div class="col-sm-6">' +
-                input('DNS server (optional)', 'lan.dns1', { cls: 'mb-0', ph: guess }) + '</div></div>';
+                input('DNS server (optional)', 'lan.dns1', { cls: 'mb-0', ph: guess }) + '</div><div class="col-sm-6">' +
+                input('Second DNS server (optional)', 'lan.dns2', { cls: 'mb-0' }) + '</div></div>';
+            var fbx = '<div class="row g-2"><div class="col-sm-6">' + input('Address while the main router does not answer', 'lan.fb', { cls: 'mb-0',
+                hint: 'Used only until it does. Must not be the main router\'s own address.' }) + '</div></div>';
             h += radioCard('lan.mode', 'static', 'Static IP', 'You choose the address. Easy to find again later.', { extra: stat }) +
-                radioCard('lan.mode', 'client', 'DHCP client', 'Your main router picks the address. You\'ll have to look up this device\'s new address in your main router\'s list of connected devices.');
+                radioCard('lan.mode', 'client', 'DHCP client', 'Your main router picks the address. You\'ll have to look up this device\'s new address in your main router\'s list of connected devices.', { extra: fbx });
             if (l.mode === 'static' && isIp(l.ip) && S.ctx.lan && l.ip !== S.ctx.lan.ip) {
                 h += '<div class="qs-warn">You\'ll reconnect to <strong>' + esc(l.ip) + '</strong> after applying.</div>';
             }
@@ -607,18 +709,22 @@
 
     function wifiCard(b) {
         var c = S.wifi['b' + b], locked = !!(S.ctx.locked && S.ctx.locked[b]);
-        var mirrored = S.wifi.same && b === '5';
+        var mirrored = b === '5' && isMirrored(), special = specialName(b), kept = c.sec === 'keep';
+        var mustOn = !locked && !!(S.ctx.keep_on && S.ctx.keep_on[b]);
         var dis = locked || mirrored;
         var h = '<div class="qs-box"><div class="d-flex justify-content-between align-items-center mb-2"><h6 class="mb-0">' + bandLabel(b) + ' WiFi</h6>' +
             '<div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" data-k="wifi.b' + b + '.on" data-b="1" data-r="1"' +
-            (c.on ? ' checked' : '') + (locked ? ' disabled' : '') + '></div></div>';
+            (c.on ? ' checked' : '') + (locked || (mustOn && c.on) ? ' disabled' : '') + '></div></div>';
+        if (lockWhy(b) === 'wan') return h + '<div class="qs-hint">Left as it is: this band is connected to another WiFi and used as a WAN (WAN › DHCP Client).</div></div>';
         if (locked) {
-            return h + '<div class="qs-hint">Left as it is: a coin-slot NodeMCU is synced to this WiFi, and only the WiFi pages can update the NodeMCU along with it.</div></div>';
+            return h + '<div class="qs-hint">Left as it is: a coin-slot NodeMCU is synced to this WiFi, and only the WiFi pages can update the NodeMCU along with it. Without a coin slot, switch off Coin Slot WiFi Sync under WLAN › Basic, and this band can be set here.</div></div>';
         }
         if (!c.on) return h + '<div class="qs-hint">This band will be turned off.</div></div>';
-        h += '<div class="row g-2"><div class="col-sm-6">' + input('Network name (SSID)', 'wifi.b' + b + '.ssid', { cls: 'mb-0', dis: mirrored, max: 32 }) + '</div><div class="col-sm-6">' +
-            select('Security', 'wifi.b' + b + '.sec', SECS, { cls: 'mb-0', dis: mirrored }) + '</div>';
-        if (c.sec !== 'open') {
+        h += '<div class="row g-2"><div class="col-sm-6">' + input('Network name (SSID)', 'wifi.b' + b + '.ssid', { cls: 'mb-0', dis: mirrored || kept, max: 32 }) + '</div><div class="col-sm-6">' +
+            select('Security', 'wifi.b' + b + '.sec', special ? [['keep', 'Leave as it is (' + ({ radius: 'RADIUS' }[S.ctx.wlan[b].special] || special) + ')']].concat(SECS) : SECS, { cls: 'mb-0', dis: mirrored }) + '</div>';
+        if (kept) h += '<div class="col-12"><div class="qs-hint">This WiFi uses ' + esc(special) + '. Its name, security and password stay as they are. Choose another security to change them.</div></div>';
+        if (mustOn) h += '<div class="col-12"><div class="qs-hint">A coin slot uses one of this band\'s guest names, so the band has to stay on.</div></div>';
+        if (c.sec !== 'open' && !kept) {
             h += '<div class="col-12"><label class="qs-l">Password (8-63 characters)</label><div class="input-group input-group-sm">' +
                 '<input class="form-control" data-k="wifi.b' + b + '.pass" id="qsPw' + b + '" type="password" value="' + esc(c.pass) + '" autocomplete="new-password" spellcheck="false"' + (mirrored ? ' disabled' : '') + '>' +
                 '<button class="btn btn-outline-secondary" type="button" data-act="showpw" data-id="qsPw' + b + '">Show</button></div></div>';
@@ -628,7 +734,7 @@
 
     R.wifi = function () {
         var locked = S.ctx.locked || {}, mergeMain = !!(S.ctx.merge && S.ctx.merge.main_pair);
-        var canSame = !locked['24'] && !locked['5'];
+        var canSame = !locked['24'] && !locked['5'] && S.wifi.b24.on && S.wifi.b24.sec !== 'keep';
         var h = '<p style="font-size:13px;color:var(--text-secondary);">' +
             (S.mode === 'extender' ? 'The WiFi this device will broadcast for your own phones and laptops.' : 'The WiFi networks this device broadcasts.') + '</p>';
         if (canSame) {
@@ -688,10 +794,16 @@
         return h + '</div>';
     };
 
+    // is 5 GHz filled in from 2.4 GHz?
+    function isMirrored() {
+        var l = S.ctx.locked || {};
+        return !!(S.wifi.same && !l['24'] && !l['5'] && S.wifi.b24.on && S.wifi.b24.sec !== 'keep');
+    }
     function wifiSummary(b) {
         var c = S.wifi['b' + b], locked = S.ctx.locked && S.ctx.locked[b];
-        if (locked) return 'Unchanged (coin slot is synced to it)';
+        if (locked) return lockWhy(b) === 'wan' ? 'Unchanged (used as a WAN)' : 'Unchanged (coin slot is synced to it)';
         if (!c.on) return 'Off';
+        if (c.sec === 'keep') return esc(c.ssid) + ' · unchanged (' + esc(specialName(b)) + ')';
         return esc(c.ssid) + ' · ' + esc((SECS.filter(function (s) { return s[0] === c.sec; })[0] || [0, c.sec])[1]);
     }
 
@@ -705,26 +817,36 @@
             var w = S.wan;
             if (w.action === 'keep') row('WAN connection', 'Keep the current one');
             else {
-                var t = m === 'ap' ? 'Bridge' : w.type === 'pppoe' ? 'PPPoE (' + esc(w.user) + ')' : w.type === 'static' ? 'Static IP ' + esc(w.ip) : 'Automatic (DHCP)';
+                var t = m === 'ap' ? 'Bridge' : w.type === 'pppoe' ? 'PPPoE (' + esc(w.user) + ')' : w.type === 'static' ? 'Static IP ' + esc(w.ip) + ' / ' + esc(w.mask) + ', gateway ' + esc(w.gw) + ', DNS ' + esc(w.dns1 + (w.dns2 ? ', ' + w.dns2 : '')) : 'Automatic (DHCP)';
                 row('WAN connection', t + (w.vlan ? ', VLAN ' + esc(w.vid) : '') + '<br><small style="color:var(--text-secondary)">replaces all existing WAN profiles</small>');
                 if (m === 'ap') {
                     var names = [];
-                    BIND_GROUPS.forEach(function (g) { g.items.forEach(function (it) { if (w.bind & (1 << it[0])) names.push(g.title.replace(' WiFi', '') + ' ' + it[1]); }); });
-                    row('Bridged interfaces', (w.bind === BIND_ALL ? 'All interfaces' : names.length ? esc(names.join(', ')) : 'None'));
+                    var bound = w.bind & ~bindTaken();
+                    BIND_GROUPS.forEach(function (g) { g.items.forEach(function (it) { if (bound & (1 << it[0])) names.push(g.title.replace(' WiFi', '') + ' ' + it[1]); }); });
+                    row('Bridged interfaces', (bound === BIND_ALL ? 'All interfaces' : names.length ? esc(names.join(', ')) : 'None'));
                 }
             }
         }
         var l = S.lan;
         if (m === 'router') {
             row('LAN', esc(l.ip) + ' / ' + esc(l.mask));
-            row('DHCP server', S.dhcp.on ? esc(S.dhcp.start) + ' – ' + esc(S.dhcp.end) + ', lease ' + esc((LEASES.filter(function (x) { return x[0] === +S.dhcp.lease; })[0] || [0, S.dhcp.lease + ' s'])[1]) : 'Off');
+            row('DHCP server', S.dhcp.on ? esc(S.dhcp.start) + ' – ' + esc(S.dhcp.end) + ', lease ' + esc((LEASES.filter(function (x) { return x[0] === +S.dhcp.lease; })[0] || [0, S.dhcp.lease + ' s'])[1]) +
+                (S.dhcp.dnsOpt === 1 ? '<br><small style="color:var(--text-secondary)">DNS ' + esc(S.dhcp.dns1 + (S.dhcp.dns2 ? ', ' + S.dhcp.dns2 : '')) + '</small>' : '') : 'Off');
         } else {
-            row('LAN address', l.mode === 'client' ? 'DHCP client (assigned by your main router)' : esc(l.ip) + ' / ' + esc(l.mask) + (l.gw ? '<br><small style="color:var(--text-secondary)">gateway ' + esc(l.gw) + '</small>' : ''));
+            row('LAN address', l.mode === 'client' ? 'DHCP client (assigned by your main router)<br><small style="color:var(--text-secondary)">' + esc(l.fb) + ' while it does not answer</small>' :
+                esc(l.ip) + ' / ' + esc(l.mask) + (l.gw || l.dns1 || l.dns2 ? '<br><small style="color:var(--text-secondary)">' +
+                    esc([l.gw ? 'gateway ' + l.gw : '', l.dns1 || l.dns2 ? 'DNS ' + [l.dns1, l.dns2].filter(Boolean).join(', ') : ''].filter(Boolean).join(', ')) + '</small>' : ''));
             row('DHCP server', 'Off');
         }
         row('2.4 GHz WiFi', wifiSummary('24'));
         row('5 GHz WiFi', wifiSummary('5'));
         if (m === 'extender') row('Connects to', esc(S.uplink.ssid) + ' (' + bandLabel(S.uplink.band) + ')');
+
+        ['24', '5'].forEach(function (b) {
+            var x = (S.ctx.wlan && S.ctx.wlan[b]) || {};
+            if (+x.vxd_disabled !== 0 || isRepurposed(b === '5' ? 'wlan0-vxd' : 'wlan1-vxd') || (m === 'extender' && S.uplink.band === b)) return;
+            row('Repeater ' + bandLabel(b), 'Will be switched off' + (x.vxd_ssid ? ' (connects to ' + esc(x.vxd_ssid) + ')' : ''));
+        });
 
         if (m !== 'extender' && S.wan.action === 'replace') warn.push('All existing WAN profiles will be deleted and replaced.');
         if (m !== 'extender' && currentUpstreamChanged()) warn.push('The internet source changed, so the device will <strong>reboot</strong> after saving.');
@@ -744,9 +866,10 @@
         var a = S.apply;
         return '<div class="text-center py-4"><div style="font-size:15px;" class="mb-2"><span class="qs-spin"></span>' + esc(a.msg || 'Applying…') + '</div>' +
             (a.total ? '<div class="qs-hint">Step ' + esc(a.step) + ' of ' + esc(a.total) + '</div>' : '') +
-            (a.lost ? '<div class="qs-info mt-3 text-start">The connection to the device dropped. That is expected when the WiFi or the address changes. ' +
+            (a.lost ? '<div class="qs-info mt-3 text-start" id="qsLost">The connection to the device dropped. That is expected when the WiFi or the address changes. ' +
                 'The change keeps going on the device by itself.' +
-                (a.probeUrl ? '<br>Waiting for it to come back at <strong>' + esc(a.probeUrl) + '</strong>…' : '<br>Reconnect to the device\'s WiFi or cable, then open its (new) address.') + '</div>' : '') +
+                (a.probeUrl ? '<br>Waiting for it to come back at <strong>' + esc(a.probeUrl) + '</strong>…' : (S.lan && S.lan.mode === 'client' && S.mode && S.mode !== 'router' ? '<br>Its new address is in your main router\'s list of connected devices.' : '<br>Reconnect to the device\'s WiFi or cable, then open its address.')) +
+                '<br>You can close this window. If something went wrong, Quick Setup shows it the next time it is opened.</div>' : '') +
             '</div>';
     };
 
@@ -754,8 +877,7 @@
         var a = S.apply, h = '';
         if (a.phase === 'failed') {
             h += '<div class="qs-err"><strong>Setup stopped.</strong><br>' + esc(a.msg || 'Something went wrong.') + '</div>' +
-                '<div class="qs-hint">The previous configuration is kept on the device. To go back to it: System › MIB Configuration › Before the last Quick Setup. ' +
-                'Nothing after the failing step was applied.</div>';
+                '<div class="qs-hint">A copy of the configuration from before is also under System › MIB Configuration › Before the last Quick Setup.</div>';
         } else {
             h += '<div class="text-center py-3"><div style="font-size:34px;line-height:1;">✓</div><div class="fw-semibold mt-2" style="font-size:16px;">' +
                 (a.rebooting ? 'Saved — the device is rebooting' : 'Quick Setup applied') + '</div></div>';
@@ -764,19 +886,19 @@
             if (a.reboot_needed && !a.rebooting) h += '<div class="qs-warn">A reboot is still needed for the new WAN connection to start. ' +
                 '<button class="btn btn-sm btn-outline-warning ms-2" data-act="reboot">Reboot now</button></div>';
             (a.notes || []).forEach(function (n) { h += '<div class="qs-info">' + esc(n) + '</div>'; });
-            if (a.newIp && !a.rebooting) h += '<div class="qs-info">This device is now at <a href="' + esc(a.url) + '">' + esc(a.url) + '</a>.</div>';
+            if (a.newIp && a.moved && !a.rebooting) h += '<div class="qs-info">This device is now at <a href="' + esc(a.url) + '">' + esc(a.url) + '</a>.</div>';
             else if (S.mode !== 'router' && S.lan.mode === 'client' && !a.rebooting) h += '<div class="qs-info">Find this device in your main router\'s client list to open this page again.</div>';
         }
         h += '<div class="d-flex gap-2 justify-content-end mt-3">';
         if (a.phase === 'failed') h += '<button class="btn btn-outline-secondary btn-sm" data-act="restart">Start over</button>';
-        if (a.url && a.phase !== 'failed') h += '<a class="btn btn-primary btn-sm" href="' + esc(a.url) + '">Open ' + esc(a.url) + '</a>';
-        h += '<button class="btn btn-' + (a.url && a.phase !== 'failed' ? 'outline-secondary' : 'primary') + ' btn-sm" data-act="finish">Close</button></div>';
+        if (a.url && a.moved && a.phase !== 'failed') h += '<a class="btn btn-primary btn-sm" href="' + esc(a.url) + '">Open ' + esc(a.url) + '</a>';
+        h += '<button class="btn btn-' + (a.url && a.moved && a.phase !== 'failed' ? 'outline-secondary' : 'primary') + ' btn-sm" data-act="finish">Close</button></div>';
         return h;
     };
 
     // ── events ───────────────────────────────────────────────────────────────
     function syncWifi() {
-        if (S.wifi.same) { var a = S.wifi.b24, b = S.wifi.b5; b.ssid = a.ssid; b.sec = a.sec; b.pass = a.pass; }
+        if (isMirrored()) { var a = S.wifi.b24, b = S.wifi.b5; b.ssid = a.ssid; b.sec = a.sec; b.pass = a.pass; }
     }
     function onField(ev) {
         var t = ev.target;
@@ -799,10 +921,19 @@
         setp(k, v);
 
         if (k === 'wifi.same' && v) { syncWifi(); }
+        var ks = /^wifi\.b(24|5)\.sec$/.exec(k);
+        if (ks && v === 'keep') S.wifi['b' + ks[1]].ssid = S.ctx.wlan[ks[1]].ssid;
+        if (k === 'mode') S.wan.action = usableProfiles().length ? 'keep' : 'replace';      // a connection that works is not deleted by default
+        if (k === 'lan.ip') S.lan.ipSet = true;
+        // A router that becomes an access point or extender: 192.168.1.1 will most likely be the main router's address, so offer another one.
+        if (k === 'mode' && !S.lan.ipSet && S.ctx.lan && isIp(S.ctx.lan.ip))
+            S.lan.ip = v !== 'router' && +S.ctx.lan.dhcp_mode === 2 ? fallbackIp(S.ctx.lan.ip, S.lan.mask) : S.ctx.lan.ip;
         if (/^wifi\.b24\./.test(k)) { syncWifi(); refreshInputs(['wifi.b5.ssid', 'wifi.b5.pass', 'wifi.b5.sec']); }
         if ((k === 'lan.ip' || k === 'lan.mask') && S.mode === 'router') { autoPool(); refreshInputs(['dhcp.start', 'dhcp.end']); }
         if (k === 'uplink.sec' || k === 'uplink.ssid') { S.uplink.wep = false; }
-        if (k === 'uplink.band') { S.uplink.aps = []; S.uplink.scanned = false; S.uplink.pick = -1; S.uplink.ssid = ''; S.uplink.msg = ''; }
+        if ((k === 'lan.ip' || k === 'lan.mask') && S.mode !== 'router' && !S.lan.fbSet) S.lan.fb = fallbackIp(S.ctx.lan.ip, S.lan.mask);
+        if (k === 'lan.fb') S.lan.fbSet = true;
+        if (k === 'uplink.band') { S.uplink.scanning = false; S.uplink.aps = []; S.uplink.scanned = false; S.uplink.pick = -1; S.uplink.ssid = ''; S.uplink.msg = ''; }
         if (t.getAttribute('data-r') === '1') {
             render(true);
             if (k === 'uplink.band') scan();
@@ -851,12 +982,13 @@
     function scan() {
         var u = S.uplink;
         if (u.scanning) return;
-        u.scanning = true; u.aps = []; u.msg = ''; u.pick = -1; u.ssid = '';
+        var id = u.scanId = (u.scanId || 0) + 1;
+        u.scanning = true; u.aps = []; u.msg = ''; u.pick = -1; if (!u.manual) u.ssid = '';
         var band = u.band, iface = band === '5' ? 'wlan0' : 'wlan1', tries = 0;
         render(true);
         function attempt() {
             api('/cgi-bin/lme.cgi?action=sitesurvey_scan&iface=' + iface).then(function (d) {
-                if (S.uplink.band !== band) return;                    // band changed meanwhile
+                if (S.uplink !== u || u.scanId !== id) return;        // band changed or window reopened meanwhile: another scan is running
                 var aps = (d && d.aps) || [];
                 if (!aps.length && ++tries < 3) { setTimeout(attempt, 4000); return; }
                 var best = {};
@@ -871,10 +1003,11 @@
                 u.aps = Object.keys(best).map(function (k) { return best[k]; }).sort(function (a, b) { return b.dbm - a.dbm; });
                 u.scanned = true; u.scanning = false;
                 if (!u.aps.length) u.msg = 'No networks found. If this band\'s WiFi is currently off, turn it on first, or enter the network manually.';
-                render(true);
+                if (S.step === 'uplink' && !u.manual) render(true);
             }).catch(function (e) {
+                if (S.uplink !== u || u.scanId !== id) return;
                 u.scanning = false; u.scanned = true; u.msg = 'The scan failed (' + (e.message || e) + '). You can enter the network manually.';
-                render(true);
+                if (S.step === 'uplink' && !u.manual) render(true);
             });
         }
         attempt();
@@ -891,7 +1024,7 @@
                 p.wan_vlan = w.vlan ? 1 : 0; if (w.vlan) { p.wan_vid = w.vid; p.wan_vprio = w.vprio || 0; }
                 if (m === 'router' && w.type === 'pppoe') { p.wan_user = w.user; p.wan_pass = w.pass; }
                 if (m === 'router' && w.type === 'static') { p.wan_ip = w.ip; p.wan_mask = w.mask; p.wan_gw = w.gw; p.wan_dns1 = w.dns1; p.wan_dns2 = w.dns2; }
-                if (m === 'ap') p.wan_bind = w.bind & ~(S.up.type === 'rj45' ? (1 << S.up.port) : 0);
+                if (m === 'ap') p.wan_bind = w.bind & ~bindTaken();
             }
         }
         if (m === 'router') {
@@ -900,12 +1033,14 @@
         } else {
             p.lan_mode = l.mode;
             if (l.mode === 'static') { p.lan_ip = l.ip; p.lan_mask = l.mask; p.lan_gw = l.gw; p.lan_dns1 = l.dns1; p.lan_dns2 = l.dns2; }
+            else { p.lan_ip = l.fb; p.lan_mask = l.mask; }
         }
         ['24', '5'].forEach(function (b) {
             var c = S.wifi['b' + b];
             if (S.ctx.locked && S.ctx.locked[b]) return;
             p['w' + b + '_on'] = c.on ? 1 : 0;
-            if (c.on) { p['w' + b + '_ssid'] = c.ssid; p['w' + b + '_sec'] = c.sec; if (c.sec !== 'open') p['w' + b + '_pass'] = c.pass; }
+            if (c.on && c.sec === 'keep') p['w' + b + '_sec'] = 'keep';
+            else if (c.on) { p['w' + b + '_ssid'] = c.ssid; p['w' + b + '_sec'] = c.sec; if (c.sec !== 'open') p['w' + b + '_pass'] = c.pass; }
         });
         if (m === 'extender') {
             var u = S.uplink, e = ENC[u.sec] || ENC.wpa2;
@@ -915,6 +1050,14 @@
         return p;
     }
 
+    // where the device is after the job: this very address unless its LAN address changes (the page may be open through a VPN or a name)
+    function setTarget(ip) {
+        var a = S.apply, moved = !!ip && !!(S.ctx.lan && S.ctx.lan.ip) && ip !== S.ctx.lan.ip && ip !== location.hostname;
+        var client = !ip && S.mode && S.mode !== 'router' && S.lan.mode === 'client';
+        a.newIp = ip; a.moved = moved; a.gone = !!client;
+        a.url = client ? '' : moved ? newUrl(ip) : location.origin + '/';
+        a.probeUrl = a.url;
+    }
     function newUrl(ip) { return 'http://' + ip + (location.port ? ':' + location.port : '') + '/'; }
 
     function doApply() {
@@ -927,7 +1070,8 @@
             .then(function (r) {
                 if (!r.ok) { applying = false; S.err = r.detail || 'The device rejected these settings.'; render(true); return; }
                 var ip = r.new_ip || '';
-                S.apply = { phase: 'running', msg: 'Starting…', step: 0, total: 0, lost: false, fails: 0, newIp: ip, url: ip ? newUrl(ip) : '', probeUrl: ip ? newUrl(ip) : '', notes: [] };
+                S.apply = { phase: 'running', msg: 'Starting…', step: 0, total: 0, lost: false, fails: 0, notes: [] };
+                setTarget(ip);
                 S.step = 'applying';
                 render();
                 pollStatus();
@@ -937,11 +1081,19 @@
 
     function pollStatus() {
         var a = S.apply;
-        api(QS + '?action=status').then(function (r) {
+        if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+        api(QS + '?action=status', {}, 6000).then(function (r) {
+            if (S.apply !== a || !isOpen) return;
             a.fails = 0; a.lost = false;
+            if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
+            if (r.phase === 'idle') {      // no job and no result: the device was restarted meanwhile
+                a.idle = (a.idle || 0) + 1;
+                if (a.idle < 3) { pollTimer = setTimeout(pollStatus, 1500); return; }
+                r = { phase: 'done', msg: 'Done', notes: ['The device has restarted meanwhile. Check the settings on their pages.'] };
+            }
             if (r.phase === 'done' || r.phase === 'failed') {
                 a.phase = r.phase; a.msg = r.msg; a.notes = r.notes || []; a.rebooting = !!r.rebooting; a.reboot_needed = !!r.reboot_needed;
-                if (r.new_ip) { a.newIp = r.new_ip; a.url = newUrl(r.new_ip); a.probeUrl = a.url; }
+                if (r.new_ip) setTarget(r.new_ip);
                 applying = false; S.step = 'done'; render();
                 if (a.rebooting) waitForDevice();
                 return;
@@ -950,28 +1102,29 @@
             if (S.step === 'applying') render(true);
             pollTimer = setTimeout(pollStatus, 1500);
         }).catch(function () {
-            // The job continues on the device even though this connection is gone.
+            if (S.apply !== a || !isOpen) return;
+            // The job continues on the device even though this connection is gone. Keep asking here: a WiFi that restarts comes back,
+            // and then the result is shown. If the address changes, the new one is tried as well.
             a.fails++;
-            if (a.fails >= 3) { a.lost = true; if (S.step === 'applying') render(true); waitForDevice(true); return; }
-            pollTimer = setTimeout(pollStatus, 1500);
+            if (a.fails >= 3 && !a.lost) { a.lost = true; if (S.step === 'applying') render(true); if (a.moved) waitForDevice(); }
+            if (a.fails < 200) pollTimer = setTimeout(pollStatus, a.lost ? 3000 : 1500);
         });
     }
 
-    // After the connection dropped: keep trying the device (at the new address if
-    // it has one) until it answers, then go there. A no-cors fetch resolves for
-    // any reply, which is all that matters here.
-    function waitForDevice(isLoss) {
+    // Try the device (at the new address if it has one) until it answers, then go there: after a reboot, or when its address has
+    // changed. A no-cors fetch resolves for any reply, which is all that matters here.
+    function waitForDevice() {
         var a = S.apply, target = a.url || (location.origin + '/'), tries = 0;
         if (probeTimer) { clearTimeout(probeTimer); probeTimer = null; }
         function probe() {
             tries++;
-            fetch(target + 'index.html?qs=' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).then(function () {
-                if (a.rebooting || a.lost) {
-                    S.apply.phase = S.apply.phase === 'running' ? 'done' : S.apply.phase;
-                    window.location.href = target;
-                }
+            var ac = new AbortController(), tm = setTimeout(function () { ac.abort(); }, 5000);
+            fetch(target + 'index.html?qs=' + Date.now(), { mode: 'no-cors', cache: 'no-store', signal: ac.signal }).then(function () {
+                clearTimeout(tm);
+                if (S.apply === a && (a.rebooting || a.lost)) window.location.href = target;
             }).catch(function () {
-                if (tries < 120) probeTimer = setTimeout(probe, 3000);
+                clearTimeout(tm);
+                if (S.apply === a && tries < 120) probeTimer = setTimeout(probe, 3000);
             });
         }
         probeTimer = setTimeout(probe, a.rebooting ? 25000 : 4000);

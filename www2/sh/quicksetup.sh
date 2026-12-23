@@ -51,6 +51,9 @@ LOG="${QS_LOG:-/tmp/quicksetup.log}"
 LOCKD="${QS_LOCK:-/tmp/quicksetup.lock}"
 CFG="${QS_CFG:-/config/config.xml}"
 BAK="$CFG.quicksetup.bak"
+HS_CFG="${CFG%/*}/config_hs.xml"      # PON mode and WAN port are kept in here
+UNDO="${QS_UNDO:-/tmp/quicksetup.undo}"
+TAB=$(printf '\t')
 BB="${QS_BB:-busybox}"
 WANAPPLY="${QS_WANAPPLY:-/lmepisowifi/www2/tool/wanapply}"
 WLANAPPLY="${QS_WLANAPPLY:-/lmepisowifi/www2/tool/wlanapply}"
@@ -58,6 +61,7 @@ DHCP_CONTROL="${QS_DHCP_CONTROL:-/lmepisowifi/www2/sh/dhcp_control.sh}"
 BR0STATIC="${QS_BR0STATIC:-/lmepisowifi/www2/sh/br0static.sh}"
 STATIC_ENV="${QS_STATIC_ENV:-/lmepisowifi/www2/data/br0_static.env}"
 WAN_LOCK=/tmp/wanprofile.lock
+RP_LIB=/lmepisowifi/www2/sh/repurpose_lib.sh
 WAN_APPLYING=/tmp/wanprofile.applying
 WAN_LOG=/tmp/wanprofile_apply.log
 
@@ -70,9 +74,14 @@ STEP=0; TOTAL=5; MSG=""; NEW_IP=""
 REBOOTING=0; REBOOT_NEEDED=0
 HAVE_WAN_LOCK=0
 TOUCHED=""            # bands (24 / 5) whose main AP was written
+CHANGED=0             # set by mset when a value is another one than before
+PARTNERS=""           # band:index of merged names written along
+VXD_OFF=""            # bands whose repeater connection was switched off
 WL_FALLBACK=0
 WAN_REPLACED=0
-WAN_TRIAL=0
+NEW_IDX=""            # row of the new WAN profile, until it has taken the place of the old ones
+ROLLBACK=0            # 1 = settings were written that are not complete yet
+WAN_LOCK_MAXAGE=240   # a WAN lock or marker older than this belongs to a job that was killed
 
 # ── plumbing ──────────────────────────────────────────────────────────────────
 log() { printf '[%s] %s\n' "$(date +%T)" "$*" >> "$LOG" 2>/dev/null; log_to quicksetup notice "$*"; }
@@ -105,12 +114,30 @@ note() { printf '%s\n' "$1" >> "$NOTES"; log "note: $1"; }
 cleanup() {
     [ "$HAVE_WAN_LOCK" = "1" ] && rmdir "$WAN_LOCK" 2>/dev/null
     rm -f "$WAN_APPLYING" 2>/dev/null
-    rm -f "$JOB" 2>/dev/null          # holds the WiFi / PPPoE passwords: don't leave it in /tmp
+    rm -f "$JOB" "$UNDO" "$UNDO.r" 2>/dev/null   # hold the WiFi / PPPoE passwords: don't leave them in /tmp
     rm -rf "$LOCKD" 2>/dev/null
+}
+
+# undo_all — write back what this job has changed, newest first. What stays in the memory would be saved by the next page that saves.
+undo_all() {
+    [ "$ROLLBACK" = "1" ] || return 1
+    ROLLBACK=0
+    [ -n "$NEW_IDX" ] && mib del "$CHAIN.$NEW_IDX" >> "$LOG" 2>&1
+    NEW_IDX=""
+    if [ -s "$UNDO" ]; then
+        $BB awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$UNDO" > "$UNDO.r"
+        while IFS="$TAB" read -r _uk _uv; do
+            [ -n "$_uk" ] && mib set "$_uk" "$_uv" </dev/null >/dev/null 2>&1
+        done < "$UNDO.r"
+    fi
+    mib commit >> "$LOG" 2>&1
+    log "the settings were put back"
+    return 0
 }
 
 fail() {
     MSG="$1"
+    undo_all && MSG="$1 The settings were put back as they were."
     log "FAILED: $1"
     write_state failed
     cleanup
@@ -129,9 +156,25 @@ need_key() {
         fail "This firmware does not expose '$1', so nothing was changed."
 }
 
-# mset KEY VALUE — never logs the value (it may be a password)
+# mraw KEY — the value as it is, with the spaces a WiFi name may start or end with. `mib get` prints "KEY=value", and the fields of
+# a table as "field      = value".
+mraw() {
+    mib get "$1" 2>/dev/null | $BB grep '=' | $BB head -n 1 | $BB tr -d '\r\n' \
+        | $BB sed -e 's/^[A-Za-z0-9_.]* \{1,\}= //' -e t -e 's/^[^=]*=//'
+}
+
+# mset KEY VALUE — never logs the value (it may be a password). The old value is noted for undo_all.
 mset() {
+    if [ "$ROLLBACK" = "1" ]; then
+        case "$1" in "$CHAIN".*) ;; *)
+            _ov=$(mraw "$1")
+            [ "$_ov" = "$2" ] || CHANGED=1
+            printf '%s\t%s\n' "$1" "$_ov" >> "$UNDO" ;;
+        esac
+    fi
     _o=$(mib set "$1" "$2" 2>&1); _rc=$?
+    # the reply repeats the value, and a WiFi may be called "Failsafe"
+    case "$_o" in *"=$2"*) _o="${_o%%"=$2"*}${_o#*"=$2"}" ;; esac
     if [ "$_rc" -ne 0 ] || printf '%s' "$_o" | $BB grep -qi 'fail\|out of range'; then
         log "mib set $1 FAILED (rc=$_rc)"
         return 1
@@ -140,7 +183,7 @@ mset() {
     return 0
 }
 mset_or_fail() {
-    mset "$1" "$2" || fail "The device rejected '$1'. Setup stopped; a backup of the previous configuration is at $BAK."
+    mset "$1" "$2" || fail "The device rejected '$1'."
 }
 
 dhcp_set_mode_mibs() { # same contract as lme.cgi's helper of the same name
@@ -280,6 +323,11 @@ backup_cfg() {
     _sz=$($BB wc -c < "$CFG" 2>/dev/null | $BB tr -d ' ')
     if [ $(( ${_av:-0} * 1024 - ${_sz:-0} )) -gt 1048576 ] && cp "$CFG" "$BAK" 2>/dev/null; then
         log "backup -> $BAK"
+        # PON mode and WAN port are in the other file
+        rm -f "$HS_CFG.quicksetup.bak"
+        if [ "$MODE" != "extender" ] && [ -f "$HS_CFG" ]; then
+            cp "$HS_CFG" "$HS_CFG.quicksetup.bak" 2>/dev/null && log "backup -> $HS_CFG.quicksetup.bak"
+        fi
     else
         note "Not enough free space to keep a backup of the previous configuration."
     fi
@@ -299,7 +347,8 @@ apply_upstream() {
         UP_PON=$(jg up_pon)
         if [ "$UP_PON" = "auto" ]; then
             NEW_AUTO=1
-            if [ "$CUR_PMODE" = "0" ]; then NEW_PMODE=1; NEW_PORT=5; else NEW_PMODE=$CUR_PMODE; NEW_PORT=$CUR_PORT; fi
+            # the firmware detects only when it starts as GPON or EPON, not from Ethernet (0) or Fiber Ethernet (3)
+            case "$CUR_PMODE" in 1|2) NEW_PMODE=$CUR_PMODE; NEW_PORT=$CUR_PORT ;; *) NEW_PMODE=1; NEW_PORT=5 ;; esac
         else
             NEW_AUTO=0; NEW_PMODE=$UP_PON; NEW_PORT=5
         fi
@@ -326,41 +375,52 @@ acquire_wan_lock() {
     _w=0
     while ! mkdir "$WAN_LOCK" 2>/dev/null; do
         _w=$((_w + 1))
+        # left by a page or a job that was killed
+        _la=$($BB stat -c %Y "$WAN_LOCK" 2>/dev/null)
+        case "$_la" in ''|*[!0-9]*) ;; *)
+            if [ $(( $(date +%s) - _la )) -gt "$WAN_LOCK_MAXAGE" ]; then rmdir "$WAN_LOCK" 2>/dev/null; log "removed an old WAN lock"; continue; fi ;; esac
         [ "$_w" -gt 20 ] && fail "Another WAN change is in progress. Try again in a moment."
         $BB sleep 1
     done
     HAVE_WAN_LOCK=1
 }
 
-wan_delete_all() {
-    _total=$(atm_total)
-    _i=$((_total - 1))
-    while [ "$_i" -ge 0 ]; do
-        _ix=$(mget "$CHAIN.$_i.ifIndex")
-        if [ "$AUTO_REBOOT" != "1" ] && [ "$WAN_HELPER" = "1" ] && [ -n "$_ix" ]; then
-            "$WANAPPLY" stop "$_i" --expect-ifindex "$_ix" >> "$WAN_LOG" 2>&1 || true
-        fi
-        mib del "$CHAIN.$_i" >> "$LOG" 2>&1 || \
-            fail "Could not remove WAN profile $_i. Setup stopped; the previous configuration is backed up at $BAK."
-        _i=$((_i - 1))
-    done
-    mib commit >> "$LOG" 2>&1 || fail "Could not save after removing the old WAN profiles."
-    log "removed $_total WAN profile(s)"
+# wan_problem — the live start or stop did not work: the settings are saved, so a reboot gets the connection going
+wan_problem() {
+    [ "$REBOOT_NEEDED" = "1" ] && return
+    REBOOT_NEEDED=1
+    note "The new WAN connection is saved, but it could not be started right away. Reboot the device to start it."
 }
 
-wan_set() { # key value — roll the half-made record back on failure
+wan_delete_old() { # removes every row but the new one, which then is row 0. Nothing is committed here.
+    _i=$((WAN_OLD - 1))
+    while [ "$_i" -ge 0 ]; do
+        if [ "$AUTO_REBOOT" != "1" ] && [ "$WAN_HELPER" = "1" ]; then
+            _ix=$(mget "$CHAIN.$_i.ifIndex")
+            if [ -n "$_ix" ]; then
+                "$WANAPPLY" stop "$_i" --expect-ifindex "$_ix" >> "$WAN_LOG" 2>&1 || log "wanapply stop $_i failed"
+            fi
+        fi
+        if ! mib del "$CHAIN.$_i" >> "$LOG" 2>&1; then
+            ROLLBACK=0       # rows are gone from the memory already; the saved configuration is still the old one
+            fail "Could not remove the old WAN profile $_i. Reboot the device now: that brings the previous settings back."
+        fi
+        _i=$((_i - 1))
+    done
+    log "removed $WAN_OLD old WAN profile(s)"
+}
+
+wan_set() { # key value
     mset "$CHAIN.$NEW_IDX.$1" "$2" && return 0
-    mib del "$CHAIN.$NEW_IDX" >/dev/null 2>&1
-    mib commit >/dev/null 2>&1
-    if [ "$WAN_TRIAL" = "1" ]; then
-        fail "The device rejected WAN setting '$1', so nothing was changed."
+    if [ "$WAN_LATE" = "1" ]; then
+        ROLLBACK=0
+        fail "The device rejected the WAN setting '$1'. Reboot the device now: that brings the previous settings back."
     fi
-    fail "The device rejected WAN setting '$1'. The old WAN profiles were already removed; restore $BAK from System > MIB Configuration if needed."
+    fail "The device rejected the WAN setting '$1'."
 }
 
 # wan_build VC — add one WAN profile row and write every field of it. Nothing
-# is committed here. Used twice: wan_trial runs it on a throwaway row before
-# anything has been changed, wan_create runs it for the real profile.
+# is committed here. The old rows are still there at this point (wan_replace).
 wan_build() {
     WT=$(jg wan_type)
     case "$WT" in
@@ -377,8 +437,9 @@ wan_build() {
     ADD_OUT=$(mib add "$CHAIN" 2>/dev/null)
     NEW_NUM=$(printf '%s' "$ADD_OUT" | $BB grep 'NUM=' | $BB awk -F= '{print $2}' | $BB tr -d ' \r\n')
     case "$NEW_NUM" in ''|*[!0-9]*)
-        [ "$WAN_TRIAL" = "1" ] && return 1     # no spare row (table full?): no trial
-        fail "Could not add a WAN profile (mib add failed)." ;; esac
+        [ "$WAN_LATE" = "0" ] && return 1      # no spare row: the table is full
+        ROLLBACK=0
+        fail "Could not add a WAN profile. Reboot the device now: that brings the previous settings back." ;; esac
     NEW_IDX=$((NEW_NUM - 1))
 
     if [ "$CM" = "2" ]; then MTU=1492; else MTU=1500; fi
@@ -387,7 +448,7 @@ wan_build() {
     ITFG=0
     if [ "$MODE" = "ap" ]; then
         ITFG=$(jg wan_bind); case "$ITFG" in ''|*[!0-9]*) ITFG=0 ;; esac
-        ITFG=$(( ITFG & 16383 & ~WAN_PORT_BIT ))
+        ITFG=$(( ITFG & 16383 & ~WAN_PORT_BIT & ~$(rp_bits) ))
     fi
 
     wan_set ifIndex       "$IFINDEX"
@@ -426,6 +487,7 @@ wan_build() {
             wan_set DNSMode 0
             ;;
         pppoe)
+            wan_set DNSMode 1
             wan_set pppUser "$(jg wan_user)"
             _p=$(jg wan_pass); [ -n "$_p" ] && wan_set pppPasswd "$_p"
             ;;
@@ -437,63 +499,112 @@ wan_build() {
     return 0
 }
 
-wan_create() {
-    WAN_TRIAL=0
-    wan_build 0   # the table was just emptied
-    mib commit >> "$LOG" 2>&1 || {
-        mib del "$CHAIN.$NEW_IDX" >/dev/null 2>&1
-        fail "Could not save the new WAN profile."
-    }
-    WAN_REPLACED=1
-    log "created WAN profile idx=$NEW_IDX type=$WT ifindex=$IFINDEX itfGroup=$ITFG"
+# wan_prepare — write the whole new WAN profile into a new row behind the old ones. A field that the device rejects then stops the job
+# while the old connections are still running and nothing has been saved.
+wan_prepare() {
+    WAN_OLD=$(atm_total)
+    WAN_LATE=0
+    if wan_build 0; then
+        log "new WAN profile written as row $NEW_IDX, type=$WT ifindex=$IFINDEX itfGroup=$ITFG"
+    else
+        WAN_LATE=1           # all rows are used: the old ones have to go first
+        log "the WAN table is full: the new profile is written after the old ones are removed"
+    fi
 }
 
-# wan_trial — before anything is saved or deleted, write the whole new WAN
-# profile onto a spare row and remove it again. A field the device would
-# reject then stops the job with every setting and the old WAN untouched,
-# instead of after the old profiles have been deleted. The spare row gets
-# the next free VC number; the real one is built later with VC 0.
-wan_trial() {
-    WAN_TRIAL=1
-    if wan_build "$(atm_total)"; then
-        mib del "$CHAIN.$NEW_IDX" >> "$LOG" 2>&1 || log "WAN trial: could not remove the spare row"
-        mib commit >> "$LOG" 2>&1 || log "WAN trial: commit after removing the spare row failed"
-        log "WAN trial ok: every WAN field was accepted on a spare row"
+# wan_replace — the new row takes the place of the old ones. The commit comes after it, once for everything: whenever the power goes
+# off, the saved configuration has either the old connections or the new one.
+wan_replace() {
+    if [ "$WAN_LATE" = "0" ]; then
+        # deleting starts at the last old row; the new one moves up to 0
+        wan_delete_old
     else
-        log "WAN trial skipped: the device would not add a spare row"
+        wan_delete_old
+        wan_build 0
     fi
-    WAN_TRIAL=0
+    NEW_IDX=""
+    WAN_REPLACED=1
+}
+
+# rp_list — interfaces that are used as a WAN on WAN > DHCP Client
+rp_list() {
+    { if [ -r "$RP_LIB" ]; then ( . "$RP_LIB"; rp_registry_list ) 2>/dev/null; else cat /tmp/repurpose_active 2>/dev/null; fi; } | $BB grep -E '^[a-z0-9._-]+$'
+}
+rp_bits() { # their bits in itfGroup: they must not be bridged to the WAN as well
+    _rb=0
+    for _ri in $(rp_list); do
+        case "$_ri" in
+            eth0.2.0) _rb=$((_rb | 1)) ;; eth0.3.0) _rb=$((_rb | 2)) ;; eth0.4.0) _rb=$((_rb | 4)) ;; eth0.5.0) _rb=$((_rb | 8)) ;;
+            wlan0) _rb=$((_rb | 16)) ;; wlan1) _rb=$((_rb | 512)) ;;
+        esac
+    done
+    echo "$_rb"
 }
 
 # ── 4. WiFi ───────────────────────────────────────────────────────────────────
 write_ap_band() { # band
     band_vars "$1"; _p="w$1"
     if [ "$(jg lock$1)" = "1" ]; then
-        note "The $( [ "$1" = 5 ] && echo '5 GHz' || echo '2.4 GHz' ) WiFi was left as it is (a coin-slot NodeMCU is synced to it)."
+        note "The $( [ "$1" = 5 ] && echo '5 GHz' || echo '2.4 GHz' ) WiFi was left as it is ($([ "$(jg why$1)" = wan ] && echo 'it is used as a WAN' || echo 'a coin-slot NodeMCU is synced to it'))."
         return 0
     fi
-    TOUCHED="$TOUCHED $1"
+    # a band on which nothing changes is not restarted: its customers stay connected
+    CHANGED=0
+    write_ap_main "$1"
+    [ "$CHANGED" = "1" ] || { [ "$MODE" = "extender" ] && [ "$1" = "$UB" ]; } && TOUCHED="$TOUCHED $1"
+    # merged names: the partner on the other band gets the same, unless it is that band's main WiFi, which has its own page here
+    _mi=$(jg "mpart$1")
+    [ "$(jg ${_p}_on)" = "1" ] && [ "$(jg ${_p}_sec)" != "keep" ] || _mi=""
+    case "$_mi" in [1-4])
+        if [ "$1" = 5 ]; then _mt=WLAN1_MBSSIB_TBL; else _mt=WLAN_MBSSIB_TBL; fi
+        CHANGED=0
+        write_ap_cred "$_mt.$_mi" "$_enc"
+        [ "$CHANGED" = "1" ] && PARTNERS="$PARTNERS $([ "$1" = 5 ] && echo 24 || echo 5):$_mi" ;;
+    esac
+    return 0
+}
+write_ap_main() { # band
     if [ "$(jg ${_p}_on)" != "1" ]; then
         mset_or_fail "$T.0.wlanDisabled" 1
         return 0
     fi
-    _enc=$(enc_for_sec "$(jg ${_p}_sec)")
     mset_or_fail "$T.0.wlanDisabled" 0
+    [ "$(jg ${_p}_sec)" = "keep" ] && return 0       # RADIUS, WEP or WPA: name, security and password stay
+    _enc=$(enc_for_sec "$(jg ${_p}_sec)")
     # quick setup configures an access point: leave client mode, but don't
     # disturb AP+WDS or other AP flavours
     [ "$(mget "$T.0.wlanMode")" = "1" ] && mset_or_fail "$T.0.wlanMode" 0
-    mset_or_fail "$T.0.ssid" "$(jg ${_p}_ssid)"
-    mset_or_fail "$T.0.encrypt" "$_enc"
-    if [ "$_enc" != "0" ]; then
+    write_ap_cred "$T.0" "$_enc"
+}
+write_ap_cred() { # PREFIX ENC, reads w<band>_ssid and w<band>_pass
+    mset_or_fail "$1.ssid" "$(jg ${_p}_ssid)"
+    mset_or_fail "$1.encrypt" "$2"
+    if [ "$2" != "0" ]; then
         _pw=$(jg ${_p}_pass)
-        mset_or_fail "$T.0.wpaAuth" 2
-        mset_or_fail "$T.0.enable1X" 0
-        mset_or_fail "$T.0.unicastCipher" 0
-        mset_or_fail "$T.0.wpa2UnicastCipher" 2
-        mset_or_fail "$T.0.wpaPSK" "$_pw"
-        mset_or_fail "$T.0.wscPsk" "$_pw"
+        mset_or_fail "$1.wpaAuth" 2
+        mset_or_fail "$1.enable1X" 0
+        mset_or_fail "$1.unicastCipher" 0
+        mset_or_fail "$1.wpa2UnicastCipher" 2
+        mset_or_fail "$1.wpaPSK" "$_pw"
+        mset_or_fail "$1.wscPsk" "$_pw"
     fi
-    set_pmf "$T.0" "$_enc"
+    set_pmf "$1" "$2"
+}
+
+# repeater_off — switch off every repeater connection that this setup does not use. One that stays on keeps the router in the other
+# network (two DHCP servers, or a loop when a cable goes there too). The vendor's mode page does the same. One that is used as a WAN stays.
+repeater_off() {
+    for _b in 24 5; do
+        [ "$MODE" = "extender" ] && [ "$_b" = "$UB" ] && continue
+        band_vars "$_b"
+        if [ "$_b" = 5 ]; then _vx=wlan0-vxd; else _vx=wlan1-vxd; fi
+        rp_list | $BB grep -qx "$_vx" && continue
+        [ "$(mget "$REP_EN")" = "1" ] || [ "$(mget "$T.5.wlanDisabled")" = "0" ] || continue
+        mset "$REP_EN" 0
+        mset "$T.5.wlanDisabled" 1
+        VXD_OFF="$VXD_OFF $_b"
+        note "The repeater connection on $( [ "$_b" = 5 ] && echo '5 GHz' || echo '2.4 GHz' ) was switched off."
+    done
 }
 
 # extender: point the band's repeater/VXD interface (idx 5) at the upstream network
@@ -525,6 +636,23 @@ write_vxd() {
 }
 
 # ── 5. LAN ────────────────────────────────────────────────────────────────────
+# lan_range — with the DHCP server off, its range still has to fit the address: whoever switches it on later gets a range that works
+lan_range() {
+    _lr=$($BB awk -v ip="$1" -v mask="$2" -v ps="$(mget LAN_DHCP_POOL_START)" -v pe="$(mget LAN_DHCP_POOL_END)" '
+        function n(s,  a) { return split(s, a, ".") == 4 ? ((a[1] * 256 + a[2]) * 256 + a[3]) * 256 + a[4] : -1 }
+        function t(x) { return int(x / 16777216) "." int(x / 65536) % 256 "." int(x / 256) % 256 "." x % 256 }
+        BEGIN {
+            x = n(ip); size = 4294967296 - n(mask); net = x - x % size; last = net + size - 2; s = n(ps); e = n(pe)
+            if (!(s > net && e <= last && s <= e)) { if (size >= 256) { s = net + 100; e = net + 200 } else { s = net + 1; e = last } }
+            if (x >= s && x <= e) { if (x - s > e - x) e = x - 1; else s = x + 1 }
+            print t(s), t(e)
+        }')
+    mset LAN_DHCP_POOL_START "${_lr%% *}"
+    mset LAN_DHCP_POOL_END   "${_lr##* }"
+    mset DHCP_SUBNET_MASK    "$2"
+    mset LAN_DHCP_GATEWAY    "$1"
+}
+
 write_lan() {
     LAN_STATIC=1
     if [ "$MODE" = "router" ]; then
@@ -547,16 +675,24 @@ write_lan() {
             fi
         else
             dhcp_set_mode_mibs 0
+            lan_range "$(jg lan_ip)" "$(jg lan_mask)"
         fi
         STATIC_GW=""; STATIC_DNS1=""; STATIC_DNS2=""
     elif [ "$(jg lan_mode)" = "client" ]; then
         LAN_STATIC=0
         dhcp_set_mode_mibs 3
+        # br0 takes this address while no DHCP server answers. The old one is often the main router's (192.168.1.1).
+        if [ -n "$(jg lan_ip)" ]; then
+            mset_or_fail LAN_IP_ADDR "$(jg lan_ip)"
+            mset_or_fail LAN_SUBNET  "$(jg lan_mask)"
+            lan_range "$(jg lan_ip)" "$(jg lan_mask)"
+        fi
         NEW_IP=""
     else
         mset_or_fail LAN_IP_ADDR "$(jg lan_ip)"
         mset_or_fail LAN_SUBNET  "$(jg lan_mask)"
         dhcp_set_mode_mibs 0
+        lan_range "$(jg lan_ip)" "$(jg lan_mask)"
         NEW_IP=$(jg lan_ip)
         STATIC_GW=$(jg lan_gw); STATIC_DNS1=$(jg lan_dns1); STATIC_DNS2=$(jg lan_dns2)
     fi
@@ -564,6 +700,8 @@ write_lan() {
 
 # Persist (or forget) the static gateway/DNS that br0static.sh re-applies at boot.
 write_static_env() {
+    # the old gateway and DNS servers go now, not only at the next start
+    if [ -f "$STATIC_ENV" ] && [ -f "$BR0STATIC" ]; then sh "$BR0STATIC" clear >> "$LOG" 2>&1; fi
     if [ "$LAN_STATIC" = "1" ] && [ "$MODE" != "router" ] && \
        { [ -n "$STATIC_GW" ] || [ -n "$STATIC_DNS1" ] || [ -n "$STATIC_DNS2" ]; }; then
         mkdir -p "$(dirname "$STATIC_ENV")" 2>/dev/null
@@ -584,12 +722,21 @@ write_static_env() {
 
 # ── 6. live apply ─────────────────────────────────────────────────────────────
 apply_live() {
+    # Not the router of the network any more: the DHCP server stops and the address changes before the WAN or the WiFi connects
+    # this device to the network of the other router.
+    if [ "$MODE" != "router" ]; then
+        MSG="Applying the LAN settings"; write_state running
+        sh "$DHCP_CONTROL" stop >> "$LOG" 2>&1
+        ifconfig br0 "$(mget LAN_IP_ADDR)" netmask "$(mget LAN_SUBNET)" mtu 1500 >> "$LOG" 2>&1
+    fi
     if [ "$WAN_REPLACED" = "1" ]; then
         MSG="Starting the new WAN connection"; write_state running
         if [ "$WAN_HELPER" = "1" ]; then
             date +%s > "$WAN_APPLYING"
             "$WANAPPLY" start 0 >> "$WAN_LOG" 2>&1
-            log "wanapply start 0 rc=$?"
+            _rc=$?
+            log "wanapply start 0 rc=$_rc"
+            [ "$_rc" = 0 ] || wan_problem
             reassert_rules >> "$LOG" 2>&1
             rm -f "$WAN_APPLYING"
         else
@@ -600,6 +747,10 @@ apply_live() {
 
     MSG="Restarting WiFi"; write_state running
     for _b in $TOUCHED; do wl_restart "$_b" all; done
+    for _b in $PARTNERS; do
+        case " $TOUCHED " in *" ${_b%:*} "*) ;; *) wl_restart "${_b%:*}" "${_b#*:}" ;; esac
+    done
+    for _b in $VXD_OFF; do wl_restart "$_b" 5; done
     if [ "$MODE" = "extender" ]; then
         wl_restart "$UB" 5
         sysconf multi_ap_agent_restart >> "$LOG" 2>&1
@@ -629,7 +780,7 @@ run() {
     AUTO_REBOOT=0
     WAN_HELPER=0
     TOTAL=4
-    [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && TOTAL=6
+    [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && TOTAL=5
 
     progress "Checking the settings"
     preflight
@@ -637,37 +788,29 @@ run() {
     progress "Backing up the current configuration"
     backup_cfg
 
-    # A WAN field the device rejects must not be found out after the old WAN
-    # profiles are gone: try the whole new profile on a spare row first. The
-    # lock is taken here and held until the end.
-    if [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ]; then
-        progress "Checking the WAN settings"
-        acquire_wan_lock
-        wan_trial
-    fi
-
-    # Everything that is a plain `mib set` goes first. The one destructive step
-    # (replacing every WAN profile) comes last, so a rejected write above stops
-    # the job before the existing WAN has been touched.
+    # Everything is written to the memory first and saved with one commit at the end. If the device rejects a value, fail() writes the
+    # old ones back.
+    [ "$MODE" != "extender" ] && [ "$(jg wan_action)" = "replace" ] && acquire_wan_lock
     progress "Saving the settings"
+    ( umask 077; : > "$UNDO" )
+    ROLLBACK=1
     [ "$MODE" != "extender" ] && apply_upstream
+    [ "$HAVE_WAN_LOCK" = "1" ] && wan_prepare
     write_ap_band 24
     write_ap_band 5
     [ "$MODE" = "extender" ] && write_vxd
+    repeater_off
     write_lan
 
-    if [ "$MODE" != "extender" ]; then
-        if [ "$(jg wan_action)" = "replace" ]; then
-            progress "Replacing the WAN connection"
-            [ "$AUTO_REBOOT" = "1" ] || { helper_ready && WAN_HELPER=1; }
-            [ "$HAVE_WAN_LOCK" = "1" ] || acquire_wan_lock
-            wan_delete_all     # also commits the settings written above
-            wan_create
-        else
-            log "keeping the existing WAN profiles"
-        fi
+    if [ "$HAVE_WAN_LOCK" = "1" ]; then
+        progress "Replacing the WAN connection"
+        [ "$AUTO_REBOOT" = "1" ] || { helper_ready && WAN_HELPER=1; }
+        wan_replace
+    elif [ "$MODE" != "extender" ]; then
+        log "keeping the existing WAN profiles"
     fi
-    mib commit >> "$LOG" 2>&1 || fail "Could not save the configuration (mib commit failed)."
+    ROLLBACK=0
+    mib commit >> "$LOG" 2>&1 || fail "Could not save the configuration. Reboot the device now: that brings the previous settings back."
     write_static_env
     sync
 

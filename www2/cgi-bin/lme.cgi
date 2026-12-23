@@ -1794,7 +1794,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             else
                 NEW_WAN_PHY_PORT=5
             fi
-        elif [ "$CUR_PON_MODE" = "0" ]; then
+        elif [ "$CUR_PON_MODE" = "0" ] || [ "$CUR_PON_MODE" = "3" ]; then
             NEW_WAN_PHY_PORT=5
         else
             NEW_WAN_PHY_PORT="$CUR_WAN_PHY_PORT"
@@ -1805,8 +1805,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         mib set PON_MODE_AUTO_CHECK_ENABLE "$FORM_PON_AUTO"
         if [ "$FORM_PON_AUTO" = "0" ]; then
             mib set PON_MODE "$FORM_PON_MODE"
-        elif [ "$CUR_PON_MODE" = "0" ]; then
-            # Auto-detect on, but stored mode is RJ45 Ethernet: fall back to GPON
+        elif [ "$CUR_PON_MODE" = "0" ] || [ "$CUR_PON_MODE" = "3" ]; then
+            # Auto-detect on, but stored mode is RJ45 or Fiber Ethernet: fall back to GPON. The firmware detects only when it starts
+            # as GPON or EPON.
             mib set PON_MODE 1
         fi
         [ "$NEW_WAN_PHY_PORT" != "$CUR_WAN_PHY_PORT" ] && mib set WAN_PHY_PORT "$NEW_WAN_PHY_PORT"
@@ -1841,7 +1842,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             PON_CHANGED=1
         elif [ "$FORM_PON_AUTO" = "0" ] && [ "$FORM_PON_MODE" != "$CUR_PON_MODE" ]; then
             PON_CHANGED=1
-        elif [ "$FORM_PON_AUTO" = "1" ] && [ "$CUR_PON_MODE" = "0" ]; then
+        elif [ "$FORM_PON_AUTO" = "1" ] && { [ "$CUR_PON_MODE" = "0" ] || [ "$CUR_PON_MODE" = "3" ]; }; then
             PON_CHANGED=1
         elif [ "$NEW_WAN_PHY_PORT" != "$CUR_WAN_PHY_PORT" ]; then
             PON_CHANGED=1
@@ -1966,7 +1967,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             if (x == net || x > last) bad("That address is the network or broadcast address of its subnet.")
             h = n(hip)
             if (h > 0) {
-                hs = 2 ^ (32 - hbits); hn = h - h % hs
+                hs = 4294967296; for (k = 0; k < hbits + 0; k++) hs /= 2      # no 2 ^ n: not every BusyBox awk has it
+                hn = h - h % hs
                 if (!(hn + hs - 1 < net || hn > net + size - 1))
                     bad("That network overlaps the hotspot network (" t(hn) "/" hbits "). Choose another address, or change the hotspot first under Hotspot > DHCP Settings.")
             }
