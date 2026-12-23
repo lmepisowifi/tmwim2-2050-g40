@@ -733,9 +733,7 @@ format_mac() {
         sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/'
 }
 iface_in_bridge() {
-    local link
-    link=$(readlink -f "/sys/class/net/$1/brport/bridge" 2>/dev/null)
-    [ -n "$link" ] && [ "$(basename "$link")" = "$HOTSPOT_BR" ]
+    [ -e "/sys/class/net/$HOTSPOT_BR/brif/$1" ]      # no program: this runs every second for every interface
 }
 is_whitelisted() {
     [ -f "$WHITELIST_FILE" ] || return 1
@@ -1983,18 +1981,12 @@ _qos_equal_share_kbit() {
 qos_rebalance_equal_share() {
     case "${EQUAL_SHARING_ENABLED:-0}" in 1|yes|true) ;; *) return ;; esac
     [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
-    local NOW mac expiry _rest ip cid share batch="" use_batch=0 _sf="$SESSION_FILE" _dul _ddl _drem
-    [ -f "$_sf" ] || _sf=/dev/null
+    local NOW mac _rest cid share batch="" use_batch=0 _dul _ddl _drem
     share="$(_qos_equal_share_kbit)kbit"
-    NOW=$($BB awk '{print int($1)}' /proc/uptime)
+    read -r NOW _rest < /proc/uptime; NOW=${NOW%%.*}
     _tc_batch_ok && use_batch=1
-    while read -r mac expiry _rest; do
-        [ -n "$mac" ] && [ -n "$expiry" ] || continue
-        [ "$expiry" -gt "$NOW" ] || continue
-        ip=$(get_ip_for_mac "$mac")
-        [ -z "$ip" ] && continue
-        cid=$(ip_to_cid "$ip")
-        [ -z "$cid" ] && continue
+    while read -r mac cid; do
+        [ -n "$cid" ] || continue
         if [ "$use_batch" = "1" ]; then
             batch="${batch}class change dev $QOS_WAN_INT classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
 class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500
@@ -2003,7 +1995,9 @@ class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE bu
             tc class change dev $QOS_WAN_INT    classid 1:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
             tc class change dev $HOTSPOT_BR classid 2:$cid htb rate $share ceil $GLOBAL_RATE burst $PER_USER_BURST quantum 1500 2>/dev/null
         fi
-    done < "$_sf"
+    done <<EOT
+$(_running_cids "$NOW")
+EOT
     # Running data sessions (spec 8.1 row 6). The class id is field 2 of the row (the meter keeps it current), so no ip lookup is needed.
     if [ -s "$DATA_ACTIVE_FILE" ]; then
         while read -r mac cid _dul _ddl _drem _rest; do
@@ -2254,36 +2248,78 @@ _qos_restore_one() {   # MAC CID
     _qm=$(_qos_marks) && _qm_ok=1 || _qm_ok=0
 }
 
+# ── All customers in one go ─────────────────────────────────────────────────
+# The checks that look at every customer used about 15 programs for each one, every second. These do the same with one awk for all of them.
+# Awk functions for that. Input: `t=map "$IP_MAP_FILE" t=nb -` (the output of `ip neigh show dev`), then the caller's own parts; -v g= and b= are
+# the portal's address and PORTAL_BITS. addr(MAC) gives the address as get_ip_for_mac does and sets FIX=1 when get_ip_for_mac has something to put
+# right (an unused old entry, another address in the map); cid(IP) is ip_to_cid.
+_HS_AWK='
+    function addr(m,   i) {
+        m = tolower(m); FIX = 0
+        if (!(m in nip)) return (m in known) ? known[m] : ""
+        if (!(m in known) || known[m] != nip[m] || lines[m] > 1 || owners[nip[m]] > 1) FIX = 1
+        if (ntop[m] > 1) for (i = 1; i <= ncnt[m]; i++) if (nst[m, i] == 1) FIX = 1
+        return nip[m]
+    }
+    function cid(ip,   p, h) {
+        if (split(ip, p, ".") != 4 || p[1] != ga[1] || p[2] != ga[2] || int((p[3] * 256 + p[4]) / gs) != gn) return ""
+        h = (p[3] * 256 + p[4]) % gs
+        return (h < 5 || h > gs - 2) ? "" : (h <= 254) ? h + 400 : h + 1400
+    }
+    BEGIN { split(g, ga, "."); gs = (b == 22) ? 1024 : (b == 23) ? 512 : 256; gn = int((ga[3] * 256 + ga[4]) / gs) }
+    t == "map" { if ($2 != "") { k = tolower($1); lines[k]++; owners[$2]++; if (!(k in known)) known[k] = $2 } next }
+    t == "nb" && $1 !~ /^#/ {
+        hw = ""; for (i = 2; i < NF; i++) if ($i == "lladdr") hw = tolower($(i + 1))
+        if (hw == "" || $NF == "FAILED" || $1 !~ /^[0-9.]+$/) next
+        st = ($NF == "REACHABLE" || $NF == "PERMANENT") ? 3 : ($NF == "DELAY" || $NF == "PROBE") ? 2 : 1
+        nst[hw, ++ncnt[hw]] = st; sc = st * 2 + ((hw in known) && $1 == known[hw])
+        if (sc > nbest[hw]) { nbest[hw] = sc; nip[hw] = $1; ntop[hw] = st }
+        next
+    }
+    (t == "nb" || t ~ /^#/) && $1 ~ /^#/ { t = $1; next }     # "#tc" and the like: the next part of the same input
+'
+_hs_file() { if [ -f "$1" ]; then _HSF="$1"; else _HSF=/dev/null; fi; }     # sets _HSF: awk stops at a file that is not there
+
+# "MAC CID" of every running time session
+_running_cids() {   # NOW
+    local _rm _rs
+    _hs_file "$IP_MAP_FILE"; _rm=$_HSF; _hs_file "$SESSION_FILE"; _rs=$_HSF
+    ip -f inet neigh show dev "$HOTSPOT_BR" 2>/dev/null | $BB awk -v g="$PORTAL_IP" -v b="${PORTAL_BITS:-24}" -v now="$1" "$_HS_AWK"'
+        t == "ses" && $2 + 0 > now { c = cid(addr($1)); if (c != "") print $1, c }' t=map "$_rm" t=nb - t=ses "$_rs"
+}
+
+# The running sessions (time and data) whose class or upload mark is missing or wrong, or whose address needs a look: one MAC per line
+_qos_sessions_to_fix() {   # NOW MARKS MARKS_OK
+    local _rm _rs _rd
+    _hs_file "$IP_MAP_FILE"; _rm=$_HSF; _hs_file "$SESSION_FILE"; _rs=$_HSF; _hs_file "$DATA_ACTIVE_FILE"; _rd=$_HSF
+    { ip -f inet neigh show dev "$HOTSPOT_BR" 2>/dev/null; echo "#tc"; tc class show dev $QOS_WAN_INT parent 1: 2>/dev/null; } \
+        | $BB awk -v g="$PORTAL_IP" -v b="${PORTAL_BITS:-24}" -v now="$1" -v marks="$2" -v mok="$3" "$_HS_AWK"'
+        function look(m,   c) {
+            c = cid(addr(m)); if (c == "" || (m in done)) return
+            if (FIX || !(("1:" c) in cls) || (mok == 1 && (mn[tolower(m)] != 1 || mv[tolower(m)] != c))) { done[m] = 1; print m }
+        }
+        BEGIN { n = split(marks, q, "|"); for (i = 1; i <= n; i++) if (split(q[i], x, "=") == 2) { mn[x[1]]++; mv[x[1]] = x[2] } }
+        t == "#tc" { if ($1 == "class") cls[$3] = 1; next }
+        t == "ses" { if ($2 + 0 > now) look($1); next }
+        t == "data" { if ($5 != "" && $5 != "0") look($1) }' t=map "$_rm" t=nb - t=ses "$_rs" t=data "$_rd"
+}
+
 restore_qos_sessions() {
     [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
-    local NOW mac expiry total ip cid _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest _qm _qm_ok=1
-    [ -f "$_sf" ] || _sf=/dev/null
+    local NOW mac ip cid _qm _qm_ok=1 _fixl _dx
     _qm=$(_qos_marks) || _qm_ok=0
-    NOW=$($BB awk '{print int($1)}' /proc/uptime)
-    while read -r mac expiry total; do
-        [ -n "$mac" ] && [ -n "$expiry" ] || continue
-        [ "$expiry" -gt "$NOW" ] || continue
+    read -r NOW _dx < /proc/uptime; NOW=${NOW%%.*}
+    # Running data sessions too (spec 8.1 row 5, A-8: a data session never runs without its class, or its download would be free). A row at REMAIN 0
+    # is skipped: its class was removed by the cut-off (D-35) and must not come back (this runs every 30 s from the watchdog, under _lock).
+    # "parent 1:" there scopes the kernel-side dump to the root HTB (see the note in check_inactivity).
+    _fixl=$(_qos_sessions_to_fix "$NOW" "$_qm" "$_qm_ok")
+    for mac in $_fixl; do
         ip=$(get_ip_for_mac "$mac")
         [ -z "$ip" ] && continue
         cid=$(ip_to_cid "$ip")
         [ -z "$cid" ] && continue
-        # "parent 1:" there scopes the kernel-side dump to the root HTB (see the
-        # note in check_inactivity).
         _qos_restore_one "$mac" "$cid"
-    done < "$_sf"
-    # Running data sessions (spec 8.1 row 5, A-8: a data session never runs without its class, or its download would be free). A row at REMAIN 0 is
-    # skipped: its class was removed by the cut-off (D-35) and must not come back (this runs every 30 s from the watchdog, under _lock).
-    if [ -s "$DATA_ACTIVE_FILE" ]; then
-        while read -r mac _dcid _dul _ddl _drem _drest; do
-            [ -n "$mac" ] && [ -n "$_drem" ] || continue
-            [ "$_drem" = "0" ] && continue
-            ip=$(get_ip_for_mac "$mac")
-            [ -z "$ip" ] && continue
-            cid=$(ip_to_cid "$ip")
-            [ -z "$cid" ] && continue
-            _qos_restore_one "$mac" "$cid"
-        done < "$DATA_ACTIVE_FILE"
-    fi
+    done
     # A newly (re)created class above changes how many sessions are online,
     # so re-spread the equal share across everyone once, in a single pass,
     # rather than after each individual add_user_qos call.
@@ -2672,7 +2708,7 @@ setup_qos() {
 
 pause_session() {
     local mac=$1 expiry=$2 now=$3 total=$4 reason=${5:-Automatically}
-    local remaining=$(( expiry - now ))
+    local remaining=$(( expiry - now )) _p_exp
     [ "$remaining" -le 0 ] && return
     [ -z "$total" ] && total=$remaining
 
@@ -2696,6 +2732,9 @@ pause_session() {
     rv_freeze "$mac" "$now" "$remaining"
 
     _lock
+    # A coin or a voucher credited since the caller read the row counts too: take what the row says now.
+    _p_exp=$($BB awk -v m="$mac" '$1 == m { print $2; exit }' "$SESSION_FILE" 2>/dev/null)
+    case "$_p_exp" in ''|*[!0-9]*) ;; *) total=$(( total + _p_exp - expiry )); remaining=$(( _p_exp - now )) ;; esac
     $BB grep -v "^$mac " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
     $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
 
@@ -3129,103 +3168,82 @@ check_inactivity() {
     [ "${AUTO_PAUSE_ENABLED:-1}" = "1" ] || return
     [ -z "$INACTIVITY_TIMEOUT" ] && return
     [ "$INACTIVITY_TIMEOUT" -le 0 ] 2>/dev/null && return
-    [ -f "$SESSION_FILE" ] || return
+    [ -s "$SESSION_FILE" ] || return
 
-    local NOW mac expiry total pkts ul_pkts dl_pkts record last_pkts last_active inactive_for
-    local TO_PAUSE entry FWD_DUMP client_ip is_alive cid
-    NOW=$($BB awk '{print int($1)}' /proc/uptime)
-    FWD_DUMP=$(iptables -t filter -L HOTSPOT_FWD -v -n 2>/dev/null)
-    TO_PAUSE=""
+    local NOW _dx _raw=/tmp/activity_raw.tmp _new=/tmp/activity_upd.tmp _ev _w _m _e _t _p _ip _cand="" _pids="" _n=0 _alive=/tmp/activity_alive.tmp _fm _fw _fa
+    read -r NOW _dx < /proc/uptime; NOW=${NOW%%.*}
+
+    # One look at everything, for all customers: addresses, download classes, upload rules.
+    # Upload-direction packets: HOTSPOT_FWD only sees traffic entering FORWARD *from* the hotspot bridge (client -> WAN), so this counts genuine
+    # uploads plus whatever ACKs a download happens to generate - but a client that's purely downloading (e.g. a one-way UDP stream, or just a
+    # download quiet enough that no ACK is there) can sit at a constant count while still very much active. So the per-client download class's
+    # packets (add_user_qos() on $HOTSPOT_BR, classid 2:$cid) are added: one inbound packet moves the total just as one outbound does.
+    # -x: exact numbers. Without it iptables rounds from 100000 packets on ("123K"), and a client that sent less than the last digit looked idle.
+    {
+        ip -f inet neigh show dev "$HOTSPOT_BR" 2>/dev/null
+        echo "#tc"; tc -s class show dev $HOTSPOT_BR parent 2: 2>/dev/null
+        echo "#fw"; iptables -t filter -L HOTSPOT_FWD -v -n -x 2>/dev/null
+    } > "$_raw"
 
     _lock
-    while read -r mac expiry total; do
-        [ -n "$mac" ] && [ -n "$expiry" ] || continue
-        [ "$expiry" -gt "$NOW" ] || continue
-        is_whitelisted "$mac" && continue
-
-        # Upload-direction packets: HOTSPOT_FWD only sees traffic entering
-        # FORWARD *from* the hotspot bridge (client -> WAN), so this counts
-        # genuine uploads plus whatever ACKs a download happens to generate
-        # - but a client that's purely downloading (e.g. a one-way UDP
-        # stream, or just a download quiet enough that no ACK lands inside
-        # a given 1s tick) can sit at a constant ul_pkts count while still
-        # very much active. Add the per-client download leaf class's packet
-        # counter too (set up by add_user_qos() on $HOTSPOT_BR, classid
-        # 2:$cid - see the DOWNLOAD Leaf QoS section) so a single inbound
-        # packet moves the total just as visibly as a single outbound one.
-        ul_pkts=$(printf '%s' "$FWD_DUMP" | $BB grep -i "MAC $mac" | $BB awk 'NR==1{print $1+0}')
-        [ -z "$ul_pkts" ] && continue
-
-        client_ip=$(get_ip_for_mac "$mac")
-        dl_pkts=0
-        if [ -n "$client_ip" ]; then
-            cid=$(ip_to_cid "$client_ip")
-            if [ -n "$cid" ]; then
-                # "parent 2:" is the only filter the KERNEL applies (it picks
-                # which qdisc to walk); "classid" is filtered by tc afterwards.
-                # Without it the kernel dumps every class of every qdisc on
-                # the bridge, including each active flow of every cake leaf.
-                dl_pkts=$(tc -s class show dev $HOTSPOT_BR parent 2: classid 2:$cid 2>/dev/null \
-                    | $BB awk '/^[[:space:]]*Sent/{print $4+0; exit}')
-            fi
-            [ -z "$dl_pkts" ] && dl_pkts=0
-        fi
-        pkts=$(( ul_pkts + dl_pkts ))
-
-        record=$($BB grep "^$mac " "$ACTIVITY_FILE" 2>/dev/null)
-        last_pkts=$(printf '%s' "$record" | $BB awk '{print $2}')
-        last_active=$(printf '%s' "$record" | $BB awk '{print $3}')
-
-        if [ -n "$last_pkts" ] && [ "$pkts" = "$last_pkts" ]; then
-            last_active=${last_active:-$NOW}
-            inactive_for=$(( NOW - last_active ))
-            if [ "$inactive_for" -ge "$INACTIVITY_TIMEOUT" ]; then
-                # No upload OR download packets for a full timeout window,
-                # BUT that only proves the client isn't running any
-                # data-hungry app right now (phone screen off, doze mode,
-                # etc.) — it does NOT prove the client actually walked
-                # away / disconnected. Before pausing, do a direct LAN-side
-                # liveness probe (ARP reply / ICMP ping) to the client's own
-                # IP. This checks the device's network stack directly, which
-                # answers instantly even when no app is generating traffic,
-                # so a device that is genuinely still connected won't get
-                # falsely paused.
-                is_alive=0
-                if [ -n "$client_ip" ]; then
-                    if $BB ping -c 1 -W 1 "$client_ip" >/dev/null 2>&1; then
-                        is_alive=1
-                    fi
-                fi
-
-                if [ "$is_alive" = "1" ]; then
-                    # Still reachable on the LAN → treat as active, reset the
-                    # inactivity clock (pkts unchanged, but last_active moves
-                    # up to NOW) instead of pausing.
-                    (
-                        $BB grep -v "^$mac " "$ACTIVITY_FILE" 2>/dev/null
-                        echo "$mac $pkts $NOW"
-                    ) > /tmp/activity_upd.tmp
-                    $BB mv /tmp/activity_upd.tmp "$ACTIVITY_FILE"
-                else
-                    [ -z "$total" ] && total=$(( expiry - NOW ))
-                    TO_PAUSE="$TO_PAUSE ${mac}|${expiry}|${total}"
-                fi
-            fi
-        else
-            (
-                $BB grep -v "^$mac " "$ACTIVITY_FILE" 2>/dev/null
-                echo "$mac $pkts $NOW"
-            ) > /tmp/activity_upd.tmp
-            $BB mv /tmp/activity_upd.tmp "$ACTIVITY_FILE"
-        fi
-    done < "$SESSION_FILE"
+    _hs_file "$IP_MAP_FILE"; _fm=$_HSF; _hs_file "$WHITELIST_FILE"; _fw=$_HSF; _hs_file "$ACTIVITY_FILE"; _fa=$_HSF
+    _ev=$($BB awk -v g="$PORTAL_IP" -v b="${PORTAL_BITS:-24}" -v now="$NOW" -v lim="$INACTIVITY_TIMEOUT" -v out="$_new" "$_HS_AWK"'
+        t == "#tc" { if ($1 == "class") c = $3; else if ($1 == "Sent" && !(c in dl)) dl[c] = $4 + 0; next }
+        t == "#fw" { for (i = 2; i < NF; i++) if ($i == "MAC") { m = tolower($(i + 1)); if (!(m in ul)) ul[m] = $1 + 0 } next }
+        t == "wl" { wl[tolower($1)] = 1; next }
+        t == "act" { if ($1 != "") { if (!($1 in row)) ord[++no] = $1; row[$1] = $0; lp[$1] = $2; la[$1] = $3 } next }
+        t == "ses" {
+            m = tolower($1); r = m; gsub(/:/, "", r)
+            if ($2 == "" || $2 + 0 <= now || (r in wl) || !(m in ul)) next
+            a = addr(m); if (FIX) print "FIX", $1, "-"
+            c = cid(a); p = sprintf("%.0f", ul[m] + ((c != "" && ("2:" c) in dl) ? dl["2:" c] : 0))
+            if (($1 in row) && lp[$1] "" == p) {
+                if (now - (la[$1] == "" ? now : la[$1]) >= lim) print "IDLE", $1, $2, ($3 == "" ? $2 - now : $3), p, (a == "" ? "-" : a)
+                next
+            }
+            if (!($1 in row)) ord[++no] = $1
+            row[$1] = $1 " " p " " now; w = 1
+        }
+        END { if (w) { for (i = 1; i <= no; i++) print row[ord[i]] > out; close(out); print "WRITE - -" } }' \
+        t=map "$_fm" t=nb "$_raw" t=wl "$_fw" t=act "$_fa" t=ses "$SESSION_FILE")
+    while read -r _w _m _e _t _p _ip; do
+        case "$_w" in
+            WRITE) $BB mv "$_new" "$ACTIVITY_FILE" ;;
+            FIX)   get_ip_for_mac "$_m" >/dev/null ;;
+            IDLE)  _cand="$_cand $_m|$_e|$_t|$_ip" ;;
+        esac
+    done <<EOT
+$_ev
+EOT
     _unlock
+    [ -n "$_cand" ] || return
 
-    for entry in $TO_PAUSE; do
-        mac=$(printf '%s' "$entry"   | $BB awk -F'|' '{print $1}')
-        expiry=$(printf '%s' "$entry" | $BB awk -F'|' '{print $2}')
-        total=$(printf '%s' "$entry" | $BB awk -F'|' '{print $3}')
-        pause_session "$mac" "$expiry" "$NOW" "$total"
+    # No upload OR download packets for a full timeout window, BUT that only proves the client isn't running any data-hungry app right now (phone
+    # screen off, doze mode, etc.) - it does NOT prove the client actually walked away / disconnected. Before pausing, do a direct LAN-side
+    # liveness probe (ICMP ping, and the ARP before it) to the client's own IP. This checks the device's network stack directly, which answers
+    # instantly even when no app is generating traffic, so a device that is genuinely still connected won't get falsely paused.
+    # Ten at a time, and without the lock: logins and coins used to wait up to a second for every client that had left.
+    : > "$_alive"
+    for _e in $_cand; do
+        _ip=${_e##*"|"}; [ "$_ip" != "-" ] || continue
+        ( $BB ping -c 1 -W 1 "$_ip" >/dev/null 2>&1 && echo "${_e%%"|"*}" >> "$_alive" ) &
+        _pids="$_pids $!"; _n=$((_n + 1))
+        [ $((_n % 10)) -eq 0 ] && { wait $_pids; _pids=""; }
+    done
+    [ -n "$_pids" ] && wait $_pids
+    if [ -s "$_alive" ]; then
+        # Still reachable on the LAN -> treat as active: only the time moves up.
+        _lock
+        $BB awk -v now="$NOW" 'NR == FNR { a[$1] = 1; next } ($1 in a) { $3 = now } { print }' "$_alive" "$ACTIVITY_FILE" > "$_new" 2>/dev/null \
+            && $BB mv "$_new" "$ACTIVITY_FILE"
+        _unlock
+    fi
+    for _e in $_cand; do
+        _m=${_e%%"|"*}; _t=${_e#*"|"}; _p=${_t%%"|"*}; _t=${_t#*"|"}; _t=${_t%%"|"*}
+        $BB grep -q "^$_m\$" "$_alive" && continue
+        # paused, extended or logged out while we pinged: not this session any more
+        $BB grep -q "^$_m $_p" "$SESSION_FILE" 2>/dev/null || continue
+        pause_session "$_m" "$_p" "$NOW" "$_t"
     done
 }
 
@@ -3868,6 +3886,8 @@ fi
     LAST_INCOME=0
     LAST_PORT80_SCAN=0
     LAST_INETCHECK=0
+    LAST_ACTIVITY=0
+    _round=0
     [ "$DATA_LIB_OK" = "1" ] && _data_self_pid     # this subshell's real PID, for DATA_LOCK (spec 3.3): $$ here is the dead parent script
     while true; do
         # Re-source the runtime config every tick so config_set / qos_apply
@@ -3971,8 +3991,14 @@ fi
             apply_hotspot_isolate
         fi
 
+        # Checks that repair what something else (mostly the vendor's own programs) took away start a dozen programs, so they run every 5th round
+        # (_slow=1). Time that runs out, the bridge and everything asked for by the web pages stay at every round.
+        _round=$((_round + 1)); _slow=0
+        [ $((_round % 5)) -eq 1 ] && _slow=1
+
         # Re-evaluate upstream interface (repurpose may have been toggled)
-        _new_wan=$(resolve_wan_int)
+        _new_wan="$WAN_INT"
+        [ "$_slow" = "1" ] && _new_wan=$(resolve_wan_int)
         if [ "$_new_wan" != "$WAN_INT" ]; then
             data_bracket_begin      # spec 3.7: before the first destructive line
             tc qdisc del dev "$WAN_INT" root 2>/dev/null
@@ -3986,9 +4012,7 @@ fi
         # move (PON reconnect, WAN-profile edit) while the hotspot runs. Checked
         # every ~5 ticks rather than every tick (it forks ip/tc/awk); a vanished
         # interface is also caught at once by the qdisc self-heal check below.
-        _qos_chk=$(( ${_qos_chk:-0} + 1 ))
-        if [ "$_qos_chk" -ge 5 ]; then
-            _qos_chk=0
+        if [ "$_slow" = "1" ]; then
             _qos_prev="$QOS_WAN_INT:$QOS_WAN_SHARED"
             set_qos_wan_int
             if [ "$QOS_WAN_INT:$QOS_WAN_SHARED" != "$_qos_prev" ]; then
@@ -4000,15 +4024,16 @@ fi
         fi
 
         # Normalise rate variables (handles bare m/k/g and mbps/kbps suffixes)
-        GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE")
-        PER_USER_RATE=$(_norm_rate "$PER_USER_RATE")
-        UNAUTH_RATE=$(_norm_rate "$UNAUTH_RATE")
+        case "$GLOBAL_RATE"   in *bit) ;; *) GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE") ;; esac
+        case "$PER_USER_RATE" in *bit) ;; *) PER_USER_RATE=$(_norm_rate "$PER_USER_RATE") ;; esac
+        case "$UNAUTH_RATE"   in *bit) ;; *) UNAUTH_RATE=$(_norm_rate "$UNAUTH_RATE") ;; esac
 
         need_setup=0
         # Re-check which RJ45 port (if any) the vendor WAN has claimed — the
         # claimed port is never expected in the bridge (see hotspot_ifaces()).
         refresh_wan_claim
-        for iface in $(hotspot_ifaces); do
+        for iface in $HOTSPOT_INTERFACES; do
+            [ "$iface" = "$WAN_CLAIM_IF" ] && continue
             iface_in_bridge "$iface" || need_setup=1
         done
         # Reverse check: an interface still enslaved in HOTSPOT_BR that was
@@ -4017,7 +4042,7 @@ fi
         # would otherwise never trigger setup_network at all.
         for ifpath in /sys/class/net/"$HOTSPOT_BR"/brif/*; do
             [ -e "$ifpath" ] || continue
-            bm=$($BB basename "$ifpath")
+            bm=${ifpath##*/}
             [ -n "$WAN_CLAIM_IF" ] && [ "$bm" = "$WAN_CLAIM_IF" ] && continue
             case " $HOTSPOT_INTERFACES " in
                 *" $bm "*) ;;
@@ -4026,14 +4051,20 @@ fi
         done
         [ "$need_setup" = "1" ] && setup_network
 
-        if ! iptables -t nat -L HOTSPOT -n >/dev/null 2>&1 || ! iptables -t filter -L HOTSPOT_FWD -n >/dev/null 2>&1; then
+        # The vendor's firewall is rebuilt as a whole, so one chain tells it; every round, because without it nobody pays and data sessions,
+        # whose counters are in that chain, are paused after 10 s.
+        if ! iptables -t filter -L HOTSPOT_FWD -n >/dev/null 2>&1 || { [ "$_slow" = "1" ] && ! iptables -t nat -L HOTSPOT -n >/dev/null 2>&1; }; then
             setup_firewall
             restore_fw_sessions
             setup_whitelist
         fi
 
-        if ! $BB ps ww | $BB grep -v grep | $BB grep -q "hotspot_dhcp.conf"; then start_dhcp; fi
-        if ! tc qdisc show dev $QOS_WAN_INT 2>/dev/null | $BB grep -q "sfq\|htb"; then
+        # Its own pid file tells whether the DHCP server runs, without a program; the list of processes is read when it says no, and once a minute.
+        _dpid=""; { read -r _dpid < /tmp/hotspot_dhcp.pid; } 2>/dev/null
+        if [ $((_round % 60)) -eq 1 ] || [ -z "$_dpid" ] || ! kill -0 "$_dpid" 2>/dev/null; then
+            if ! $BB ps ww | $BB grep -v grep | $BB grep -q "hotspot_dhcp.conf"; then start_dhcp; fi
+        fi
+        if [ "$_slow" = "1" ] && ! tc qdisc show dev $QOS_WAN_INT 2>/dev/null | $BB grep -q "sfq\|htb"; then
             setup_qos
             restore_qos_sessions   # immediately re-add per-user classes so active
                                    # sessions aren't stuck in the unauth bucket
@@ -4046,23 +4077,38 @@ fi
         # sequence above only ever runs this once, at startup). Safe to call
         # every ~1s loop tick: _restore_from_backup's very first check is
         # `[ -s "$live" ] && return 0`, so this is a no-op on the healthy path.
-        _lock
-        restore_users_file_from_backup
-        restore_data_file_from_backup      # same idea for data_balances.txt; builtins only while it is healthy
-        _unlock
+        # The conditions of both are looked at here first: without the lock, whose three programs would start every second.
+        _rst=0
+        [ ! -s "$USERS_FILE" ] && { [ -s "$USERS_BACKUP_A" ] || [ -s "$USERS_BACKUP_B" ]; } \
+            && [ ! -e /lmepisowifi/hotspot_data/.users_empty ] && [ ! -e /tmp/hotspot_users_empty_expected ] && _rst=1
+        [ "$DATA_LIB_OK" = "1" ] && [ ! -s "$DATA_FILE" ] && { [ -f "$DATA_BACKUP_A" ] || [ -f "$DATA_BACKUP_B" ]; } && [ ! -e "$DATA_EMPTY_MARK" ] && _rst=1
+        if [ "$_rst" = "1" ]; then
+            _lock
+            restore_users_file_from_backup
+            restore_data_file_from_backup      # same idea for data_balances.txt
+            _unlock
+        fi
 
         # Data-based rates (spec 3.4 watchdog duties): keep the metering loop alive and honest. Before the expiry sweep, whose auto-switch
         # hook needs a running meter. Builtins only; nothing happens when data is not in use (A-12).
         data_watchdog_duties
 
-        if [ -f "$SESSION_FILE" ]; then
-            NOW=$($BB awk '{print int($1)}' /proc/uptime)
+        # Has a session run out? Read first, without the lock and without a program; the file is rewritten only when there is something to change
+        # (or a row lacks a field, which the rewrite puts right).
+        read -r NOW _upx < /proc/uptime; NOW=${NOW%%.*}
+        _sweep=0
+        if [ -s "$SESSION_FILE" ]; then
+            while read -r mac expiry total || [ -n "$mac" ]; do      # || : a last line without its newline
+                if [ -z "$total" ] || [ "$NOW" -gt "$expiry" ] 2>/dev/null; then _sweep=1; break; fi
+            done < "$SESSION_FILE"
+        fi
+        if [ "$_sweep" = "1" ]; then
             _SES_TMP="${SESSION_FILE}.tmp"
             _expired_this_tick=0
 
             _lock
             > "$_SES_TMP"      # under the lock: login.sh and the coin scripts use the same file, and emptying it while one of them writes lost every session
-            while read -r mac expiry total; do
+            while read -r mac expiry total || [ -n "$mac" ]; do
                 if [ -n "$mac" ] && [ -n "$expiry" ]; then
                     if [ "$NOW" -gt "$expiry" ]; then
                         # Auto-switch time -> data (spec 3.4 step 3): before anything of this client is removed. On a switch the row is simply
@@ -4106,9 +4152,13 @@ fi
             [ "$_expired_this_tick" = "1" ] && qos_rebalance_equal_share
         fi
 
-        check_inactivity
-
-        NOW=$($BB awk '{print int($1)}' /proc/uptime)
+        # Every 5 s is enough for a limit of minutes; a limit below one minute is still checked every round.
+        read -r NOW _upx < /proc/uptime; NOW=${NOW%%.*}
+        if [ $((NOW - LAST_ACTIVITY)) -ge 5 ] || [ "${INACTIVITY_TIMEOUT:-300}" -lt 60 ] 2>/dev/null; then
+            LAST_ACTIVITY=$NOW
+            check_inactivity
+            read -r NOW _upx < /proc/uptime; NOW=${NOW%%.*}
+        fi
         if [ $((NOW - LAST_SNAPSHOT)) -ge 300 ]; then
             _lock
             sync_to_persistent_db
@@ -4169,12 +4219,14 @@ fi
         # after the WAN comes back, but not so frequent it floods pings.
         # Same two-target fallback as notify.sh's _internet_up().
         if [ $((NOW - LAST_INETCHECK)) -ge 15 ]; then
-            if $BB ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 || \
-               $BB ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1; then
-                touch "${INTERNET_UP_FILE:-/tmp/internet_up}" 2>/dev/null
-            else
-                rm -f "${INTERNET_UP_FILE:-/tmp/internet_up}" 2>/dev/null
-            fi
+            # In the background: without internet the two pings take 6 s, and everything in this loop waited for them.
+            ( (
+                if $BB ping -c 1 -W 3 8.8.8.8 || $BB ping -c 1 -W 3 1.1.1.1; then
+                    touch "${INTERNET_UP_FILE:-/tmp/internet_up}"
+                else
+                    rm -f "${INTERNET_UP_FILE:-/tmp/internet_up}"
+                fi
+            ) >/dev/null 2>&1 </dev/null & )
             LAST_INETCHECK=$NOW
         fi
 
@@ -4194,9 +4246,10 @@ fi
         # carries the default route IS the upstream when nothing is repurposed
         # as WAN — in that case the route is left alone instead of being
         # forced back onto br0.
-        _ww=$(resolve_wan_int)
         _ww_gw=""
-        if [ "$_ww" != "$WAN_INT_DEFAULT" ]; then
+        if [ "$_slow" != "1" ]; then
+            :
+        elif _ww=$(resolve_wan_int); [ "$_ww" != "$WAN_INT_DEFAULT" ]; then
             # Repurpose mode: use the gateway learned by udhcpc
             _ww_gw_f="/tmp/repurpose_gw_${_ww}"
             [ -f "$_ww_gw_f" ] && _ww_gw=$($BB tr -d '\r\n' < "$_ww_gw_f" 2>/dev/null)
