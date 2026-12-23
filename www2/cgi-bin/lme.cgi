@@ -2160,6 +2160,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         BR_A=$(post_num age); BR_S=$(post_num stp)
         [ -n "$BR_A" ] && [ "$BR_A" -ge 10 ] && [ "$BR_A" -le 65535 ] || { printf '{"ok":false,"error":"The ageing time must be 10 to 65535 seconds"}'; exit 0; }
         case "$BR_S" in 0|1) ;; *) printf '{"ok":false,"error":"Nothing to save"}'; exit 0 ;; esac
+        if [ "$BR_S" = 1 ] && busybox grep -q '^eth0\.' /tmp/repurpose_active 2>/dev/null; then
+            printf '{"ok":false,"error":"A LAN port is used as a WAN (Interfaces > DHCP Client). Spanning Tree would switch it off."}'; exit 0
+        fi
         mib set BR_AGEING_TIME "$BR_A" >/dev/null 2>&1; mib set BR_STP_ENABLED "$BR_S" >/dev/null 2>&1
         [ "$(mib_num BR_AGEING_TIME)" = "$BR_A" ] && [ "$(mib_num BR_STP_ENABLED)" = "$BR_S" ] || { printf '{"ok":false,"error":"Could not save the settings"}'; exit 0; }
         mib commit >/dev/null 2>&1
@@ -2331,6 +2334,8 @@ PLAN_EOT
             [ "$LAN_MOVED" = "1" ] && /bin/ifconfig br0 "$FORM_IP" netmask "$FORM_SN" mtu 1500
             # udhcpd.conf holds the address, the range and the gateway: rebuild it and restart the server.
             sh /lmepisowifi/www2/sh/dhcp_control.sh restart
+            # ifconfig took the default route away; Access Point and Extender setups have a fixed one
+            [ ! -f /lmepisowifi/www2/data/br0_static.env ] || sh /lmepisowifi/www2/sh/br0static.sh apply >/dev/null 2>&1
         ) >/dev/null 2>&1 </dev/null &
         exit 0
     fi

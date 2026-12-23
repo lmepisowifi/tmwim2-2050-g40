@@ -69,6 +69,8 @@ is_shut() { [ "$(ebtables -L 2>/dev/null | $BB grep -c -- "-[io] $1 .*-j DROP")"
 copy_net() {
     local _k _e
     if [ $RB_SSID = 0 ]; then _k=$(mraw $T5.5.ssid); [ -n "$_k" ] || return 1; mib set $T2.5.ssid "$_k" >/dev/null 2>&1; mib set REPEATER_SSID2 "$_k" >/dev/null 2>&1; fi
+    # an access point pinned earlier in Site Survey belongs to another network
+    mib get $T2.5.LME_BSSID_LOCKING 2>/dev/null | $BB grep -q '=' && mib set $T2.5.LME_BSSID_LOCKING 000000000000 >/dev/null 2>&1
     [ $RB_PSK = 0 ] || return 0
     _e=$(mget $T5.5.encrypt); [ "$_e" != 1 ] || return 1        # WEP: no
     for _k in encrypt wpaAuth enable1X unicastCipher wpa2UnicastCipher wpaPSK wscPsk dotIEEE80211W sha256; do
@@ -120,31 +122,34 @@ wan_5g() {
 # off_2g: 2.4 GHz goes off, 5 GHz may be used. The port of 2.4 GHz is shut first and stays shut.
 off_2g() { shut $P2; wan_5g; radio2 0; open_port $P5; }
 
+# clean: everything as if the backup had never been on, in the saved settings too. A page that saved something while 2.4 GHz was in use saved it as
+# "on"; after the next power cut both repeaters were in the LAN, without this script: a loop.
+clean() { off_2g; mib commit >/dev/null 2>&1; open_port $P2; rm -f $STATE; }
+
 run() {
     alive && exit 0
     echo $$ > $PIDF; S=""; conf; [ $RB_ON = 1 ] || exit 0
-    trap 'off_2g; open_port $P2; rm -f $PIDF $STATE; exit 0' TERM INT
+    trap 'clean; rm -f $PIDF; exit 0' TERM INT
+    shut $P2        # before the wait: the vendor's start-up may be switching both on
     local _n=0; while $BB pidof startup >/dev/null 2>&1 && [ $_n -lt 120 ]; do $BB sleep 1; _n=$((_n + 1)); done
     local five=1 lost back=0 lim=$BOOTWAIT open5=0 open2=0 tick=0 ask=0 t
-    lost=$(now); T=0; rm -f /tmp/repeater_backup.wan
-    if [ "$(mget $T5.5.wlanDisabled)" = 0 ]; then
-        # saved while 2.4 GHz was in use (every page that saves something saves all of the memory)
-        if [ "$(mget $T2.5.wlanDisabled)" = 0 ]; then shut $P2; radio2 0; mib commit >/dev/null 2>&1; else shut $P2; fi
-    fi
+    lost=$(now); T=0; wan_5g         # an earlier run that was killed may have left the WAN on 2.4 GHz
+    open_port $P5
+    # saved while 2.4 GHz was in use (every page that saves something saves all of the memory)
+    [ "$(mget $T2.5.wlanDisabled)" != 0 ] || { radio2 0; mib commit >/dev/null 2>&1; }
     while :; do
         t=$(now)
         if [ $((tick % 6)) = 0 ]; then
-            conf; five=0; [ "$(mget $T5.5.wlanDisabled)" = 0 ] && five=1
+            conf; five=0; [ "$(mget $T5.5.wlanDisabled)" = 0 ] && [ "$(mget $T5.0.wlanMode)" != 1 ] && five=1     # 1: the 5 GHz WiFi is the client itself
             open5=0; [ "$(mget $T5.5.encrypt)" = 0 ] && open5=1
             open2=0; [ "$(mget $T2.5.encrypt)" = 0 ] && open2=1
-            case "$S" in
-                trying|backup) is_shut $P5 || shut $P5 || { say err "stopped: no rule against a loop"; off_2g; state error; } ;;
-                *) [ $five = 0 ] || is_shut $P2 || shut $P2 ;;
-            esac
+            case "$S" in trying|backup) ;; *) [ $five = 0 ] || is_shut $P2 || shut $P2 ;; esac
         fi
+        # at every look while both are on: the vendor's WAN restart empties ebtables
+        case "$S" in trying|backup) is_shut $P5 || shut $P5 || { say err "stopped: no rule against a loop"; off_2g; T=$t; state error; } ;; esac
         tick=$((tick + 1))
         if [ $five = 0 ]; then                              # the 5 GHz repeater was switched off by the user
-            case "$S" in trying|backup) off_2g; say notice "the 5 GHz repeater is off: the backup too" ;; esac
+            case "$S" in trying|backup) off_2g; mib commit >/dev/null 2>&1; say notice "the 5 GHz repeater is off: the backup too" ;; esac
             [ "$S" = off5 ] || open_port $P2; state off5; lost=$t; back=0
         elif linked $P5 $open5; then
             [ $back = 0 ] && { back=$t; ask=$t; }
@@ -182,7 +187,7 @@ case "$1" in
     boot)  conf; [ $RB_ON = 1 ] && run ;;
     run)   run ;;
     start) alive || { sh "$0" run </dev/null >/dev/null 2>&1 & } ;;
-    stop)  if alive; then read -r _p < $PIDF; kill "$_p"; _n=0; while [ $_n -lt 40 ] && [ -d "/proc/$_p" ]; do $BB sleep 1; _n=$((_n + 1)); done; ! alive; fi ;;
+    stop)  if alive; then read -r _p < $PIDF; kill "$_p"; _n=0; while [ $_n -lt 40 ] && [ -d "/proc/$_p" ]; do $BB sleep 1; _n=$((_n + 1)); done; ! alive; elif [ -e $STATE ]; then conf; clean; fi ;;     # killed: nobody cleaned up
     status) if alive && [ -r $STATE ]; then read -r S T < $STATE; echo "$S $(( $(now) - T ))"; else echo "stopped 0"; fi ;;
     *) echo "usage: $0 start|stop|status"; exit 1 ;;
 esac

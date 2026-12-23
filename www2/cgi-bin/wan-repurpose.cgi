@@ -549,6 +549,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             exit 0
         fi
 
+        # Spanning tree switches a LAN port that is in no bridge off in the switch chip
+        case "$FORM_IFACE" in eth0.*)
+            if [ "$(mib_field BR_STP_ENABLED)" = 1 ]; then
+                printf "Status: 409 Conflict\r\nContent-Type: text/plain\r\n\r\n"
+                printf "Spanning Tree is on (LAN > Bridging). It would switch this LAN port off as a WAN. Turn it off first."
+                exit 0
+            fi ;;
+        esac
+
         # If this SAME interface is already configured, cleanly stop its
         # existing daemon first (this is a re-apply / restart), so we never
         # end up with two watchdogs running for one interface. Other
@@ -609,6 +618,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if ! iface_configured "$FORM_IFACE"; then
             printf "Status: 400 Bad Request\r\nContent-Type: text/plain\r\n\r\n"
             printf "Interface is not configured"
+            exit 0
+        fi
+
+        # Back in the LAN beside the other band's repeater it would make a loop (see save_iface in wlanbasic.cgi)
+        case "$FORM_IFACE" in wlan0-vxd) _LG_O=WLAN1; _LG_I=wlan1-vxd; _LG_B="2.4 GHz" ;; wlan1-vxd) _LG_O=WLAN; _LG_I=wlan0-vxd; _LG_B="5 GHz" ;; *) _LG_O="" ;; esac
+        if [ -n "$_LG_O" ] && [ "$(mib_field ${_LG_O}_MBSSIB_TBL.5.wlanDisabled)" = 0 ] && ! iface_configured "$_LG_I" \
+           && ! busybox grep -q '^RB_ON=1' /lmepisowifi/repeater_backup.env 2>/dev/null; then
+            printf "Status: 409 Conflict\r\nContent-Type: text/plain\r\n\r\n"
+            printf "The %s repeater is on and in the LAN. Two repeaters in the same LAN make a loop. Turn that one off first (WLAN > WiFi Basic)." "$_LG_B"
             exit 0
         fi
 

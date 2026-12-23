@@ -1137,6 +1137,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
         wl_helper_ok && ebtables --version >/dev/null 2>&1 || http_err "501 Not Implemented" "This firmware cannot do this."
         [ "$(mib_field WLAN_MBSSIB_TBL.5.wlanDisabled)" = 0 ] || http_err "409 Conflict" "Turn on the 5 GHz repeater and connect it first."
+        [ "$(mib_field WLAN_MBSSIB_TBL.0.wlanMode)" != 1 ] || http_err "409 Conflict" "The 5 GHz WiFi is in client mode, so its repeater is not used. The backup needs the 5 GHz repeater."
         [ "$(mib_field WLAN_MBSSIB_TBL.5.encrypt)" != 1 ] || http_err "409 Conflict" "The 5 GHz repeater uses WEP. The backup does not work with WEP."
         [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanDisabled)" = 0 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is off. The backup needs it."
         [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanMode)" != 1 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is in client mode. The backup needs it as an access point."

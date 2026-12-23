@@ -110,6 +110,10 @@
 - **Data: a customer who left no longer pays for the downloads of the phone that got their address,** and a typed-in address no longer downloads without being counted.
 - **Auto-pause works when another phone has the old address,** and time is not doubled when a phone changes its MAC address in the moment of a pause.
 - **After a power cut without internet, phones are still recognised when their MAC address changes,** and expired vouchers are refused until the clock is set.
+- **2.4 GHz backup: no loop after a power cut, a page saved meanwhile, or a change of the 5 GHz WiFi to client mode.** It also cleans up when its script was killed.
+- **Putting a repeater back into the LAN beside the other band's repeater is refused** (Interfaces > DHCP Client). It made a loop.
+- **Spanning Tree and a LAN port used as a WAN exclude each other.** Spanning Tree switches such a port off.
+- **Changing the LAN IP address keeps the fixed gateway** of an Access Point or Extender setup. The router had no internet until a restart.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
