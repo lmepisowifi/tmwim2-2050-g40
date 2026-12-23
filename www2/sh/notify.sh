@@ -79,6 +79,12 @@
 # through GNU wget (see $WGET / $TLS_OPT below).
 # ============================================================
 
+# The watchdog calls --drain every minute. With no message waiting it ends here: nothing below is read, no program is started.
+if [ "$1" = "--drain" ]; then
+    for _QF in /lmepisowifi/hotspot_data/queued_messages/*; do [ -f "$_QF" ] && break; _QF=""; done
+    [ -n "$_QF" ] || exit 0
+fi
+
 # System > System Log (does nothing while the log is off)
 [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
 
@@ -100,12 +106,11 @@ _TLS_CA="/lmepisowifi/cacert.pem"
 [ -f "$_TLS_CA" ] || _TLS_CA="/lmepisowifi/www2/sh/cacert.pem"
 # Effective value = last assignment across defaults.ota.env then ota.env (the
 # device-local file wins), matching how ota.sh sources them.
-_TLS_INS=$($BB grep -h '^OTA_INSECURE_TLS=' /lmepisowifi/defaults.ota.env /lmepisowifi/ota.env 2>/dev/null | $BB tail -n 1)
-if [ -f "$_TLS_CA" ] && ! printf '%s\n' "$_TLS_INS" | $BB grep -qE '^OTA_INSECURE_TLS=.?1'; then
-    TLS_OPT="--ca-certificate=$_TLS_CA"
-else
-    TLS_OPT="--no-check-certificate"
-fi
+_TLS_INS=$($BB grep -h '^OTA_INSECURE_TLS=' /lmepisowifi/defaults.ota.env /lmepisowifi/ota.env 2>/dev/null)
+_TLS_INS=${_TLS_INS##*"
+"}
+TLS_OPT="--no-check-certificate"
+case "$_TLS_INS" in OTA_INSECURE_TLS=1*|OTA_INSECURE_TLS=?1*) ;; *) [ -f "$_TLS_CA" ] && TLS_OPT="--ca-certificate=$_TLS_CA" ;; esac
 
 NOTIFY_ENV="/lmepisowifi/hotspot_data/notify.env"
 QUEUE_DIR="/lmepisowifi/hotspot_data/queued_messages"
@@ -260,7 +265,10 @@ _json_scalar() {
     case "$1" in
         \"*\")
             s=${1#\"}; s=${s%\"}
-            printf '%s' "$s" | sed 's/\\"/"/g; s/\\\\/\\/g; s/\\\//\//g'
+            case "$s" in
+                *\\*) printf '%s' "$s" | sed 's/\\"/"/g; s/\\\\/\\/g; s/\\\//\//g' ;;
+                *) printf '%s' "$s" ;;
+            esac
             ;;
         *) printf '%s' "$1" ;;
     esac
@@ -320,8 +328,11 @@ json_flatten() {
 }
 
 # Get a single value by path, e.g. json_get "$JSON" "result/0/message/text"
-json_get() {
-    json_flatten "$1" | while IFS="$BOTTAB" read -r p v; do
+json_get() { json_pick "$(json_flatten "$1")" "$2"; }
+
+# The same from text that json_flatten made: for several values of one answer
+json_pick() {
+    printf '%s\n' "$1" | while IFS="$BOTTAB" read -r p v; do
         if [ "$p" = "$2" ]; then
             printf '%s' "$v"
             break
@@ -1132,7 +1143,7 @@ EOF
 
     echo "Router Bot Started..."
 
-    local UPDATE OK UPDATE_ID USER_ID CHAT_ID COMMAND RESPONSE RESPONSE_MODE POST_ACTION CMD_NAME CMD_ARGS CBODY HANDLER
+    local UPDATE FLAT OK UPDATE_ID USER_ID CHAT_ID COMMAND RESPONSE RESPONSE_MODE POST_ACTION CMD_NAME CMD_ARGS CBODY HANDLER
     while true; do
         # Fetch updates (max 1 at a time, 30s long-poll timeout; local wget
         # timeout is set higher than that so wget doesn't cut the connection
@@ -1140,15 +1151,19 @@ EOF
         UPDATE=$("$WGET" -q -T 35 $TLS_OPT -O - \
             "$BOT_API_URL/getUpdates?offset=$BOT_OFFSET&limit=1&timeout=30" 2>/dev/null)
 
-        OK=$(json_get "$UPDATE" "ok")
+        # The usual answer, after 30 s without a message
+        [ "$UPDATE" = '{"ok":true,"result":[]}' ] && { sleep 2; continue; }
+
+        FLAT=$(json_flatten "$UPDATE")
+        OK=$(json_pick "$FLAT" "ok")
         if [ "$OK" = "true" ]; then
 
-            UPDATE_ID=$(json_get "$UPDATE" "result/0/update_id")
+            UPDATE_ID=$(json_pick "$FLAT" "result/0/update_id")
 
             if [ -n "$UPDATE_ID" ]; then
-                USER_ID=$(json_get "$UPDATE" "result/0/message/from/id")
-                CHAT_ID=$(json_get "$UPDATE" "result/0/message/chat/id")
-                COMMAND=$(json_get "$UPDATE" "result/0/message/text")
+                USER_ID=$(json_pick "$FLAT" "result/0/message/from/id")
+                CHAT_ID=$(json_pick "$FLAT" "result/0/message/chat/id")
+                COMMAND=$(json_pick "$FLAT" "result/0/message/text")
 
                 # --- SECURITY CHECK ---
                 # We wrap both the list and the user's ID in commas to ensure exact matches

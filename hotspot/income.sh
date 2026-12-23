@@ -32,24 +32,33 @@ MIN_YEAR=2024
 NTP_MARK="/tmp/ntp_synced"   # maintained by busybox ntpd's -S handler
 NTP_MAX_AGE=1800             # marker must be fresh within 30 min (ntpd fires ~11 min)
 
-# Customizable Telegram/Discord message templates
-[ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
-
 bb() { if [ -n "$BB" ]; then "$BB" "$@"; else "$@"; fi; }
 
 # True only when the clock is GENUINELY NTP-synced: the ntpd -S handler
 # wrote /tmp/ntp_synced recently. A stale/missing marker => not synced.
+# Compares with $NOW: call read_clock before.
 is_ntp_synced() {
     [ -f "$NTP_MARK" ] || return 1
-    _mt=$(cat "$NTP_MARK" 2>/dev/null)
+    _mt=""; { IFS= read -r _mt < "$NTP_MARK"; } 2>/dev/null
     case "$_mt" in ''|*[!0-9]*) return 1 ;; esac
-    _now=$(date +%s 2>/dev/null)
-    case "$_now" in ''|*[!0-9]*) return 1 ;; esac
-    _age=$(( _now - _mt ))
+    case "$NOW" in ''|*[!0-9]*) return 1 ;; esac
+    _age=$(( NOW - _mt ))
     [ "$_age" -ge 0 ] && [ "$_age" -le "$NTP_MAX_AGE" ]
 }
 
-mkdir -p "$DATA_DIR" 2>/dev/null
+# The clock, read once: CLOCK is "epoch year month day hour minute second", the other names are parts of it. All of them empty without a clock.
+read_clock() {
+    CLOCK=$(date '+%s %Y %m %d %H %M %S' 2>/dev/null)
+    NOW=${CLOCK%% *}; CUR_YEAR=""; CUR_MON=""; CUR_DAY=""
+    case "$CLOCK" in
+        *" "*" "*" "*)
+            _c=${CLOCK#* };  CUR_YEAR=${_c%% *}
+            _c=${_c#* };     CUR_MON="$CUR_YEAR-${_c%% *}"
+            _c=${_c#* };     CUR_DAY="$CUR_MON-${_c%% *}" ;;
+    esac
+}
+
+[ -d "$DATA_DIR" ] || mkdir -p "$DATA_DIR" 2>/dev/null
 
 # ---- defaults ----
 INCOME_DAY=""; INCOME_MONTH=""; INCOME_YEAR=""
@@ -87,9 +96,7 @@ CHANGED=0   # set to 1 when roll_periods alters stored data (gate flash writes)
 # Rollover report queue (label|amount) — filled by roll_periods, sent after unlock
 RPT_DAILY=""; RPT_MONTHLY=""; RPT_YEARLY=""
 roll_periods() {
-    CUR_DAY=$(date +%F   2>/dev/null)
-    CUR_MON=$(date +%Y-%m 2>/dev/null)
-    CUR_YEAR=$(date +%Y   2>/dev/null)
+    read_clock
     SYNCED=0
     case "$CUR_YEAR" in
         ''|*[!0-9]*) return ;;     # date unusable
@@ -103,7 +110,7 @@ roll_periods() {
 
     # initialize stamps on first trusted run (no rollover, no report)
     [ -z "$INCOME_DAY" ]   && { INCOME_DAY="$CUR_DAY";   CHANGED=1; }
-    [ -z "$INCOME_MONTH" ] && { INCOME_MONTH="$CUR_MON"; INCOME_MONTH_FROM=$(date +%s 2>/dev/null); CHANGED=1; }
+    [ -z "$INCOME_MONTH" ] && { INCOME_MONTH="$CUR_MON"; INCOME_MONTH_FROM=$NOW; CHANGED=1; }
     [ -z "$INCOME_YEAR" ]  && { INCOME_YEAR="$CUR_YEAR"; CHANGED=1; }
 
     # On each period change: queue a report of the period that just ended
@@ -128,7 +135,8 @@ roll_periods() {
 # not predict a fortune. Prints a whole number. When the clock is not in the month of the counter (no NTP yet), it prints the sales so far.
 est_month() {
     if [ -z "$CUR_MON" ] || [ "$INCOME_MONTH" != "$CUR_MON" ]; then printf '%s' "${INCOME_MONTHLY:-0}"; return; fi
-    date '+%s %Y %m %d %H %M %S' 2>/dev/null | bb awk -v m="${INCOME_MONTHLY:-0}" -v from="$INCOME_MONTH_FROM" '
+    [ "$INCOME_MONTHLY" = 0 ] && { printf 0; return; }
+    bb awk -v m="${INCOME_MONTHLY:-0}" -v from="$INCOME_MONTH_FROM" '
         { y = $2 + 0; mo = $3 + 0; dim = 31
           if (mo == 4 || mo == 6 || mo == 9 || mo == 11) dim = 30
           if (mo == 2) dim = ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) ? 29 : 28
@@ -139,14 +147,19 @@ est_month() {
           if (cnt < 86400) cnt = 86400
           if (left < 0) left = 0
           e = m + m / cnt * left; ok = 1 }
-        END { printf "%.0f", ok ? e : m }'
+        END { printf "%.0f", ok ? e : m }' <<EOT
+$CLOCK
+EOT
 }
 
 # Send any queued rollover reports via notify.sh (which honours NOTIFY_ENABLED).
 # Called AFTER the lock is released so the network call never holds the lock.
 send_rollover_reports() {
+    [ -n "$RPT_DAILY$RPT_MONTHLY$RPT_YEARLY" ] || return
     NOTIFY="/lmepisowifi/hotspot/notify.sh"
     [ -x "$NOTIFY" ] || return
+    # Customizable Telegram/Discord message templates
+    [ -f /lmepisowifi/hotspot/notify_templates.sh ] && . /lmepisowifi/hotspot/notify_templates.sh
     # period_emoji is the bar-chart glyph (UTF-8), peso is ₱
     if [ -n "$RPT_DAILY" ]; then
         _lbl=${RPT_DAILY%%|*}; _amt=${RPT_DAILY##*|}
@@ -206,7 +219,7 @@ case "$CMD" in
         case "$WHICH" in daily|monthly|yearly|total|all) ;; *) exit 1 ;; esac
         lock
         load
-        case "$WHICH" in monthly|all) INCOME_MONTH_FROM=""; is_ntp_synced && INCOME_MONTH_FROM=$(date +%s 2>/dev/null) ;; esac
+        case "$WHICH" in monthly|all) INCOME_MONTH_FROM=""; read_clock; is_ntp_synced && INCOME_MONTH_FROM=$NOW ;; esac
         case "$WHICH" in
             daily)   INCOME_DAILY=0 ;;
             monthly) INCOME_MONTHLY=0 ;;
@@ -219,11 +232,18 @@ case "$CMD" in
         printf '{"ok":true,"reset":"%s"}\n' "$WHICH"
         ;;
     get|"")
-        lock
-        load
-        roll_periods
-        [ "$CHANGED" = "1" ] && save   # only touch flash when something changed
-        unlock
+        # save() swaps in a whole file, so reading needs no lock (it is a directory on flash, and this runs every minute). Somebody holds the
+        # lock, or a new period began: wait for the lock, then read the file again, so that no sale and no reset is lost.
+        _busy=0; [ -d "$LOCK" ] && _busy=1
+        [ "$_busy" = 0 ] && { load; roll_periods; }
+        if [ "$_busy" = 1 ] || [ "$CHANGED" = 1 ]; then
+            lock
+            CHANGED=0; RPT_DAILY=""; RPT_MONTHLY=""; RPT_YEARLY=""
+            load
+            roll_periods
+            [ "$CHANGED" = "1" ] && save   # only touch flash when something changed
+            unlock
+        fi
         send_rollover_reports
         SYNC_STR="false"; [ "$SYNCED" = "1" ] && SYNC_STR="true"
         printf '{"daily":%s,"monthly":%s,"yearly":%s,"total":%s,"day":"%s","month":"%s","year":"%s","synced":%s,"est_month":%s}\n' \

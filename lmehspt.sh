@@ -1727,7 +1727,7 @@ _qos_fq_codel_ready() {
     if [ -f "$QOS_FQ_CODEL_KO" ]; then
         # One insmod, chosen up front: a failing insmod must not be retried
         # through busybox (that only repeats the same error).
-        if command -v insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
+        if type insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
         err=$($ins "$QOS_FQ_CODEL_KO" 2>&1)
         if _qos_fq_codel_probe; then
             logger -t lmehspt "qos: loaded $QOS_FQ_CODEL_KO" 2>/dev/null
@@ -1807,7 +1807,7 @@ _qos_cake_ready() {
         if [ -f "$QOS_CAKE_KO" ]; then
             # Same insmod choice as _qos_fq_codel_ready(): a failing insmod must
             # not be retried through busybox (that only repeats the same error).
-            if command -v insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
+            if type insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
             err=$($ins "$QOS_CAKE_KO" 2>&1)
             if _qos_cake_pick_tc; then
                 logger -t lmehspt "qos: loaded $QOS_CAKE_KO" 2>/dev/null
@@ -2438,7 +2438,7 @@ _at_ko_ready() {
         _at_note "$tier" "$mod loaded but iptables can't use it${err:+ ($err)}"
         return 1
     fi
-    if command -v insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
+    if type insmod >/dev/null 2>&1; then ins="insmod"; else ins="$BB insmod"; fi
     err=$($ins "$ko" 2>&1)
     if $probe; then
         logger -t lmehspt "anti-tether: loaded $ko" 2>/dev/null
@@ -4180,6 +4180,9 @@ fi
             backup_users_file
             backup_income_file
             [ "$DATA_FLUSH_WROTE" = "1" ] && backup_data_file     # only when the flush changed the file
+            # The log of the coin requests is in memory and every poll adds to it
+            _cl=""; [ -f /tmp/coinsh.log ] && _cl=$($BB wc -c < /tmp/coinsh.log 2>/dev/null)
+            [ "${_cl:-0}" -gt 262144 ] 2>/dev/null && $BB tail -n 800 /tmp/coinsh.log > /tmp/coinsh.log.tmp 2>/dev/null && $BB mv /tmp/coinsh.log.tmp /tmp/coinsh.log
             sync
             _unlock
             LAST_SNAPSHOT=$NOW

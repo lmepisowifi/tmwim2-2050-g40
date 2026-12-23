@@ -43,7 +43,12 @@ PORTAL_CURRENCY=""
 [ -f "$HDATA/portal_currency" ] && PORTAL_CURRENCY=$($BB head -n1 "$HDATA/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
 [ -n "$PORTAL_CURRENCY" ] || PORTAL_CURRENCY="₱"
 
-esc_j() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
+esc_j() {
+    case "$1" in
+        *\\*|*\"*) printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
 
 # Cache-buster: append ?v=<mtime> to a URL so browsers refetch whenever the
 # underlying file is replaced (filename stays the same on re-upload, so the

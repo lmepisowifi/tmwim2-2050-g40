@@ -177,7 +177,9 @@ _bank_set() {
     sync
 }
 
-_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
+# Only while we hold it (_LK): the exit trap runs this again, and by then the lock can belong to another request.
+_LK=0
+_unlock() { [ "$_LK" = 1 ] || return 0; _LK=0; rm -rf /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
     local i=0
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -201,6 +203,7 @@ _lock() {
         i=$((i + 1))
     done
     echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    _LK=1
     trap _unlock EXIT INT TERM
 }
 

@@ -40,9 +40,16 @@ HDATA="/lmepisowifi/hotspot_data"
 TDIR="/lmepisowifi/hotspot/themes"
 SEL="$HDATA/portal_theme"
 
-ID=$(printf '&%s' "$QUERY_STRING" | $BB sed -n 's/.*&id=\([^&]*\).*/\1/p' | $BB tr -cd 'a-z0-9_-' | $BB cut -c1-32)
+# $1 as a theme id into ID; the programs are only for a text that is not one already
+set_id() {
+    ID=$1
+    case "$ID" in *[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) ID=$(printf '%s' "$ID" | $BB tr -cd 'a-z0-9_-') ;; esac
+    [ "${#ID}" -le 32 ] || ID=$(printf '%s' "$ID" | $BB cut -c1-32)
+}
+case "&$QUERY_STRING" in *"&id="*) ID="&$QUERY_STRING"; ID=${ID##*"&id="}; set_id "${ID%%&*}" ;; *) ID="" ;; esac
 if [ -z "$ID" ] && [ -f "$SEL" ]; then
-    ID=$($BB head -n1 "$SEL" 2>/dev/null | $BB tr -cd 'a-z0-9_-' | $BB cut -c1-32)
+    ID=""; { IFS= read -r ID < "$SEL"; } 2>/dev/null
+    set_id "$ID"
 fi
 # Legacy id: releases up to 1.5.70 shipped the "banner-classic" theme under
 # another folder name. Keep a saved choice (and old test links) working.

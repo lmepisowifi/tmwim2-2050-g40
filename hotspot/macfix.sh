@@ -124,13 +124,14 @@ _mf_now() { $BB awk '{print int($1)}' /proc/uptime 2>/dev/null || date +%s; }
 # D-44. $1 = the timestamp stored in the fingerprint's row. Returns 0 when the row is recent enough to leave the file alone: 0 <= now - $1 <
 # MACFIX_MAP_REFRESH. Anything doubtful returns 1 (write): a stored value that is not a plain number (or has a leading zero, which $(( )) would read
 # as octal), one in the future (the clock was unset after a boot, or a real clock came earlier), or one too old. Same clock as the write below.
+# $2 = the clock, when the caller has read it already.
 _mf_map_fresh() {
-    local _t="$1" _r="${MACFIX_MAP_REFRESH:-3600}" _n _d
+    local _t="$1" _r="${MACFIX_MAP_REFRESH:-3600}" _n="$2" _d
     case "$_t" in ''|*[!0-9]*|0?*) return 1 ;; esac
     [ "${#_t}" -le 10 ] || return 1
     case "$_r" in ''|*[!0-9]*|0?*) _r=3600 ;; esac
     [ "${#_r}" -le 9 ] || _r=3600
-    _n=$(date +%s 2>/dev/null || _mf_now)
+    [ -n "$_n" ] || _n=$(date +%s 2>/dev/null || _mf_now)
     case "$_n" in ''|*[!0-9]*|0?*) return 1 ;; esac
     [ "${#_n}" -le 10 ] || return 1
     _d=$(( _n - _t ))
@@ -139,7 +140,8 @@ _mf_map_fresh() {
 
 # The Set-Cookie header, built on every call (also when the map file is left alone).
 _mf_set_cookie() {
-    MF_COOKIE_HEADER="Set-Cookie: ${MACFIX_COOKIE_NAME}=${MF_FP_ID}.$(_mf_sign "$MF_FP_ID"); Path=/; Max-Age=${MACFIX_COOKIE_MAXAGE}; HttpOnly; SameSite=Lax"
+    _mf_sign "$MF_FP_ID"
+    MF_COOKIE_HEADER="Set-Cookie: ${MACFIX_COOKIE_NAME}=${MF_FP_ID}.${MF_SIG}; Path=/; Max-Age=${MACFIX_COOKIE_MAXAGE}; HttpOnly; SameSite=Lax"
 }
 
 # Loads the private signing key, generating it once on first use. Lives on
@@ -183,9 +185,13 @@ _mf_secret() {
 # Keyed hash of $1 using the private secret above — same "PSK:payload →
 # digest" idiom coin.sh/coin_result.sh already use for NodeMCU reply
 # signatures, just sha256 instead of md5 since this token lives for a year.
+# The digest goes into MF_SIG. A request that checks a cookie sends the same one back, so the last answer is kept for the same text.
 _mf_sign() {
-    local key
-    key=$(_mf_secret)
+    local key="" more=""
+    [ -n "$1" ] && [ "$1" = "$_mf_sig_of" ] && return 0
+    MF_SIG=""; _mf_sig_of=""
+    # The key is one line. Anything else in the file (or no file yet) goes through _mf_secret, which reads all of it.
+    { { IFS= read -r key && ! IFS= read -r more && [ -z "$more" ]; } < "$MACFIX_SECRET_FILE"; } 2>/dev/null && [ -n "$key" ] || key=$(_mf_secret)
     # Never sign with an empty key: sha256(":$payload") would be
     # computable by anyone, silently turning "verified" cookies into
     # unverified ones the moment secret persistence ever fails (e.g. the
@@ -193,7 +199,18 @@ _mf_sign() {
     # empty here makes _mf_verify_cookie's comparison fail closed instead,
     # which just disables the MAC-continuity fix rather than faking it.
     [ -n "$key" ] || return 1
-    printf '%s:%s' "$key" "$1" | sha256sum | awk '{print $1}'
+    MF_SIG=$(printf '%s:%s' "$key" "$1" | sha256sum)
+    MF_SIG=${MF_SIG%%[ 	]*}
+    [ -z "$MF_SIG" ] || _mf_sig_of=$1
+    return 0
+}
+
+# A new identity for a browser that has none, into MF_FP_ID.
+_mf_new_id() {
+    local up=""
+    { read -r up < /proc/uptime; } 2>/dev/null
+    MF_FP_ID=$(printf '%s %s %s %d %d\n' "$up" "$CLIENT_MAC" "$(date +%s 2>/dev/null)" "$$" "${RANDOM:-0}" | sha256sum)
+    MF_FP_ID=${MF_FP_ID%%[ 	]*}
 }
 
 MACFIX_LOG_FILE="/lmepisowifi/hotspot_data/macfix_migrations.log"
@@ -237,12 +254,12 @@ _mf_log_migration() {
 # customer editing the cookie in devtools just looks like a first-ever
 # visit; they can't pick their own ID or anyone else's without the secret.
 _mf_verify_cookie() {
-    local raw sig
-    raw=$($BB echo "$HTTP_COOKIE" | $BB sed -n "s/.*${MACFIX_COOKIE_NAME}=\([^;]*\).*/\1/p" | $BB tr -d '\r\n')
+    local raw="" sig
+    case "$HTTP_COOKIE" in *"${MACFIX_COOKIE_NAME}="*) raw=${HTTP_COOKIE##*"${MACFIX_COOKIE_NAME}="}; raw=${raw%%;*} ;; esac
     # fp_id/sig are always plain sha256 hex plus one separating dot — strip
     # anything else so a hostile cookie value can never reach grep/file
     # paths below with unexpected characters.
-    raw=$(printf '%s' "$raw" | $BB tr -cd 'a-f0-9.')
+    case "$raw" in *[!abcdef0123456789.]*) raw=$(printf '%s' "$raw" | $BB tr -cd 'a-f0-9.') ;; esac
     MF_FP_ID=""
     case "$raw" in
         *.*) ;;
@@ -251,7 +268,8 @@ _mf_verify_cookie() {
     MF_FP_ID="${raw%%.*}"
     sig="${raw#*.}"
     [ -n "$MF_FP_ID" ] && [ -n "$sig" ] || { MF_FP_ID=""; return 1; }
-    [ "$(_mf_sign "$MF_FP_ID")" = "$sig" ] || { MF_FP_ID=""; return 1; }
+    _mf_sign "$MF_FP_ID"
+    [ "$MF_SIG" = "$sig" ] || { MF_FP_ID=""; return 1; }
     return 0
 }
 
@@ -408,7 +426,7 @@ _mf_reconcile_row() {
 # ---- data-based rates: moving a customer's data balance to the new MAC (spec 1.2 rule 11, D-11) ----
 # Callers hold _lock. Everything below needs datalib.sh (and rvd_* from ratevalidity.sh): when they are not loaded, or no data row and no
 # running data session exists, each function returns at once and mf_reconcile behaves exactly as before.
-_mf_data_loaded() { command -v data_lock >/dev/null 2>&1 && command -v _data_file_stage_excl >/dev/null 2>&1; }
+_mf_data_loaded() { type data_lock >/dev/null 2>&1 && type _data_file_stage_excl >/dev/null 2>&1; }
 _mf_data_has() { [ -s "$1" ] && $BB grep -q "^$2 " "$1" 2>/dev/null; }      # $1 = file, $2 = MAC: the file has a row for it
 # Every refusal is flagged (D-11): one syslog line, and one line "OLD NEW UPTIME" in the tmpfs file the admin Sessions page reads.
 _mf_data_flag() {   # $1 = old, $2 = new, $3 = why
@@ -515,18 +533,18 @@ _mf_data_move() {   # $1 = old, $2 = new
             _data_active_drop "$_old"
             _data_active_put "$_new $_cid $DATA_UL_BASE $DATA_DL_BASE $_rest" || _rc=1
             _data_rules_del "$_old"
-            command -v rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
+            type rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
             _data_unlock_if "$_tk"; return $_rc
         fi
     fi
     _mf_data_rename_row "$_old" "$_new" || _rc=1
-    command -v rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
+    type rvd_reconcile_mac >/dev/null 2>&1 && rvd_reconcile_mac "$_old" "$_new"
     _data_unlock_if "$_tk"
     return $_rc
 }
 
 mf_reconcile() {
-    MF_COOKIE_HEADER=""
+    MF_COOKIE_HEADER=""; MF_SIG=""; _mf_sig_of=""
     # Shape-check CLIENT_MAC first and UNCONDITIONALLY - ahead of the
     # MAC_RANDOMIZATION_FIX toggle below, not behind it. login.sh/logout.sh/
     # status.sh/coin.sh each already refuse to proceed on an empty
@@ -547,23 +565,24 @@ mf_reconcile() {
     [ "${MAC_RANDOMIZATION_FIX:-1}" = "1" ] || return 0
     [ -n "$CLIENT_MAC" ] && [ "$CLIENT_MAC" != "00:00:00:00:00:00" ] || return 0
 
+    _mf_row=""
     if ! _mf_verify_cookie; then
         # First time we've seen this browser (or its old cookie didn't
-        # verify) — mint a fresh identity.
-        MF_FP_ID=$(printf '%s %s %s %d %d\n' \
-            "$(cat /proc/uptime 2>/dev/null)" "$CLIENT_MAC" "$(date +%s 2>/dev/null)" "$$" "$RANDOM" \
-            | sha256sum | awk '{print $1}')
+        # verify) — mint a fresh identity. It cannot have a row yet.
+        _mf_new_id
+        [ -z "$MF_FP_ID" ] || _mf_row="  "
     fi
 
     # Unlocked read: Read PREV_MAC and perform the liveness probe before
     # taking _lock so the ARP timeout (~1s) doesn't stall other clients.
-    # The same read keeps the row's timestamp (D-44): one awk, still one pass.
-    _mf_row=$($BB grep "^${MF_FP_ID} " "$MACFIX_MAP_FILE" 2>/dev/null | $BB tail -1 | $BB awk '{print $2, $3}')
+    # The same read keeps the row's timestamp (D-44) and gives the clock to compare it with: "CLOCK MAC TIMESTAMP", from the last row.
+    [ -n "$_mf_row" ] || _mf_row=$($BB awk -v id="$MF_FP_ID " 'index($0, id) == 1 { r = $2 " " $3 } END { print systime() " " r }' "$MACFIX_MAP_FILE" 2>/dev/null)
+    _mf_clock=${_mf_row%% *}; _mf_row=${_mf_row#* }
     PREV_MAC=${_mf_row%% *}; _mf_prev_ts=${_mf_row#* }
 
     if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" != "$CLIENT_MAC" ]; then
         _mf_last_refusal=$($BB grep " verdict=refused fp=${MF_FP_ID} " "$MACFIX_LOG_FILE" 2>/dev/null \
-            | $BB tail -1 | $BB awk '{print $1}')
+            | $BB tail -n 1 | $BB awk '{print $1}')
         case "$_mf_last_refusal" in ''|*[!0-9]*) _mf_last_refusal="" ;; esac
         if [ -n "$_mf_last_refusal" ]; then
             _mf_since=$(( $(date +%s 2>/dev/null || _mf_now) - _mf_last_refusal ))
@@ -571,9 +590,7 @@ mf_reconcile() {
                 # Same fp_id, refused this recently already - repeat the
                 # verdict without forking ping/ip neigh again.
                 _mf_log_migration "refused" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
-                MF_FP_ID=$(printf '%s %s %s %d %d\n' \
-                    "$(cat /proc/uptime 2>/dev/null)" "$CLIENT_MAC" "$(date +%s 2>/dev/null)" "$$" "$RANDOM" \
-                    | sha256sum | awk '{print $1}')
+                _mf_new_id
                 PREV_MAC=""
             fi
         fi
@@ -581,7 +598,7 @@ mf_reconcile() {
 
     if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" != "$CLIENT_MAC" ]; then
         _mf_old_live=0
-        if command -v ip >/dev/null 2>&1 || command -v arp >/dev/null 2>&1; then
+        if type ip >/dev/null 2>&1 || type arp >/dev/null 2>&1; then
             _mf_br="${HOTSPOT_BR:-br1}"
 
             # 1. Scoped strictly to the hotspot bridge (ignores wlan0-vxd/br0)
@@ -614,9 +631,7 @@ mf_reconcile() {
 
         if [ "$_mf_old_live" = "1" ]; then
             _mf_log_migration "refused" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
-            MF_FP_ID=$(printf '%s %s %s %d %d\n' \
-                "$(cat /proc/uptime 2>/dev/null)" "$CLIENT_MAC" "$(date +%s 2>/dev/null)" "$$" "$RANDOM" \
-                | sha256sum | awk '{print $1}')
+            _mf_new_id
             PREV_MAC=""
         fi
     fi
@@ -626,7 +641,7 @@ mf_reconcile() {
     # mv, so it sees the old or the new file, never a torn one), and _lock is the session lock every CGI shares, so taking it only to find there is
     # nothing to do would make every 5-second poll queue behind a login or a coin sale. If a migration by another request lands between this read and
     # now, the worst case is that this call does not write the old MAC back over it. The cookie is still built.
-    if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" = "$CLIENT_MAC" ] && _mf_map_fresh "$_mf_prev_ts"; then
+    if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" = "$CLIENT_MAC" ] && _mf_map_fresh "$_mf_prev_ts" "$_mf_clock"; then
         _mf_set_cookie
         return 0
     fi
@@ -654,7 +669,7 @@ mf_reconcile() {
         _mf_reconcile_row "$MACFIX_FREE_FILE" "$PREV_MAC" "$CLIENT_MAC" free
         # The "Valid" limit belongs to the time: it moves only when the time did. Moved alone, it put the deadline of the old MAC's paused
         # (free) time on the new MAC's paid time.
-        [ "$_mf_time_moved" = 1 ] && command -v rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
+        [ "$_mf_time_moved" = 1 ] && type rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
         [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
         _mf_log_migration "applied" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
     fi
@@ -662,12 +677,10 @@ mf_reconcile() {
     local now
     now=$(date +%s 2>/dev/null || _mf_now)
     case "$now" in ''|*[!0-9]*) now=0 ;; esac
-    $BB grep -v "^${MF_FP_ID} " "$MACFIX_MAP_FILE" > "${MACFIX_MAP_FILE}.tmp" 2>/dev/null
-    printf '%s %s %s\n' "$MF_FP_ID" "$CLIENT_MAC" "$now" >> "${MACFIX_MAP_FILE}.tmp"
-
-    $BB awk -v cutoff="$(( now - MACFIX_MAP_MAX_AGE ))" '$3 >= cutoff' "${MACFIX_MAP_FILE}.tmp" \
-        > "${MACFIX_MAP_FILE}.tmp2" 2>/dev/null \
-        && $BB mv "${MACFIX_MAP_FILE}.tmp2" "${MACFIX_MAP_FILE}.tmp"
+    $BB awk -v id="$MF_FP_ID " -v cutoff="$(( now - MACFIX_MAP_MAX_AGE ))" 'index($0, id) != 1 && $3 >= cutoff' "$MACFIX_MAP_FILE" \
+        > "${MACFIX_MAP_FILE}.tmp" 2>/dev/null
+    # No identity (sha256sum is missing): no row, it would be taken for everybody's.
+    [ -z "$MF_FP_ID" ] || printf '%s %s %s\n' "$MF_FP_ID" "$CLIENT_MAC" "$now" >> "${MACFIX_MAP_FILE}.tmp"
     $BB mv "${MACFIX_MAP_FILE}.tmp" "$MACFIX_MAP_FILE"
     $BB chmod 600 "$MACFIX_MAP_FILE" 2>/dev/null
     _unlock

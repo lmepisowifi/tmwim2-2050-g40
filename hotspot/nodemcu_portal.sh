@@ -36,6 +36,8 @@ LOCK=/tmp/hotspot_nodemcu_portal.lock
 [ -f "$CFG" ] || exit 0
 . "$CFG"
 WANT="${PORTAL_IP}:${PORTAL_PORT:-80}"
+NL='
+'
 
 # id|ip|port|psk of every unit in use (the psk is last: it may contain anything)
 units() {
@@ -44,6 +46,11 @@ units() {
         && printf '1|%s|%s|%s\n' "$NODEMCU_IP" "${NODEMCU_PORT:-8080}" "$COIN_PSK"
     [ -f "$NODEMCU_EXTRA_FILE" ] && $BB awk -F'|' '$1 ~ /^[0-9]+$/ && $3 != "" && $6 != "" && ($7 == "" || $7 == "1") { print $1 "|" $3 "|" ($5 == "" ? 8080 : $5) "|" $6 }' "$NODEMCU_EXTRA_FILE"
     return 0
+}
+# The first line of $UNITS for unit $1, into row (empty = no such unit)
+unit_row() {
+    row=""
+    case "$NL$UNITS" in *"$NL$1|"*) row="$NL$UNITS"; row=${row#*"$NL$1|"}; row="$1|${row%%"$NL"*}" ;; esac
 }
 get() { wget -q -t 1 -T "$1" -O - "$2" 2>/dev/null; }
 field() { printf '%s' "$1" | $BB sed -n 's/.*"'"$2"'":"\([^"]*\)".*/\1/p'; }
@@ -70,22 +77,28 @@ sync_one() {   # ID IP PORT PSK
 
 case "$1" in
     run)
+        read -r NOW _ < /proc/uptime; NOW=${NOW%%.*}
+        # A unit that stays off waits 5 minutes from try to try, and this is called every 10 s: nothing to do while no unit's time has come
+        if [ ! -f "$FLAG" ] && [ ! -d "$LOCK" ] && [ -s "$TODO" ]; then
+            due=0
+            while read -r id tries next; do [ "$next" -gt "$NOW" ] 2>/dev/null || due=1; done < "$TODO"
+            [ "$due" = 0 ] && exit 0
+        fi
         # one at a time; a lock whose owner is gone does not count
         if ! mkdir "$LOCK" 2>/dev/null; then
             kill -0 "$(cat "$LOCK/pid" 2>/dev/null)" 2>/dev/null && exit 0
         fi
         echo $$ > "$LOCK/pid"
-        read -r NOW _ < /proc/uptime; NOW=${NOW%%.*}
+        UNITS=$(units)
         if [ -f "$FLAG" ]; then
             rm -f "$FLAG"
-            units | while IFS='|' read -r id _; do echo "$id 0 0"; done > "$TODO"
+            printf '%s\n' "$UNITS" | while IFS='|' read -r id _; do [ -n "$id" ] && echo "$id 0 0"; done > "$TODO"
         fi
         if [ -s "$TODO" ]; then
-            units > "$LOCK/units"
             : > "$LOCK/left"
             while read -r id tries next; do
                 if [ "$next" -gt "$NOW" ] 2>/dev/null; then echo "$id $tries $next" >> "$LOCK/left"; continue; fi
-                row=$($BB grep "^$id|" "$LOCK/units")
+                unit_row "$id"
                 [ -n "$row" ] || continue         # deleted or switched off in the meantime
                 IFS='|' read -r _ ip port psk <<EOT
 $row
@@ -100,8 +113,7 @@ EOT
             $BB mv "$LOCK/left" "$TODO"
         fi
         [ -s "$TODO" ] || rm -f "$TODO"
-        rm -f "$LOCK/pid" "$LOCK/units" "$LOCK/left"
-        rmdir "$LOCK" 2>/dev/null
+        rm -rf "$LOCK"
         ;;
     check)
         printf '{"ok":true,"units":['

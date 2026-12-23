@@ -17,10 +17,12 @@ SESSION_TIMEOUT=600
 # ---------------------------------------------------------------
 # Auth gate — same pattern as lme.cgi
 # ---------------------------------------------------------------
-BROWSER_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/\1/p' | busybox tr -d '\r\n')
+# Every request pays for the lines from here to the routing, so they start a program only where the shell cannot do it itself.
+BROWSER_SESSION=""
+case "$HTTP_COOKIE" in *session=*) BROWSER_SESSION=${HTTP_COOKIE##*session=}; BROWSER_SESSION=${BROWSER_SESSION%%;*} ;; esac
 # Sanitize: session IDs are sha256 hex. Strip anything else to block
 # path traversal (e.g. Cookie: session=../../config/foo) into rm/mv/cat.
-BROWSER_SESSION=$(echo "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
+case "$BROWSER_SESSION" in *[!a-fA-F0-9]*) BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9') ;; esac
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
@@ -29,7 +31,8 @@ if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     exit 0
 fi
 
-LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n')
+LAST=""; { read -r LAST < "$SESSION_FILE"; } 2>/dev/null
+_LAST_LEN=${#LAST}
 NOW=$(date +%s)
 [ -z "$LAST" ] && LAST=$NOW
 
@@ -41,16 +44,27 @@ if [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ]; then
     exit 0
 fi
 
-_SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
-echo "$NOW" > "$_SESS_TMP"
-busybox mv "$_SESS_TMP" "$SESSION_FILE"
+# "<>" writes over the old time without emptying the file first: a login that sees an empty file at that moment deletes it, and the web
+# terminal closes. A shorter time would leave the end of the old one behind, so that (the clock went back) goes through a new file.
+if [ "${#NOW}" -ge "$_LAST_LEN" ]; then
+    echo "$NOW" 1<> "$SESSION_FILE"
+else
+    _SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
+    echo "$NOW" > "$_SESS_TMP"
+    busybox mv "$_SESS_TMP" "$SESSION_FILE"
+fi
 [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # Clamp body size once for every action below: reject non-numeric and cap
 # to 64KB so a malicious Content-Length can't force an oversized read (DoS).
 case "${CONTENT_LENGTH:-0}" in *[!0-9]*|"") CONTENT_LENGTH=0 ;; esac
 # portal_upload and portal_audio_upload allow larger base64 payloads (up to ~15 MB)
-_ACT_PRE=$(echo "$QUERY_STRING" | grep -o 'action=[^&]*' | sed 's/action=//')
+_ACT_PRE=""
+case "$QUERY_STRING" in *action=*)
+    _ACT_PRE=${QUERY_STRING#*action=}
+    # a second "action=" further on: none of the large uploads below
+    case "${_ACT_PRE#"${_ACT_PRE%%&*}"}" in *action=*) _ACT_PRE="" ;; *) _ACT_PRE=${_ACT_PRE%%&*} ;; esac ;;
+esac
 if [ "$_ACT_PRE" = "portal_upload" ] || [ "$_ACT_PRE" = "portal_audio_upload" ]; then
     [ "$CONTENT_LENGTH" -gt 15728640 ] && CONTENT_LENGTH=15728640
 elif [ "$_ACT_PRE" = "portal_css_save" ] || [ "$_ACT_PRE" = "portal_css_draft" ]; then
@@ -89,7 +103,9 @@ FREE_CLAIM_FILE="$HDATA/free_claims.txt"
 # mac_iface(): which bridge port a MAC is connected through (NodeMCUs page "Interface" column).
 [ -f /lmepisowifi/hotspot/ifacelib.sh ] && . /lmepisowifi/hotspot/ifacelib.sh
 
-_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
+# The trap of _lock goes with the lock: at the end of the request it would remove the lock a second time, and by then it can be
+# somebody else's. INT and TERM stay ignored, as they are while the lock is held.
+_unlock() { rm -rf /tmp/hotspot_session.lock 2>/dev/null; trap - EXIT; trap : INT TERM; }
 _lock() {
     local i=0
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -116,7 +132,7 @@ _lock() {
         $BB sleep 0.1 2>/dev/null || sleep 0.1
         i=$((i + 1))
     done
-    $BB echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    { echo $$ > /tmp/hotspot_session.lock/pid; } 2>/dev/null
     trap _unlock EXIT INT TERM
 }
 
@@ -510,18 +526,11 @@ LEASES_FILE="/tmp/udhcpd.leases"
 LEASE_REC_SIZE=36
 
 # Is $1 a compiled-in busybox applet? (bare `busybox` lists its applets.)
-_bb_has() { $BB 2>&1 | $BB grep -qw "$1"; }
-
-# Lowercase, colon-stripped MACs of every configured NodeMCU (static
-# leases) — dumpleases dumps the raw file regardless of static_lease
-# config, so a MAC that's since been pinned static can leave a stale
-# dynamic-looking row in the file. Hide those rather than offer
-# renew/delete on a unit that's actually served statically.
-_static_lease_macs() {
-    _slm="${NODEMCU_MAC:-$(read_lmehspt_var NODEMCU_MAC)}"
-    [ -n "$_slm" ] && printf '%s\n' "$_slm" | $BB tr 'A-F' 'a-f' | $BB tr -d ':'
-    [ -f "$NODEMCU_EXTRA_FILE" ] && $BB awk -F'|' '$1 ~ /^[0-9]+$/ && $4!="" {print $4}' "$NODEMCU_EXTRA_FILE" \
-        | $BB tr 'A-F' 'a-f' | $BB tr -d ':'
+_BB_LIST=""
+_bb_has() {
+    [ -n "$_BB_LIST" ] || _BB_LIST=$($BB 2>&1)
+    case " $_BB_LIST " in *[!A-Za-z0-9_]"$1"[!A-Za-z0-9_]*) return 0 ;; esac
+    return 1
 }
 
 # Decimal value of the big-endian uint32 at byte offset $2 in file $1.
@@ -615,17 +624,14 @@ err_json() { printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"
 # never been written to globals.env at all (pre-first-seed, or a key with no
 # default.env entry).
 read_lmehspt_var() {
-    if $BB grep -q "^$1=" "$GLOBALS_ENV" 2>/dev/null; then
-        $BB grep -m1 "^$1=" "$GLOBALS_ENV" 2>/dev/null \
-            | $BB sed 's/^[^=]*="\(.*\)"/\1/' \
-            | $BB sed "s/^[^=]*='\(.*\)'/\1/" \
-            | $BB sed 's/^[^=]*=\(.*\)/\1/'
-        return
-    fi
-    $BB grep -m1 "^$1=" "$LMEHSPT" 2>/dev/null \
-        | $BB sed 's/^[^=]*="\(.*\)"/\1/' \
-        | $BB sed "s/^[^=]*='\(.*\)'/\1/" \
-        | $BB sed 's/^[^=]*=\(.*\)/\1/'
+    # The "x" in front tells a key that is there but empty from a key that is not there
+    local _lv _lf
+    for _lf in "$GLOBALS_ENV" "$LMEHSPT"; do
+        _lv=$($BB sed -n -e "/^$1=/!d" -e "s/^[^=]*=\"\(.*\)\"/x\1/p;t" -e "s/^[^=]*='\(.*\)'/x\1/p;t" -e "s/^[^=]*=/x/p" "$_lf" 2>/dev/null)
+        _lv=${_lv%%"
+"*}
+        [ -n "$_lv" ] && { printf '%s' "${_lv#x}"; return; }
+    done
 }
 
 # ---------------------------------------------------------------------------
@@ -757,15 +763,36 @@ set_globals_var() {
 # Is the hotspot watchdog currently alive?
 hotspot_running() {
     [ -f /tmp/hotspot_watchdog.pid ] || return 1
-    local pid; pid=$(cat /tmp/hotspot_watchdog.pid)
-    $BB kill -0 "$pid" 2>/dev/null
+    local pid=""; { read -r pid < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
 }
 
-esc_json() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
+esc_json() {
+    case "$1" in *\\*|*\"*) printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g' ;; *) printf '%s' "$1" ;; esac
+}
+# How many lines of file $1 are not empty: sets _LINES
+count_lines() {
+    local _cl=""; _LINES=0
+    [ -f "$1" ] || return 0
+    while IFS= read -r _cl || [ -n "$_cl" ]; do [ -n "$_cl" ] && _LINES=$((_LINES + 1)); done < "$1"
+    return 0
+}
 
 # True when a rate list has at least one token that sells something: PESO > 0 and
 # the amount (minutes or MB) > 0. This is what "enabled" means (GOAL.md 2, spec 5.1.2).
-rates_on() { printf '%s\n' "$1" | $BB tr ' ' '\n' | $BB awk -F: '$1 + 0 > 0 && $2 + 0 > 0 { f = 1 } END { exit !f }'; }
+rates_on() {
+    local _rt _ra
+    # Plain numbers: more than 0 = there is a digit from 1 to 9 in it. Anything else is left to awk.
+    case "$1" in
+        *[!0-9.:\ ]*|*.*.*) printf '%s\n' "$1" | $BB tr ' ' '\n' | $BB awk -F: '$1 + 0 > 0 && $2 + 0 > 0 { f = 1 } END { exit !f }'; return ;;
+    esac
+    for _rt in $1; do
+        case "$_rt" in *:*) ;; *) continue ;; esac
+        _ra=${_rt%%:*}; _rt=${_rt#*:}; _rt=${_rt%%:*}
+        case "$_ra" in *[1-9]*) case "$_rt" in *[1-9]*) return 0 ;; esac ;; esac
+    done
+    return 1
+}
 
 # Admin gating (spec 2.0 rule 2): the data keys of a reply are present only when a data rate is
 # configured or either data file exists. When this is false a reply is byte-identical to today's.
@@ -892,7 +919,8 @@ qs_has() { case "$QS" in *"$1"*) return 0 ;; esac; return 1; }
 # ================================================================
 cur_get() {
     _cg=""
-    [ -f "$HDATA/portal_currency" ] && _cg=$($BB head -n1 "$HDATA/portal_currency" 2>/dev/null | $BB tr -d '\001-\037')
+    [ -f "$HDATA/portal_currency" ] && { IFS= read -r _cg < "$HDATA/portal_currency"; } 2>/dev/null
+    case "$_cg" in *[[:cntrl:]]*) _cg=$(printf '%s' "$_cg" | $BB tr -d '\001-\037') ;; esac
     [ -n "$_cg" ] || _cg="₱"
     printf '%s' "$_cg"
 }
@@ -1325,7 +1353,7 @@ fi
 # ================================================================
 if qs_has "action=sessions"; then
     _lock
-    UPTIME=$($BB awk '{print int($1)}' /proc/uptime)
+    read -r UPTIME _x < /proc/uptime; UPTIME=${UPTIME%%.*}
     OUT="["; SEP=""; SEEN_MACS=" "
 
     # Data (spec 2.6): when data is relevant every row also carries mode, data_remaining, data_total,
@@ -1333,42 +1361,66 @@ if qs_has "action=sessions"; then
     # before the closing brace through ${DJ}; ${DJ} is empty otherwise, so a time-only box gets
     # today's rows byte for byte. ONE row per MAC (the page keys its table by MAC): a MAC that holds
     # time AND data is one row, a MAC that is listed only for its data gets a row of its own below.
-    # Both data files are read ONCE into DMAP (" mac=remain/total/used/running ..."), bytes only in
-    # awk, so a row costs no extra process; no DATA_LOCK (every writer replaces whole files).
-    D_REL=0; DMAP=""; DCONF=" "; DJ=""; _DRUN=0
+    # No DATA_LOCK (every writer replaces whole files).
+    D_REL=0; DJ=""; _DF=/dev/null; _DAF=/dev/null; _CNF=/dev/null
     if data_rel; then
-        D_REL=1
+        D_REL=1; _CNF=/tmp/data_conflicts.txt
         _DF="${DATA_FILE:-$HDATA/data_balances.txt}"; _DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
         [ -f "$_DF" ] || _DF=/dev/null; [ -f "$_DAF" ] || _DAF=/dev/null
-        DMAP=$($BB awk -v af="$_DAF" '
-            BEGIN { while ((getline line < af) > 0) { n = split(line, a, " "); if (n >= 5) { run[a[1]] = 1; arem[a[1]] = a[5] } } }
-            NF >= 3 {
-                m = $1; rem = $2; tot = $3
-                if (m in run) rem = arem[m]
-                if (rem + 0 > tot + 0) tot = rem
-                used = tot - rem; if (used < 0) used = 0
-                seen[m] = 1
-                printf " %s=%.0f/%.0f/%.0f/%d", m, rem, tot, used, (m in run) ? 1 : 0
-            }
-            END { for (m in run) if (!(m in seen)) printf " %s=%.0f/%.0f/0/1", m, arem[m], arem[m] }
-        ' "$_DF")
-        [ -f /tmp/data_conflicts.txt ] && DCONF=" $($BB awk '{ print $1; print $2 }' /tmp/data_conflicts.txt | $BB tr '\n' ' ')"
     fi
-    # $1 = mac, $2 = "time" for a row built from a LIVE time session, else "" (derive). Sets DJ and _DRUN.
-    _dkeys() {
-        DJ=""; _DRUN=0; [ "$D_REL" = "1" ] || return 0
-        local _t="${DMAP#*" $1="}" _r=0 _tt=0 _u=0 _have=0 _m="$2" _dp=false
-        if [ "$_t" != "$DMAP" ]; then
-            _have=1; _t="${_t%% *}"
-            IFS=/ read -r _r _tt _u _DRUN <<EOT
-$_t
+    # One awk looks up everything the rows below need, whatever their number, bytes only in awk. A line per row, in the order in which the
+    # loops ask for them: S (live time), U (paused time), D (data), "." and C (coins only), each letter with the MAC behind it, then
+    #   IP  coins  conflict  data left ("-" = no data)  data total  data used  data running
+    # The shell keeps reading the time rows itself: its own arithmetic and its own idea of a line decide what the page gets.
+    _ROWS="."
+    if [ -s "$SESSION_DATA" ] || [ -s "$USERS_FILE" ] || [ -s "$COIN_BANK_FILE" ] || [ -s "$_DF" ] || [ -s "$_DAF" ]; then
+        _ROWS=$($BB awk -v sf="$SESSION_DATA" -v uf="$USERS_FILE" -v bf="$COIN_BANK_FILE" -v mf=/tmp/hotspot_ip_map.txt -v df="$_DF" -v af="$_DAF" -v cf="$_CNF" '
+            function key(l) { sub(/^[ \t]+/, "", l); sub(/[ \t].*$/, "", l); return l }
+            function addr(m) { return (map[m] != "") ? map[m] : arp[m] }
+            function row(k, m, ip, b) { print k m, ((ip == "") ? "?" : ip), ((b ~ /^[0-9]+$/) ? b : 0), ((m in conf) ? 1 : 0), ((m in dat) ? dat[m] : "- 0 0 0") }
+            BEGIN {
+                while ((getline l < "/proc/net/arp") > 0) { split(l, a, " "); if (!(a[4] in arp)) arp[a[4]] = a[1] }
+                while ((getline l < mf) > 0) { p = index(l, " "); k = substr(l, 1, p - 1); split(l, a, " "); if (p > 1 && !(k in map)) map[k] = a[2] }
+                while ((getline l < bf) > 0) { split(l, a, " "); if (!(a[1] in bank)) bank[a[1]] = a[2] }; close(bf)
+                while ((getline l < cf) > 0) { split(l, a, " "); conf[a[1]] = 1; conf[a[2]] = 1 }
+                while ((getline l < af) > 0) { n = split(l, a, " "); if (n >= 5) { run[a[1]] = 1; arem[a[1]] = a[5] } }
+                while ((getline l < df) > 0) {
+                    if (split(l, a, " ") < 3) continue
+                    m = a[1]; rem = a[2]; tot = a[3]
+                    if (m in run) rem = arem[m]
+                    if (rem + 0 > tot + 0) tot = rem
+                    used = tot - rem; if (used < 0) used = 0
+                    if (!(m in dat)) { dat[m] = sprintf("%.0f %.0f %.0f %d", rem, tot, used, (m in run) ? 1 : 0); ord[++nd] = m }
+                }
+                for (m in run) if (!(m in dat)) { dat[m] = sprintf("%.0f %.0f 0 1", arem[m], arem[m]); ord[++nd] = m }
+                while ((getline l < sf) > 0) { m = key(l); if (m != "") row("S", m, addr(m), bank[m]) }
+                while ((getline l < uf) > 0) { split(l, a, " "); if (a[2] == "paused") { m = key(l); row("U", m, arp[m], bank[m]) } }
+                for (i = 1; i <= nd; i++) row("D", ord[i], addr(ord[i]), bank[ord[i]])
+                print "."
+                while ((getline l < bf) > 0) { m = key(l); if (m != "") row("C", m, arp[m], 0) }
+            }')
+    fi
+    _rows_open() {
+        exec 3<<EOT
+$_ROWS
 EOT
-        fi
-        [ -n "$_m" ] || { if [ "$_DRUN" = "1" ]; then _m=data; else _m=none; fi; }
-        if [ "$_have" = "1" ] && [ "$_DRUN" != "1" ]; then _dp=true; fi
-        DJ=",\"mode\":\"$_m\",\"data_remaining\":$_r,\"data_total\":$_tt,\"data_used\":$_u,\"data_paused\":$_dp"
-        case "$DCONF" in *" $1 "*) DJ="$DJ,\"data_conflict\":true" ;; esac
     }
+    # $1 = letter, $2 = mac: the line of that row, into ip, bank, _cf, _r, _tt, _u and _DRUN. Lines of rows that the loops left out are
+    # skipped. A row that awk did not see goes without its address, and the search starts again at the top for the next one.
+    _row() {
+        while read -r _k ip bank _cf _r _tt _u _DRUN <&3; do [ "$_k" = "$1$2" ] && return 0; done
+        ip="?"; bank=0; _cf=0; _r=-; _tt=0; _u=0; _DRUN=0; _rows_open
+    }
+    # $1 = "time" for a row built from a LIVE time session, else "" (derive). Sets DJ from what _row found.
+    _dkeys() {
+        DJ=""; [ "$D_REL" = "1" ] || return 0
+        local _m="$1" _dp=false
+        [ -n "$_m" ] || { if [ "$_DRUN" = "1" ]; then _m=data; else _m=none; fi; }
+        if [ "$_r" = "-" ]; then _r=0; elif [ "$_DRUN" != "1" ]; then _dp=true; fi
+        DJ=",\"mode\":\"$_m\",\"data_remaining\":$_r,\"data_total\":$_tt,\"data_used\":$_u,\"data_paused\":$_dp"
+        [ "$_cf" = "1" ] && DJ="$DJ,\"data_conflict\":true"
+    }
+    _rows_open
     if [ -f "$SESSION_DATA" ]; then
         while read -r mac expiry total; do
             [ -n "$mac" ] || continue
@@ -1376,14 +1428,8 @@ EOT
             [ "$rem" -le 0 ] && continue
             [ -z "$total" ] && total=$rem
             used=$(( total - rem )); [ "$used" -lt 0 ] && used=0
-            ip=""
-            [ -f /tmp/hotspot_ip_map.txt ] && ip=$($BB grep "^$mac " /tmp/hotspot_ip_map.txt | $BB awk '{print $2}' | head -1)
-            [ -z "$ip" ] && ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
-            bank=0
-            [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
-            case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            _dkeys "$mac" time
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":false,\"available_coins\":$bank${DJ}}"
+            _row S "$mac"; _dkeys time
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"$ip\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":false,\"available_coins\":$bank${DJ}}"
             SEP=","
             SEEN_MACS="${SEEN_MACS}${mac} "
         done < "$SESSION_DATA"
@@ -1393,13 +1439,9 @@ EOT
             [ -n "$mac" ] && [ "$status" = "paused" ] || continue
             [ -z "$total" ] && total=$rem
             used=$(( total - rem )); [ "$used" -lt 0 ] && used=0
-            ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
-            bank=0
-            [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
-            case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            _dkeys "$mac" ""
+            _row U "$mac"; _dkeys ""
             _pz=true; [ "$_DRUN" = "1" ] && _pz=false
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"$ip\",\"remaining\":$rem,\"total\":$total,\"used\":$used,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
             SEP=","
             SEEN_MACS="${SEEN_MACS}${mac} "
         done < "$USERS_FILE"
@@ -1407,18 +1449,12 @@ EOT
     # A MAC listed only because it holds data (nothing above surfaced it): its own row, time numbers 0,
     # "paused" = no data running. Added to SEEN_MACS so the coins-only loop below skips it.
     if [ "$D_REL" = "1" ]; then
-        for _tok in $DMAP; do
-            mac="${_tok%%=*}"
+        while read -r _k ip bank _cf _r _tt _u _DRUN <&3; do
+            case "$_k" in .) break ;; D*) mac=${_k#D} ;; *) continue ;; esac
             case "$SEEN_MACS" in *" ${mac} "*) continue ;; esac
-            ip=""
-            [ -f /tmp/hotspot_ip_map.txt ] && ip=$($BB grep "^$mac " /tmp/hotspot_ip_map.txt | $BB awk '{print $2}' | head -1)
-            [ -z "$ip" ] && ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
-            bank=0
-            [ -f "$COIN_BANK_FILE" ] && bank=$($BB awk -v m="$mac" '$1==m{print $2;exit}' "$COIN_BANK_FILE")
-            case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            _dkeys "$mac" ""
+            _dkeys ""
             _pz=true; [ "$_DRUN" = "1" ] && _pz=false
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"$ip\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":$_pz,\"available_coins\":$bank${DJ}}"
             SEP=","
             SEEN_MACS="${SEEN_MACS}${mac} "
         done
@@ -1428,17 +1464,17 @@ EOT
     # surface it, so the admin would have no way to see the balance is
     # sitting there. Give it its own row instead.
     if [ -f "$COIN_BANK_FILE" ]; then
-        while read -r mac bank; do
+        while read -r mac coins; do
             [ -n "$mac" ] || continue
-            case "$bank" in ''|*[!0-9]*) bank=0 ;; esac
-            [ "$bank" -gt 0 ] || continue
+            case "$coins" in ''|*[!0-9]*) coins=0 ;; esac
+            [ "$coins" -gt 0 ] || continue
             case "$SEEN_MACS" in *" ${mac} "*) continue ;; esac
-            ip=$($BB awk -v m="$mac" '$4==m{print $1;exit}' /proc/net/arp 2>/dev/null)
-            _dkeys "$mac" ""
-            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"${ip:-?}\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":false,\"coins_only\":true,\"available_coins\":$bank${DJ}}"
+            _row C "$mac"; _dkeys ""
+            OUT="${OUT}${SEP}{\"mac\":\"$mac\",\"ip\":\"$ip\",\"remaining\":0,\"total\":0,\"used\":0,\"paused\":false,\"coins_only\":true,\"available_coins\":$coins${DJ}}"
             SEP=","
         done < "$COIN_BANK_FILE"
     fi
+    exec 3<&-
     _unlock
     ok_json "${OUT}]"
 fi
@@ -2994,29 +3030,28 @@ if qs_has "action=dhcp_leases"; then
         ok_json "{\"ok\":true,\"supported\":false,\"leases\":[]}"
     fi
     load_coin_env
-    OUT="["; SEP=""
+    OUT=""
     if [ -s "$LEASES_FILE" ]; then
-        STATIC_MACS=$(_static_lease_macs)
-        $BB dumpleases -r -d -f "$LEASES_FILE" 2>/dev/null \
-            | $BB grep -E '^([0-9a-f]{2}:){5}[0-9a-f]{2}[[:space:]]' \
-            > /tmp/dhcp_leases_dump.tmp
-        while IFS= read -r LN; do
-            LMAC=$(printf '%s' "$LN" | $BB awk '{print $1}')
-            LMAC_HEX=$(printf '%s' "$LMAC" | $BB tr -d ':')
-            printf '%s\n' "$STATIC_MACS" | $BB grep -qx "$LMAC_HEX" && continue
-            LIP=$(printf '%s' "$LN" | $BB awk '{print $2}')
-            LTAIL=$(printf '%s' "$LN" | $BB awk '{print $NF}')
-            case "$LTAIL" in
-                expired)   LREM=0; LEXP=true ;;
-                *[!0-9]*)  continue ;;
-                *)         LREM=$LTAIL; LEXP=false ;;
-            esac
-            OUT="${OUT}${SEP}{\"mac\":\"$(esc_json "$LMAC")\",\"ip\":\"$(esc_json "$LIP")\",\"remaining\":$LREM,\"expired\":$LEXP}"
-            SEP=","
-        done < /tmp/dhcp_leases_dump.tmp
-        rm -f /tmp/dhcp_leases_dump.tmp
+        # The NodeMCUs have static leases. dumpleases dumps the raw file
+        # regardless of static_lease config, so a MAC that's since been pinned
+        # static can leave a stale dynamic-looking row in the file. Hide those
+        # rather than offer renew/delete on a unit that's actually served
+        # statically.
+        OUT=$($BB dumpleases -r -d -f "$LEASES_FILE" 2>/dev/null \
+            | $BB awk -v first="${NODEMCU_MAC:-$(read_lmehspt_var NODEMCU_MAC)}" -v extra="$NODEMCU_EXTRA_FILE" '
+            function plain(m) { m = tolower(m); gsub(/:/, "", m); return m }
+            function esc(t) { gsub(/["\\]/, "\\\\&", t); return t }
+            BEGIN {
+                h = "[0-9a-f][0-9a-f]"; row = "^" h ":" h ":" h ":" h ":" h ":" h "[ \t\r\v\f]"
+                own[plain(first)] = 1
+                while ((getline l < extra) > 0) { split(l, a, "|"); if (a[1] ~ /^[0-9]+$/ && a[4] != "") own[plain(a[4])] = 1 }
+            }
+            $0 !~ row || (plain($1) in own) { next }
+            $NF == "expired" { rem = "0"; gone = "true" }
+            $NF != "expired" { if ($NF ~ /[^0-9]/) next; rem = $NF; gone = "false" }
+            { printf "%s{\"mac\":\"%s\",\"ip\":\"%s\",\"remaining\":%s,\"expired\":%s}", sep, esc($1), esc($2), rem, gone; sep = "," }')
     fi
-    ok_json "{\"ok\":true,\"supported\":true,\"leases\":${OUT}]}"
+    ok_json "{\"ok\":true,\"supported\":true,\"leases\":[${OUT}]}"
 fi
 
 # ================================================================
@@ -4137,22 +4172,14 @@ fi
 if qs_has "action=hotspot_stats"; then
     _running=false
     hotspot_running && _running=true
-    _sessions=0
-    if [ -f "$SESSION_DATA" ]; then
-        _sessions=$($BB grep -c '.' "$SESSION_DATA" 2>/dev/null)
-        [ -n "$_sessions" ] || _sessions=0
-    fi
+    count_lines "$SESSION_DATA"; _sessions=$_LINES
     _income=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
     [ -n "$_income" ] || _income='{"daily":0,"monthly":0,"yearly":0,"total":0,"synced":false}'
     # Data sessions (spec 2.6): "sessions" becomes time + data, and time_sessions / data_sessions are
     # added, only when data is relevant; otherwise this reply is byte-identical to today's.
     _dkeys_json=""
     if data_rel; then
-        _dsess=0
-        if [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ]; then
-            _dsess=$($BB grep -c '.' "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null)
-            [ -n "$_dsess" ] || _dsess=0
-        fi
+        count_lines "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"; _dsess=$_LINES
         _dkeys_json=",\"time_sessions\":${_sessions},\"data_sessions\":${_dsess}"
         _sessions=$(( _sessions + _dsess ))
     fi

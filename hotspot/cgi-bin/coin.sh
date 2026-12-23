@@ -139,19 +139,17 @@ _fmt_secs() {
     elif [ "$h" -gt 0 ]; then printf '%dh %dm' "$h" "$m"
     else printf '%dm' "$m"; fi
 }
+# The first line of file $1 split into _R1 to _R4 (all empty when it cannot be read). The small state files of a coin session are one line each.
+_rd() { _R1=""; _R2=""; _R3=""; _R4=""; { read -r _R1 _R2 _R3 _R4 _rx < "$1"; } 2>/dev/null; return 0; }
+NL="
+"
 TIME_ON=0; DATA_ON=0
 _rates_on "$COIN_RATES" && TIME_ON=1
 _rates_on "$DATA_RATES" && DATA_ON=1
 DZ=""; DCFG=""; PSFX=""; RSFX=""
 [ "$DATA_ON" = 1 ] && DZ=',"data_bytes":0'
-# PSFX: the data preview of $1 pesos next to "minutes" (what the same coins would buy as data). RSFX: the data part of a finished session's reply,
-# from the .result marker "AMOUNT MINUTES BYTES MODE" ($1 = its path; an old two-field marker means 0 bytes, granted). No subshell, no fork.
-_prev_sfx() {
-    PSFX=""; [ "$DATA_ON" = 1 ] || return 0
-    local _pb _px
-    set -- $(_greedy data "$DATA_RATES" "${1:-0}")
-    PSFX=",\"data_bytes\":${1:-0}"
-}
+# RSFX: the data part of a finished session's reply, from the .result marker "AMOUNT MINUTES BYTES MODE" ($1 = its path; an old two-field marker
+# means 0 bytes, granted). No subshell, no fork.
 _res_sfx() {
     RSFX=""; [ "$DATA_ON" = 1 ] || return 0
     local _ra _rm _rb _rmode _pm _pb
@@ -169,12 +167,19 @@ _res_sfx() {
 }
 # ── Debug Logging ─────────────────────────────────────────────────────────────
 DEBUG_LOG="/tmp/coinsh.log"
+# Several lines within one second of uptime share one time stamp: a poll writes three.
+_LOG_TS=""; _LOG_UP=""
 _log() {
-    local _ts
-    _ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || awk '{print int($1)}' /proc/uptime)
-    printf '[%s] [PID:%s] %s\n' "$_ts" "$$" "$*" >> "$DEBUG_LOG"
+    local _lu _lx
+    read -r _lu _lx < /proc/uptime; _lu=${_lu%%.*}
+    if [ -z "$_LOG_TS" ] || [ "$_lu" != "$_LOG_UP" ]; then
+        _LOG_TS=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null) || _LOG_TS=$_lu
+        _LOG_UP=$_lu
+    fi
+    printf '[%s] [PID:%s] %s\n' "$_LOG_TS" "$$" "$*" >> "$DEBUG_LOG"
 }
-_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
+# The EXIT trap goes first: it would run this a second time when the script ends, and by then the lock can belong to somebody else.
+_unlock() { trap - EXIT; trap : INT TERM; rm -rf /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
     local i=0
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -202,8 +207,11 @@ _lock() {
 }
 
 # --- Get client MAC from ARP — server-side, client cannot forge this ---
+# The same awk gives the first time stamp of the log.
+read -r _LOG_UP _rx < /proc/uptime; _LOG_UP=${_LOG_UP%%.*}
 CLIENT_MAC=$(awk -v ip="$REMOTE_ADDR" -v br="$HOTSPOT_BR" \
-    '$1==ip && $6==br {print tolower($4); exit}' /proc/net/arp 2>/dev/null)
+    '$1==ip && $6==br {m = tolower($4); exit} END {print m "|" strftime("%Y-%m-%d %H:%M:%S")}' /proc/net/arp 2>/dev/null)
+_LOG_TS=${CLIENT_MAC#*"|"}; CLIENT_MAC=${CLIENT_MAC%%"|"*}
 
 # Verify/refresh this browser's fingerprint cookie and, if it was last seen
 # on a different MAC (a randomized-MAC reconnect), migrate its banked
@@ -221,7 +229,8 @@ printf '\r\n'
 
 _err() { _log "[-] ERROR: $1"; printf '{"error":"%s"}\n' "$1"; exit 0; }
 _ok()  { _log "[+] OK: $1";    printf '%s\n' "$1";           exit 0; }
-_md5() { printf '%s' "$1" | md5sum | awk '{print $1}'; }
+# md5 of $1 into _MD5
+_md5() { _MD5=$(printf '%s' "$1" | md5sum); _MD5=${_MD5%%[ 	]*}; }
 
 # ── Below-minimum-tier coin banking ───────────────────────────────────────────
 # Same physical file as coin_result.sh's COIN_BANK_FILE — macfix.sh (sourced
@@ -235,13 +244,13 @@ _md5() { printf '%s' "$1" | md5sum | awk '{print $1}'; }
 # exception is the RESUME_NODEMCU_OFFLINE path below, which writes here to
 # rescue a verified-but-now-orphaned amount instead of discarding it.
 COIN_BANK_FILE="${MACFIX_BANK_FILE:-/lmepisowifi/hotspot_data/coin_bank.txt}"
+# $1 (MAC)'s pesos into _BANK. BANKED is this customer's, read only by the actions that show it.
+BANKED=""
 _bank_get() {
-    [ -f "$COIN_BANK_FILE" ] || { printf '0'; return; }
-    _bg_v=$($BB awk -v m="$1" '$1==m{print $2; exit}' "$COIN_BANK_FILE")
-    case "$_bg_v" in ''|*[!0-9]*) _bg_v=0 ;; esac
-    printf '%s' "$_bg_v"
+    _BANK=""
+    [ -f "$COIN_BANK_FILE" ] && _BANK=$($BB awk -v m="$1" '$1==m{print $2; exit}' "$COIN_BANK_FILE")
+    case "$_BANK" in ''|*[!0-9]*) _BANK=0 ;; esac
 }
-BANKED=$(_bank_get "$CLIENT_MAC")
 
 # Adds (not replaces) $2 pesos to $1 (MAC)'s banked balance — same
 # exclude-then-recommit idiom as coin_result.sh's own _bank_set, kept
@@ -253,8 +262,8 @@ _bank_add() {
     case "$_ba_add" in ''|*[!0-9]*) _ba_add=0 ;; esac
     [ "$_ba_add" -gt 0 ] || return 0
     $BB mkdir -p /lmepisowifi/hotspot_data 2>/dev/null
-    _ba_before=$(_bank_get "$_ba_mac")
-    _ba_after=$(( _ba_before + _ba_add ))
+    _bank_get "$_ba_mac"
+    _ba_after=$(( _BANK + _ba_add ))
     $BB grep -v "^${_ba_mac} " "$COIN_BANK_FILE" > "${COIN_BANK_FILE}.tmp" 2>/dev/null
     printf '%s %s\n' "$_ba_mac" "$_ba_after" >> "${COIN_BANK_FILE}.tmp"
     $BB mv "${COIN_BANK_FILE}.tmp" "$COIN_BANK_FILE"
@@ -278,7 +287,12 @@ _bank_add() {
 NODEMCU_EXTRA_FILE="${NODEMCU_EXTRA_FILE:-/lmepisowifi/hotspot_data/nodemcus_extra.txt}"
 NODEMCU_ORDER_FILE="${NODEMCU_ORDER_FILE:-/lmepisowifi/hotspot_data/nodemcus_order.txt}"
 
-_esc_json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+_esc_json() {
+    case "$1" in
+        *\\*|*\"*) printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
 
 # Every configured node id in display order, space-separated. Natural order is
 # primary (#1) first - but only while it is still configured; a primary that
@@ -289,13 +303,12 @@ _esc_json() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 _node_ids() {
     _nat=""
     [ -n "$NODEMCU_IP" ] || [ -n "$NODEMCU_MAC" ] && _nat="1"
-    if [ -f "$NODEMCU_EXTRA_FILE" ]; then
-        _nat="$_nat $($BB awk -F'|' '$1 ~ /^[0-9]+$/ {printf " %s", $1}' "$NODEMCU_EXTRA_FILE")"
-    fi
-    $BB awk -v nat="$_nat" -v orderfile="$NODEMCU_ORDER_FILE" '
-    BEGIN{
-        ne=split(nat, a, " "); nn=0;
-        for(i=1;i<=ne;i++){ if(a[i]!=""){ have[a[i]]=1; natl[nn++]=a[i]; } }
+    # Without more units there is nothing to put in order.
+    [ -f "$NODEMCU_EXTRA_FILE" ] || { printf '%s\n' "$_nat"; return 0; }
+    $BB awk -F'|' -v nat="$_nat" -v orderfile="$NODEMCU_ORDER_FILE" '
+    BEGIN{ if(nat!=""){ have[nat]=1; natl[nn++]=nat; } }
+    $1 ~ /^[0-9]+$/ { have[$1]=1; natl[nn++]=$1; }
+    END{
         n=0;
         while((getline l < orderfile) > 0){ gsub(/[^0-9]/,"",l); if(l!="") ord[n++]=l; }
         close(orderfile);
@@ -303,7 +316,7 @@ _node_ids() {
         for(i=0;i<n;i++){ id=ord[i]; if(have[id] && !done[id]){ out=out sep id; sep=" "; done[id]=1; } }
         for(i=0;i<nn;i++){ id=natl[i]; if(!done[id]){ out=out sep id; sep=" "; done[id]=1; } }
         print out;
-    }'
+    }' "$NODEMCU_EXTRA_FILE"
 }
 
 # One field of a node's row. $1=node id, $2=column per the schema above
@@ -322,6 +335,22 @@ _node_field() {
     fi
     [ -f "$NODEMCU_EXTRA_FILE" ] || return 0
     $BB awk -F'|' -v id="$1" -v col="$2" '$1==id {print $col; exit}' "$NODEMCU_EXTRA_FILE"
+}
+
+# The address, port, key and enabled flag of a node into _N_IP _N_PORT _N_PSK _N_EN, all from one read of its row.
+_node_load() {
+    if [ "$1" = "1" ]; then
+        _N_IP=$NODEMCU_IP; _N_PORT=$NODEMCU_PORT; _N_PSK=$COIN_PSK; _N_EN=${NODEMCU_1_ENABLED:-1}
+        return 0
+    fi
+    _N_IP=""; _N_PORT=""; _N_PSK=""; _N_EN=""
+    [ -f "$NODEMCU_EXTRA_FILE" ] || return 0
+    _nl=$($BB awk -F'|' -v id="$1" '$1==id {printf "%s\n%s\n%s\n%s\n.", $3, $5, $6, $7; exit}' "$NODEMCU_EXTRA_FILE")
+    [ -n "$_nl" ] || return 0
+    _N_IP=${_nl%%"$NL"*};   _nl=${_nl#*"$NL"}
+    _N_PORT=${_nl%%"$NL"*}; _nl=${_nl#*"$NL"}
+    _N_PSK=${_nl%%"$NL"*};  _nl=${_nl#*"$NL"}
+    _N_EN=${_nl%%"$NL"*}
 }
 
 # "<title> (<ip>)" for a node id — the *nodemcu* token in Telegram/Discord
@@ -430,19 +459,42 @@ _coin_alert() {
         "$label" "$_mac" "$detail" "$_now")
     ( /lmepisowifi/hotspot/notify.sh "$_msg" "" coin_errors "${label}:${_mac}" >/dev/null 2>&1 </dev/null & )
 }
+# The first value of $1 in the query string into _QS (empty when it is not there).
 get_qs() {
-    printf '%s' "$QUERY_STRING" | tr '&' '\n' | grep "^${1}=" | sed 's/^[^=]*=//' | head -1
+    _QS="&$QUERY_STRING"
+    case "$_QS" in *"&$1="*) _QS=${_QS#*"&$1="}; _QS=${_QS%%&*} ;; *) _QS="" ;; esac
+}
+# A session id is 16 lower-case hex digits.
+_sid_ok() {
+    [ "${#1}" -eq 16 ] || return 1
+    case "$1" in *[!abcdef0123456789]*) return 1 ;; esac
+}
+# From a coin slot's reply $1 into _RV: the number after "$2":, and (_reply_sig) the text of "sig". A reply with two of the same name is left to grep,
+# which gives both: it must not pass for a signed one.
+_reply_num() {
+    _RV=""
+    case "$1" in
+        *"\"$2\":"*"\"$2\":"*) _RV=$(printf '%s' "$1" | grep -o "\"$2\":[0-9]*" | grep -o '[0-9]*$') ;;
+        *"\"$2\":"*) _RV=${1#*"\"$2\":"}; _RV=${_RV%%[!0123456789]*} ;;
+    esac
+}
+_reply_sig() {
+    _RV=""
+    case "$1" in
+        *'"sig":"'*'"sig":"'*|*"$NL"*) _RV=$(printf '%s' "$1" | grep -o '"sig":"[^"]*"' | awk -F'"' '{print $4}') ;;
+        *'"sig":"'*'"'*) _RV=${1#*'"sig":"'}; _RV=${_RV%%'"'*} ;;
+    esac
 }
 
-ACTION=$(get_qs "action")
+get_qs "action"; ACTION=$_QS
 _log ">>> REQ action='$ACTION' mac='$CLIENT_MAC' ip='$REMOTE_ADDR' qs='$QUERY_STRING'"
 
 # Which NodeMCU this request targets. Only meaningful for "start" (poll/cancel
 # resolve it themselves from the session file instead, since the client only
 # ever hands those a sid). Defaults to the primary — old cached frontend JS,
 # or anything hitting this CGI directly, always means node 1.
-NODE_ID=$(get_qs "nodemcu")
-case "$NODE_ID" in ''|*[!0-9]*) NODE_ID=1 ;; esac
+get_qs "nodemcu"; NODE_ID=$_QS
+case "$NODE_ID" in ''|*[!0-9]*|0*) NODE_ID=1 ;; esac      # 0*: "02" would find unit 2 but take a lock of its own on it
 
 # CLIENT_MAC was already resolved above (before headers, so mf_reconcile()
 # could run and possibly emit a Set-Cookie) — not recomputed here.
@@ -461,9 +513,8 @@ if [ "$ACTION" = "config" ]; then
         for _nid in $(_node_ids); do
             _lf="/tmp/coin_lock_${_nid}"
             [ -f "$_lf" ] || continue
-            LOCK_MAC=$(awk '{print $3}' "$_lf")
+            _rd "$_lf"; LOCK_MAC=$_R3; LOCK_STATE=$_R4
             [ "$LOCK_MAC" = "$CLIENT_MAC" ] || continue
-            LOCK_STATE=$(awk '{print $4}' "$_lf")
             if [ "$LOCK_STATE" = "ACTIVE" ]; then
                 RESUME_FLAG="true"; RESUME_NODE="$_nid"; break
             elif [ "$LOCK_STATE" = "PENDING" ] || [ "$LOCK_STATE" = "CANCELLING" ]; then
@@ -642,14 +693,14 @@ _cv_grant_time() {
 # Only exists when a data rate does (A-17): a time-only install answers action=convert exactly as before ("Unknown action").
 if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
     [ -n "$CLIENT_MAC" ] || _err "no_mac"
-    _CV_TO=$(get_qs "to")
+    get_qs "to"; _CV_TO=$_QS
     case "$_CV_TO" in
         time) [ "$TIME_ON" = 1 ] || _err "type_disabled" ;;
         data) [ "$DATA_ON" = 1 ] || _err "type_disabled" ;;
         *)    _err "bad_type" ;;
     esac
     _lock_bounded "${COIN_CONVERT_POLLS:-50}" || _err "busy"
-    BANKED=$(_bank_get "$CLIENT_MAC")           # read AGAIN inside the lock: two quick taps cannot spend the same coins twice
+    _bank_get "$CLIENT_MAC"; BANKED=$_BANK      # read inside the lock: two quick taps cannot spend the same coins twice
     [ "$BANKED" -gt 0 ] || _err "no_coins"
     if [ "$_CV_TO" = time ]; then _CV_RATES=$COIN_RATES; else _CV_RATES=$DATA_RATES; fi
     set -- $(_greedy "$_CV_TO" "$_CV_RATES" "$BANKED")
@@ -715,7 +766,7 @@ if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
     _cva=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _cvb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)     # a missing file prints nothing: default each to 0
     _CV_ACTIVE=$(( ${_cva:-0} + ${_cvb:-0} ))
     _unlock
-    if command -v tpl_render >/dev/null 2>&1; then
+    if type tpl_render >/dev/null 2>&1; then
         _INCOME=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
         _I_D=$(printf '%s' "$_INCOME" | awk -F'"daily":'   '{split($2,a,"[,}]"); print a[1]+0}')
         _I_M=$(printf '%s' "$_INCOME" | awk -F'"monthly":' '{split($2,a,"[,}]"); print a[1]+0}')
@@ -745,8 +796,14 @@ fi
 [ -n "$CLIENT_MAC" ] || _err "Cannot identify device"
 
 # --- Greedy time calculator: largest-denomination first ---
-_calc_time() {
-    printf '%s %s\n' "$COIN_RATES" "$1" | awk '
+# Minutes for $1 pesos into _MIN, and into PSFX, with a data rate, the data preview next to "minutes" (what the same coins would buy as data).
+# One awk for both lists (the first line is time, the second data), with the rules of _greedy. No coins yet, which is most polls, needs none.
+_preview() {
+    _MIN=0; PSFX=""; [ "$DATA_ON" = 1 ] && PSFX=',"data_bytes":0'
+    [ "$1" = 0 ] && return 0
+    _pv="$COIN_RATES $1"
+    [ "$DATA_ON" = 1 ] && _pv="$_pv$NL$DATA_RATES $1"
+    _MIN=$(awk '
     {
         amt=$NF; n=NF-1
         for(i=1;i<=n;i++){split($i,a,":");pesos[i]=a[1]+0;mins[i]=a[2]+0}
@@ -756,23 +813,32 @@ _calc_time() {
                 tm=mins[i]; mins[i]=mins[j]; mins[j]=tm
             }
         rem=amt+0; total=0
-        for(i=1;i<=n;i++) if(pesos[i]>0){
-            c=int(rem/pesos[i]); total+=c*mins[i]; rem-=c*pesos[i]
+        for(i=1;i<=n;i++){
+            b=(NR==1) ? 1 : int(mins[i]*1000000+0.5)
+            if(pesos[i]>0 && b>0){
+                c=int(rem/pesos[i]); total+=c*(NR==1 ? mins[i] : b); rem-=c*pesos[i]
+            }
         }
-        print total
-    }'
+        if(NR==1) print total; else printf "%.0f\n", total
+    }' <<EOT
+$_pv
+EOT
+)
+    [ "$DATA_ON" = 1 ] && PSFX=",\"data_bytes\":${_MIN#*"$NL"}"
+    _MIN=${_MIN%%"$NL"*}
 }
 
 case "$ACTION" in
 
 # ----------------------------------------------------------------
 start)
-    NOW=$(awk '{print int($1)}' /proc/uptime)
-    touch /tmp/coin_strikes.txt
+    read -r NOW _rx < /proc/uptime; NOW=${NOW%%.*}
+    [ -e /tmp/coin_strikes.txt ] || touch /tmp/coin_strikes.txt
 
     # --- DoS PREVENTION 3: ANTI-GRIEFING STRIKE SYSTEM ---
     if [ "${COIN_STRIKE_ENABLED:-1}" = "1" ]; then
-        STRIKE_DATA=$($BB grep "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null)
+        STRIKE_DATA=""
+        [ -s /tmp/coin_strikes.txt ] && STRIKE_DATA=$($BB grep "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null)
         if [ -n "$STRIKE_DATA" ]; then
             STRIKES=$(printf '%s' "$STRIKE_DATA" | $BB awk '{print $2}')
             LAST_STRIKE=$(printf '%s' "$STRIKE_DATA" | $BB awk '{print $3}')
@@ -796,10 +862,7 @@ start)
     # that doesn't map to a real, in-service node — otherwise a stale/removed
     # id would fall through to empty IP/PORT/PSK and fail confusingly deep
     # inside the wget calls below instead of with a clear error right here.
-    _N_IP=$(_node_field "$NODE_ID" 3)
-    _N_PORT=$(_node_field "$NODE_ID" 5)
-    _N_PSK=$(_node_field "$NODE_ID" 6)
-    _N_EN=$(_node_field "$NODE_ID" 7)
+    _node_load "$NODE_ID"
     { [ -n "$_N_IP" ] && [ "${_N_EN:-1}" = "1" ]; } || _err "Selected coin slot is unavailable"
 
     # One live coin session per client across ALL units. The lock check below
@@ -812,13 +875,13 @@ start)
         [ "$_xn" = "$NODE_ID" ] && continue
         _xlf="/tmp/coin_lock_${_xn}"
         [ -f "$_xlf" ] || continue
-        [ "$(awk '{print $3}' "$_xlf")" = "$CLIENT_MAC" ] || continue
-        _xl_sid=$(awk '{print $1}' "$_xlf")
-        [ -f "/tmp/coin_sessions/${_xl_sid}" ] || continue
-        _xl_time=$(awk '{print $2}' "$_xlf")
+        _rd "$_xlf"
+        [ "$_R3" = "$CLIENT_MAC" ] || continue
+        [ -f "/tmp/coin_sessions/${_R1}" ] || continue
+        _xl_time=$_R2
         case "$_xl_time" in ''|*[!0-9]*) continue ;; esac
         _xl_stale=$(( COIN_TIMEOUT + 15 ))
-        [ "$(awk '{print $4}' "$_xlf")" = "CANCELLING" ] && _xl_stale=10
+        [ "$_R4" = "CANCELLING" ] && _xl_stale=10
         [ $(( NOW - _xl_time )) -lt "$_xl_stale" ] || continue
         _err "You already have a coin session open on another slot. Finish or cancel it first."
     done
@@ -826,19 +889,28 @@ start)
     LOCK_FILE="/tmp/coin_lock_${NODE_ID}"
     QFILE="/tmp/coin_queue_${NODE_ID}.txt"
 
+    # Somebody else's lock, and we may wait in line: step 3 then writes the queue anew, stale entries dropped, so step 1 would be work done twice.
+    # This is the request that repeats every 3 s for each customer in the line.
+    _HAS_LOCK=0; _Q_LATER=0
+    if [ -f "$LOCK_FILE" ]; then
+        _HAS_LOCK=1; _rd "$LOCK_FILE"
+        LOCK_SID=$_R1; LOCK_TIME=$_R2; LOCK_MAC=$_R3; LOCK_STATE=$_R4
+        case "$LOCK_TIME" in ''|*[!0-9]*|0?*|??????????*) ;; *)
+            _ql_stale=$(( COIN_TIMEOUT + 15 )); [ "$LOCK_STATE" = "CANCELLING" ] && _ql_stale=10
+            if [ "$LOCK_MAC" != "$CLIENT_MAC" ] && [ $(( NOW - LOCK_TIME )) -lt "$_ql_stale" ] && [ "${COIN_QUEUE_ENABLED:-1}" != "0" ] \
+               && { [ "${COIN_REQUIRE_INTERNET:-0}" != "1" ] || [ -f "${INTERNET_UP_FILE:-/tmp/internet_up}" ]; }; then _Q_LATER=1; fi ;;
+        esac
+    fi
+
     # 1. Clean stale queue entries (>10s old)
-    if [ -f "$QFILE" ]; then
+    if [ "$_Q_LATER" = 0 ] && [ -f "$QFILE" ]; then
         $BB awk -v now="$NOW" 'now - $2 < 10 {print $0}' "$QFILE" > "${QFILE}.tmp"
         $BB mv "${QFILE}.tmp" "$QFILE"
     fi
 
     # 2. Check Lock
     LOCKED=0
-    if [ -f "$LOCK_FILE" ]; then
-        LOCK_SID=$(awk '{print $1}' "$LOCK_FILE")
-        LOCK_TIME=$(awk '{print $2}' "$LOCK_FILE")
-        LOCK_MAC=$(awk '{print $3}' "$LOCK_FILE")
-        LOCK_STATE=$(awk '{print $4}' "$LOCK_FILE")
+    if [ "$_HAS_LOCK" = 1 ]; then
         LOCK_AGE=$(( NOW - LOCK_TIME ))
 
         # A CANCELLING lock should clear itself quickly — NodeMCU normally
@@ -871,7 +943,8 @@ start)
                     RESUME_AMOUNT=0
                     RESUME_REMAINING=$COIN_TIMEOUT
                     R_VERIFIED=0
-                    R_POLL_SIG=$(_md5 "${_N_PSK}:${LOCK_SID}:poll")
+                    _md5 "${_N_PSK}:${LOCK_SID}:poll"; R_POLL_SIG=$_MD5
+                    _bank_get "$CLIENT_MAC"; BANKED=$_BANK
                     R_LIVE=$(wget -q -T 2 -O - \
                         "http://${_N_IP}:${_N_PORT}/status?sid=${LOCK_SID}&sig=${R_POLL_SIG}" \
                         2>/dev/null)
@@ -885,13 +958,13 @@ start)
                         # NodeMCU has ALREADY correctly finished be told apart
                         # from one it genuinely can't be reached for at all.
                         case "$R_LIVE" in *'"active":false'*) R_ACTIVE=0 ;; esac
-                        R_RAW_AMT=$(printf '%s' "$R_LIVE" | grep -o '"amount":[0-9]*' | grep -o '[0-9]*$')
-                        R_RAW_SIG=$(printf '%s' "$R_LIVE" | grep -o '"sig":"[^"]*"' | awk -F'"' '{print $4}')
-                        R_EXP_SIG=$(_md5 "${_N_PSK}:${LOCK_SID}:${R_RAW_AMT}:status")
+                        _reply_num "$R_LIVE" amount; R_RAW_AMT=$_RV
+                        _reply_sig "$R_LIVE"; R_RAW_SIG=$_RV
+                        _md5 "${_N_PSK}:${LOCK_SID}:${R_RAW_AMT}:status"; R_EXP_SIG=$_MD5
                         if [ -n "$R_RAW_SIG" ] && [ "$R_RAW_SIG" = "$R_EXP_SIG" ]; then
                             R_VERIFIED=1
                             RESUME_AMOUNT=${R_RAW_AMT:-0}
-                            R_RAW_REM=$(printf '%s' "$R_LIVE" | grep -o '"remaining":[0-9]*' | grep -o '[0-9]*$')
+                            _reply_num "$R_LIVE" remaining; R_RAW_REM=$_RV
                             [ -n "$R_RAW_REM" ] && RESUME_REMAINING=$R_RAW_REM
                         fi
                     fi
@@ -903,8 +976,7 @@ start)
                         # mid-session would show a lower total than the very
                         # next poll response a second later.
                         RESUME_TOTAL=$(( BANKED + RESUME_AMOUNT ))
-                        RESUME_MINUTES=$(_calc_time "$RESUME_TOTAL")
-                        _prev_sfx "$RESUME_TOTAL"
+                        _preview "$RESUME_TOTAL"; RESUME_MINUTES=$_MIN
                         _ok "{\"sid\":\"$LOCK_SID\",\"timeout\":$COIN_TIMEOUT,\"remaining\":$RESUME_REMAINING,\"amount\":$RESUME_TOTAL,\"minutes\":$RESUME_MINUTES,\"resumed\":true${PSFX}}"
                     fi
 
@@ -1024,7 +1096,7 @@ start)
     # 3. Check Queue & Determine Flow
     if [ "$LOCKED" -eq 0 ]; then
         # Check if anyone is waiting in line ahead of us
-        FIRST_MAC=$($BB head -n 1 "$QFILE" 2>/dev/null | $BB awk '{print $1}')
+        _rd "$QFILE"; FIRST_MAC=$_R1
         if [ -n "$FIRST_MAC" ] && [ "$FIRST_MAC" != "$CLIENT_MAC" ]; then
             LOCKED=1 # Someone else is first in line
         fi
@@ -1040,12 +1112,13 @@ start)
             _err "Coin slot is in use, try again later."
         fi
 
-        # Enqueue user / Refresh their spot in line
-        $BB grep -v "^$CLIENT_MAC " "$QFILE" > "${QFILE}.tmp" 2>/dev/null
-        echo "$CLIENT_MAC $NOW" >> "${QFILE}.tmp"
+        # Enqueue user / Refresh their spot in line: everybody else who is not stale, then us, at the end. The number of lines is our position.
+        _qf="$QFILE"; [ -f "$_qf" ] || _qf=/dev/null
+        POS=$($BB awk -v mac="$CLIENT_MAC " -v now="$NOW" -v out="${QFILE}.tmp" '
+            now - $2 < 10 && index($0, mac) != 1 { print > out; n++ }
+            END { print mac now > out; print n + 1 }' "$_qf")
         $BB mv "${QFILE}.tmp" "$QFILE"
-        
-        POS=$($BB awk -v mac="$CLIENT_MAC" '$1==mac {print NR}' "$QFILE")
+
         _ok "{\"queued\":true,\"position\":$POS}"
     fi
 
@@ -1061,7 +1134,8 @@ start)
         "$CLIENT_MAC" "$$" "$RANDOM" \
         | md5sum | awk '{print substr($1,1,16)}')
 
-    START_SIG=$(_md5 "${_N_PSK}:${SID}:start")
+    _md5 "${_N_PSK}:${SID}:start"; START_SIG=$_MD5
+    _bank_get "$CLIENT_MAC"; BANKED=$_BANK      # read here: coins rescued above are in it
 
     # Bind this SID to the client's MAC + creation time + last-seen heartbeat
     # + which node it belongs to. last_seen starts equal to creation time and
@@ -1103,8 +1177,8 @@ _log "[start] NodeMCU raw reply: '$RESP'"
         # money in play right now is whatever's already banked (BANKED,
         # above) — report it so the modal opens showing the customer's real
         # available balance instead of resetting to ₱0.
-        _prev_sfx "$BANKED"
-        _ok "{\"sid\":\"$SID\",\"timeout\":$COIN_TIMEOUT,\"amount\":$BANKED,\"minutes\":$(_calc_time "$BANKED")${PSFX}}"
+        _preview "$BANKED"
+        _ok "{\"sid\":\"$SID\",\"timeout\":$COIN_TIMEOUT,\"amount\":$BANKED,\"minutes\":${_MIN}${PSFX}}"
     else
         _coin_alert "NODEMCU_OFFLINE" "SID=${SID} no response from NodeMCU (node ${NODE_ID}) at ${_N_IP}:${_N_PORT}/start"
         rm -f "/tmp/coin_sessions/${SID}" "$LOCK_FILE"
@@ -1115,35 +1189,33 @@ _log "[start] NodeMCU raw reply: '$RESP'"
 # ----------------------------------------------------------------
 # ----------------------------------------------------------------
 poll)
-    SID=$(get_qs "sid")
+    get_qs "sid"; SID=$_QS
     [ -n "$SID" ] || _err "Missing sid"
-    printf '%s' "$SID" | grep -qE '^[0-9a-f]{16}$' || _err "Invalid sid"
+    _sid_ok "$SID" || _err "Invalid sid"
 
     SESSION_PATH="/tmp/coin_sessions/${SID}"
     RESULT_PATH="/tmp/coin_sessions/${SID}.result"
-    NOW=$(awk '{print int($1)}' /proc/uptime)
+    read -r NOW _rx < /proc/uptime; NOW=${NOW%%.*}
+
+    # before the test for a result: a finished session changes the bank first
+    _bank_get "$CLIENT_MAC"; BANKED=$_BANK
 
     # NodeMCU already posted the result
     if [ -f "$RESULT_PATH" ]; then
-        AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
-        MINUTES=$(awk '{print $2}' "$RESULT_PATH")
+        _rd "$RESULT_PATH"; AMOUNT=$_R1; MINUTES=$_R2
         _res_sfx "$RESULT_PATH"
         _ok "{\"status\":\"complete\",\"amount\":${AMOUNT},\"minutes\":${MINUTES}${RSFX}}"
     fi
 
     # Session file must exist and belong to this client
     [ -f "$SESSION_PATH" ] || _ok "{\"status\":\"expired\",\"amount\":0,\"minutes\":0${DZ}}"
-    SESSION_MAC=$(awk '{print $1}' "$SESSION_PATH")
+    _rd "$SESSION_PATH"; SESSION_MAC=$_R1
     [ "$SESSION_MAC" = "$CLIENT_MAC" ] || _err "Session mismatch"
 
-    CREATED_AT=$(awk '{print $2}' "$SESSION_PATH")
-    LAST_SEEN=$(awk '{print ($3==""?$2:$3)}' "$SESSION_PATH")
+    CREATED_AT=$_R2; LAST_SEEN=${_R3:-$_R2}; SESSION_NODE=${_R4:-1}
     SINCE_SEEN=$(( NOW - LAST_SEEN ))
 
-    SESSION_NODE=$(awk '{print ($4==""?1:$4)}' "$SESSION_PATH")
-    _N_IP=$(_node_field "$SESSION_NODE" 3)
-    _N_PORT=$(_node_field "$SESSION_NODE" 5)
-    _N_PSK=$(_node_field "$SESSION_NODE" 6)
+    _node_load "$SESSION_NODE"
 
     RECONNECT_GRACE=${COIN_RECONNECT_GRACE:-300}
 
@@ -1155,9 +1227,7 @@ poll)
     LOCK_FILE_FOR_NODE="/tmp/coin_lock_${SESSION_NODE}"
     CANCEL_GIVEUP=0
     if [ -f "$LOCK_FILE_FOR_NODE" ]; then
-        _LF_SID=$(awk '{print $1}' "$LOCK_FILE_FOR_NODE")
-        _LF_TIME=$(awk '{print $2}' "$LOCK_FILE_FOR_NODE")
-        _LF_STATE=$(awk '{print $4}' "$LOCK_FILE_FOR_NODE")
+        _rd "$LOCK_FILE_FOR_NODE"; _LF_SID=$_R1; _LF_TIME=$_R2; _LF_STATE=$_R4
         if [ "$_LF_SID" = "$SID" ] && [ "$_LF_STATE" = "CANCELLING" ]; then
             case "$_LF_TIME" in ''|*[!0-9]*) _LF_TIME=$NOW ;; esac
             CANCEL_SINCE=$(( NOW - _LF_TIME ))
@@ -1172,20 +1242,18 @@ poll)
     if [ "$CANCEL_GIVEUP" -eq 1 ] || [ "$SINCE_SEEN" -gt $(( COIN_TIMEOUT + 25 + RECONNECT_GRACE )) ]; then
         _log "[poll] SID=$SID TIMEOUT/CANCEL triggered: CANCEL_GIVEUP=$CANCEL_GIVEUP SINCE_SEEN=$SINCE_SEEN"
         if [ -f "$RESULT_PATH" ]; then
-            _R_AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
-            _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
+            _rd "$RESULT_PATH"; _R_AMOUNT=$_R1; _R_MINUTES=$_R2
             rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "$LOCK_FILE_FOR_NODE"
             _clear_pending "$SID"
             _res_sfx "$RESULT_PATH"
             _ok "{\"status\":\"complete\",\"amount\":${_R_AMOUNT:-0},\"minutes\":${_R_MINUTES:-0}${RSFX}}"
         fi
-        GIVEUP_AMT=$(cat "$AMT_PATH" 2>/dev/null); GIVEUP_AMT=${GIVEUP_AMT:-0}
+        _rd "$AMT_PATH"; GIVEUP_AMT=${_R1:-0}
         if [ "$GIVEUP_AMT" -gt 0 ]; then
             _lock
             if [ -f "$RESULT_PATH" ]; then
                 _unlock
-                _R_AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
-                _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
+                _rd "$RESULT_PATH"; _R_AMOUNT=$_R1; _R_MINUTES=$_R2
                 rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "$LOCK_FILE_FOR_NODE"
                 _clear_pending "$SID"
                 _res_sfx "$RESULT_PATH"
@@ -1215,17 +1283,16 @@ poll)
         # "expired" is what the frontend's 'expired' branch (still present,
         # unchanged) is built for: an accurate "your money is safe" message
         # either way, and it correctly tears down that leftover UI state.
-        _prev_sfx "$GIVEUP_AMT"
-        _ok "{\"status\":\"expired\",\"amount\":${GIVEUP_AMT},\"minutes\":$(_calc_time "$GIVEUP_AMT")${PSFX}}"
+        _preview "$GIVEUP_AMT"
+        _ok "{\"status\":\"expired\",\"amount\":${GIVEUP_AMT},\"minutes\":${_MIN}${PSFX}}"
     fi
 
     # Read cached amount BEFORE calling wget so a racing coin_result.sh
     # deleting AMT_PATH cannot wipe this to 0 mid-poll
-    LIVE_AMOUNT=$(cat "$AMT_PATH" 2>/dev/null)
-    LIVE_AMOUNT=${LIVE_AMOUNT:-0}
+    _rd "$AMT_PATH"; LIVE_AMOUNT=${_R1:-0}
 
     # Query NodeMCU for live coin count — verify its response signature
-    POLL_SIG=$(_md5 "${_N_PSK}:${SID}:poll")
+    _md5 "${_N_PSK}:${SID}:poll"; POLL_SIG=$_MD5
     LIVE=$(wget -q -T 2 -O - \
         "http://${_N_IP}:${_N_PORT}/status?sid=${SID}&sig=${POLL_SIG}" \
         2>/dev/null)
@@ -1235,9 +1302,9 @@ poll)
     LIVE_ACTIVE=1
     if [ -n "$LIVE" ]; then
         case "$LIVE" in *'"active":false'*) LIVE_ACTIVE=0 ;; esac
-        RAW_AMT=$(printf '%s' "$LIVE" | grep -o '"amount":[0-9]*' | grep -o '[0-9]*$')
-        RAW_SIG=$(printf '%s' "$LIVE" | grep -o '"sig":"[^"]*"' | awk -F'"' '{print $4}')
-        EXP_SIG=$(_md5 "${_N_PSK}:${SID}:${RAW_AMT}:status")
+        _reply_num "$LIVE" amount; RAW_AMT=$_RV
+        _reply_sig "$LIVE"; RAW_SIG=$_RV
+        _md5 "${_N_PSK}:${SID}:${RAW_AMT}:status"; EXP_SIG=$_MD5
 
         # Only trust the amount if NodeMCU signed it with the PSK
         if [ -n "$RAW_SIG" ] && [ "$RAW_SIG" = "$EXP_SIG" ]; then
@@ -1246,8 +1313,7 @@ poll)
                 # 1. Did coin_result.sh already finalize and write .result?
                 # If so, return its authoritative tally immediately!
                 if [ -f "$RESULT_PATH" ]; then
-                    _R_AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
-                    _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
+                    _rd "$RESULT_PATH"; _R_AMOUNT=$_R1; _R_MINUTES=$_R2
                     rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "/tmp/coin_lock_${SESSION_NODE}"
                     _clear_pending "$SID"
                     _res_sfx "$RESULT_PATH"
@@ -1256,12 +1322,11 @@ poll)
 
                 # 2. NodeMCU is done, but its POST hasn't arrived yet.
                 # Tolerate up to COIN_RESULT_GRACE_POLLS before falling back to rescue.
-                GONE=$(cat "$GONE_PATH" 2>/dev/null); GONE=$(( ${GONE:-0} + 1 ))
+                _rd "$GONE_PATH"; GONE=$(( ${_R1:-0} + 1 ))
                 echo "$GONE" > "$GONE_PATH" 2>/dev/null
                 _log "[poll] SID=$SID active=false grace_count=$GONE"
                 if [ "$GONE" -le "${COIN_RESULT_GRACE_POLLS:-4}" ]; then
-                    PREVIEW=$(_calc_time "$(( BANKED + LIVE_AMOUNT ))")
-                    _prev_sfx "$(( BANKED + LIVE_AMOUNT ))"
+                    _preview "$(( BANKED + LIVE_AMOUNT ))"; PREVIEW=$_MIN
                     _ok "{\"status\":\"active\",\"amount\":$(( BANKED + LIVE_AMOUNT )),\"minutes\":${PREVIEW},\"remaining\":0${PSFX}}"
                 fi
                 rm -f "$GONE_PATH" 2>/dev/null
@@ -1271,8 +1336,7 @@ poll)
                     _lock
                     if [ -f "$RESULT_PATH" ]; then
                         _unlock
-                        _R_AMOUNT=$(awk '{print $1}' "$RESULT_PATH")
-                        _R_MINUTES=$(awk '{print $2}' "$RESULT_PATH")
+                        _rd "$RESULT_PATH"; _R_AMOUNT=$_R1; _R_MINUTES=$_R2
                         rm -f "$SESSION_PATH" "$MISS_PATH" "$AMT_PATH" "$REM_PATH" "$GONE_PATH" "/tmp/coin_lock_${SESSION_NODE}"
                         _clear_pending "$SID"
                         _res_sfx "$RESULT_PATH"
@@ -1291,9 +1355,9 @@ poll)
                 # above - same reasoning applies here: LIVE_AMOUNT only ever
                 # gets _bank_add'd in this branch, never actually granted as
                 # session time, so this must stay "expired" (not "complete")
-                # with a real _calc_time() minutes value.
-                _prev_sfx "$LIVE_AMOUNT"
-                _ok "{\"status\":\"expired\",\"amount\":${LIVE_AMOUNT},\"minutes\":$(_calc_time "$LIVE_AMOUNT")${PSFX}}"
+                # with a real _preview() minutes value.
+                _preview "$LIVE_AMOUNT"
+                _ok "{\"status\":\"expired\",\"amount\":${LIVE_AMOUNT},\"minutes\":${_MIN}${PSFX}}"
             fi
 
             PREV_AMOUNT=$LIVE_AMOUNT          # what we had before this poll
@@ -1308,7 +1372,7 @@ poll)
                 > "/tmp/coin_sessions/${SID}.tmp" 2>/dev/null \
                 && mv "/tmp/coin_sessions/${SID}.tmp" "$SESSION_PATH"
 
-            RAW_REM=$(printf '%s' "$LIVE" | grep -o '"remaining":[0-9]*' | grep -o '[0-9]*$')
+            _reply_num "$LIVE" remaining; RAW_REM=$_RV
             if [ -n "$RAW_REM" ]; then
                 REMAINING=$RAW_REM
                 echo "$REMAINING" > "$REM_PATH" 2>/dev/null
@@ -1321,27 +1385,24 @@ poll)
     TOTAL_AMOUNT=$(( BANKED + LIVE_AMOUNT ))
 
     if [ "$LIVE_OK" -eq 1 ]; then
-        rm -f "$MISS_PATH"
+        [ ! -e "$MISS_PATH" ] || rm -f "$MISS_PATH"
     else
-        MISSES=$(cat "$MISS_PATH" 2>/dev/null)
-        MISSES=$(( ${MISSES:-0} + 1 ))
+        _rd "$MISS_PATH"; MISSES=$(( ${_R1:-0} + 1 ))
         echo "$MISSES" > "$MISS_PATH" 2>/dev/null
         if [ "$MISSES" -ge 4 ]; then
-            FROZEN_REM=$(cat "$REM_PATH" 2>/dev/null); FROZEN_REM=${FROZEN_REM:-$REMAINING}
-            PREVIEW=$(_calc_time "$TOTAL_AMOUNT")
-            _prev_sfx "$TOTAL_AMOUNT"
+            _rd "$REM_PATH"; FROZEN_REM=${_R1:-$REMAINING}
+            _preview "$TOTAL_AMOUNT"; PREVIEW=$_MIN
             _ok "{\"status\":\"reconnecting\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${FROZEN_REM}${PSFX}}"
         fi
     fi
 
-    PREVIEW=$(_calc_time "$TOTAL_AMOUNT")
-    _prev_sfx "$TOTAL_AMOUNT"
+    _preview "$TOTAL_AMOUNT"; PREVIEW=$_MIN
     _ok "{\"status\":\"active\",\"amount\":${TOTAL_AMOUNT},\"minutes\":${PREVIEW},\"remaining\":${REMAINING}${PSFX}}"
     ;;
 
 # ----------------------------------------------------------------
 cancel)
-    NOW=$(awk '{print int($1)}' /proc/uptime)
+    read -r NOW _rx < /proc/uptime; NOW=${NOW%%.*}
 
     # Always remove the user from every node's waiting queue first — at this
     # point (no sid parsed yet) we don't know, and don't need to know, which
@@ -1353,27 +1414,25 @@ cancel)
         $BB mv /tmp/cq.tmp "$_qf"
     done
 
-    SID=$(get_qs "sid")
+    get_qs "sid"; SID=$_QS
     if [ -z "$SID" ]; then
         # Request just wanted to leave the queue. Nothing more to cancel.
         _ok '{"ok":true,"msg":"left_queue"}'
     fi
 
-    printf '%s' "$SID" | grep -qE '^[0-9a-f]{16}$' || _err "Invalid sid"
+    _sid_ok "$SID" || _err "Invalid sid"
     SESSION_PATH="/tmp/coin_sessions/${SID}"
 
     # If session already ended (result posted or file gone), that's fine
     [ -f "$SESSION_PATH" ] || _ok '{"ok":true,"msg":"already_ended"}'
 
     # Only the client who started the session can cancel it
-    SESSION_MAC=$(awk '{print $1}' "$SESSION_PATH")
+    _rd "$SESSION_PATH"; SESSION_MAC=$_R1
     [ "$SESSION_MAC" = "$CLIENT_MAC" ] || _err "Session mismatch"
 
     # Which unit this session belongs to (see poll's SESSION_NODE comment).
-    SESSION_NODE=$(awk '{print ($4==""?1:$4)}' "$SESSION_PATH")
-    _N_IP=$(_node_field "$SESSION_NODE" 3)
-    _N_PORT=$(_node_field "$SESSION_NODE" 5)
-    _N_PSK=$(_node_field "$SESSION_NODE" 6)
+    SESSION_NODE=${_R4:-1}
+    _node_load "$SESSION_NODE"
 
     # Signed cancel request — NodeMCU verifies md5(PSK:SID:cancel) before
     # ending the session. The NodeMCU finalizes asynchronously (its own
@@ -1393,12 +1452,12 @@ cancel)
     # client to wait a beat instead of resuming.
     LOCK_FILE="/tmp/coin_lock_${SESSION_NODE}"
     if [ -f "$LOCK_FILE" ]; then
-        L_SID=$(awk '{print $1}' "$LOCK_FILE")
+        _rd "$LOCK_FILE"; L_SID=$_R1
         [ "$L_SID" = "$SID" ] && \
             printf '%s %s %s %s\n' "$SID" "$NOW" "$CLIENT_MAC" "CANCELLING" > "$LOCK_FILE"
     fi
 
-    CANCEL_SIG=$(_md5 "${_N_PSK}:${SID}:cancel")
+    _md5 "${_N_PSK}:${SID}:cancel"; CANCEL_SIG=$_MD5
     CANCEL_RESP=$(wget -q -T 5 -O - \
         "http://${_N_IP}:${_N_PORT}/cancel?sid=${SID}&sig=${CANCEL_SIG}" \
         2>/dev/null)

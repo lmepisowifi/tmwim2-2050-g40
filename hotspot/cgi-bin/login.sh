@@ -175,7 +175,7 @@ _lg_to_data() {
     _lg_data_prep
     _lg_numbers
     echo "{\"ok\":true,\"stacked\":false,\"remaining\":${N_TREM},\"total\":${N_TTOT},\"duration\":0,\"mac\":\"$CLIENT_MAC\",\"mode\":\"data\",\"data_remaining\":${N_DREM},\"data_total\":${N_DTOT}}"
-    if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_RESUMED:-}" ]; then
+    if type tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_RESUMED:-}" ]; then
         _fa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _fb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)
         N_MSG=$(tpl_render "$TPL_DATA_SESSION_RESUMED" remainingdata "$(_fmt_bytes "$N_DREM")" totaldata "$(_fmt_bytes "$N_DTOT")" \
             mac "$CLIENT_MAC" activeusrcount "$(( ${_fa:-0} + ${_fb:-0} ))")
@@ -201,7 +201,9 @@ _lg_numbers() {
     fi
 }
 
-_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
+# Only while we hold it (_LK): the exit trap runs this again, and by then the lock can belong to another request.
+_LK=0
+_unlock() { [ "$_LK" = 1 ] || return 0; _LK=0; rm -rf /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
     local i=0
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -225,6 +227,7 @@ _lock() {
         i=$((i + 1))
     done
     $BB echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    _LK=1
     trap _unlock EXIT INT TERM
 }
 _fmt_secs() {
@@ -333,12 +336,7 @@ fi
 # here, instead of a second time further down (see step 5, where it used to
 # live — CLIENT_MAC is used as-is from here on).
 CLIENT_IP="$REMOTE_ADDR"
-CLIENT_MAC=$(
-    $BB cat /proc/net/arp \
-    | $BB grep "^$CLIENT_IP " \
-    | $BB awk '{print $4}' \
-    | $BB head -1
-)
+CLIENT_MAC=$($BB awk -v ip="$CLIENT_IP " 'index($0, ip) == 1 { print $4; exit }' /proc/net/arp)
 mf_reconcile
 
 # 2. Output HTTP Headers EXACTLY ONCE
@@ -546,7 +544,7 @@ elif [ "$FREE" = "1" ]; then
     # so the admin opts in under www2 > Hotspot > Free WiFi). Also fails
     # closed if freewifi.sh didn't load, rather than granting time with no
     # cooldown tracking behind it.
-    if [ "${FREE_WIFI_ENABLED:-0}" != "1" ] || ! command -v fw_record >/dev/null 2>&1; then
+    if [ "${FREE_WIFI_ENABLED:-0}" != "1" ] || ! type fw_record >/dev/null 2>&1; then
         echo '{"ok":false,"error":"free_disabled"}'
         exit 0
     fi
@@ -792,7 +790,7 @@ if [ -n "$VOUCHER" ] && [ -z "$RESUME" ] && [ "$FREE" != "1" ]; then
         [ -n "$_VREASON" ] && _VBAL="${_VBAL},\"reason\":\"${_VREASON}\""
         _lg_dl_release
         echo "{\"ok\":true,\"stacked\":false,\"remaining\":${N_TREM},\"total\":${N_TTOT},\"duration\":0,\"mac\":\"$CLIENT_MAC\",\"type\":\"data\",\"mode\":\"${_VMODE}\",\"online\":${_VONLINE},\"data_added\":${V_BYTES},\"data_remaining\":${N_DREM},\"data_total\":${N_DTOT}${_VBAL}}"
-        if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_VOUCHER_REDEEMED:-}" ]; then
+        if type tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_VOUCHER_REDEEMED:-}" ]; then
             N_MSG=$(tpl_render "$TPL_DATA_VOUCHER_REDEEMED" voucher "$VOUCHER" addeddata "$(_fmt_bytes "$V_BYTES")" \
                 totaldata "$(_fmt_bytes "$N_DTOT")" remainingdata "$(_fmt_bytes "$N_DREM")" mac "$CLIENT_MAC")
             ( /lmepisowifi/hotspot/notify.sh "$N_MSG" "" voucher_redeemed >/dev/null 2>&1 </dev/null & )
@@ -824,11 +822,11 @@ if [ -n "$VOUCHER" ] && [ -z "$RESUME" ] && [ "$FREE" != "1" ]; then
             echo '{"ok":false,"error":"try_again"}'
             exit 0
         fi
-        if [ "${V_VMIN:-0}" -gt 0 ] && command -v rv_grant >/dev/null 2>&1; then
+        if [ "${V_VMIN:-0}" -gt 0 ] && type rv_grant >/dev/null 2>&1; then
             rv_grant "$CLIENT_MAC" "$VOUCHER_TIME" "$(( V_VMIN * 60 ))" "$NOW" frozen
         fi
         echo "{\"ok\":true,\"stacked\":${_HAD},\"remaining\":${_NR},\"total\":${_NT},\"duration\":${_NR},\"mac\":\"$CLIENT_MAC\",\"type\":\"time\",\"mode\":\"data\",\"online\":true,\"balance_only\":true}"
-        if command -v tpl_render >/dev/null 2>&1; then
+        if type tpl_render >/dev/null 2>&1; then
             N_MSG=$(tpl_render "$TPL_VOUCHER_REDEEMED" \
                 voucher "$VOUCHER" addedtime "$(_lg_dur ${VOUCHER_TIME:-0})" \
                 totaltime "$(_lg_dur ${_NT:-0})" remainingtime "$(_lg_dur ${_NR:-0})" mac "$CLIENT_MAC")
@@ -912,13 +910,13 @@ fi
 # the deadline, and stacks onto any still-valid bucket (the new window is
 # added on top of the existing deadline) exactly like a rate with a "Valid:"
 # does. Nothing to do for "no expiry" - the claim then behaves as before.
-if [ "${_FREE_GRANTED:-0}" = "1" ] && [ "${_FVAL:-0}" -gt 0 ] && command -v rv_grant >/dev/null 2>&1; then
+if [ "${_FREE_GRANTED:-0}" = "1" ] && [ "${_FVAL:-0}" -gt 0 ] && type rv_grant >/dev/null 2>&1; then
     rv_grant "$CLIENT_MAC" "$_FREE_SECS" "$(( _FVAL * 60 ))" "$NOW"
 fi
 
 # A time voucher with a validity window: its OWN seconds (VOUCHER_TIME, never the paused-stack DURATION) go into the expiring bucket. Only when a
 # window exists (D-15): a windowless voucher never called rv_grant and still does not (spec 6.4.4 path A step 4).
-if [ -n "$VOUCHER" ] && [ "${V_VMIN:-0}" -gt 0 ] && command -v rv_grant >/dev/null 2>&1; then
+if [ -n "$VOUCHER" ] && [ "${V_VMIN:-0}" -gt 0 ] && type rv_grant >/dev/null 2>&1; then
     rv_grant "$CLIENT_MAC" "$VOUCHER_TIME" "$(( V_VMIN * 60 ))" "$NOW"
 fi
 

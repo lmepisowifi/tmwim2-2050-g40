@@ -52,7 +52,7 @@ _fw_num() {
     v="${v#"${v%%[!0]*}"}"
     echo "${v:-0}"
 }
-_fw_now() { _fw_num "$(date +%s 2>/dev/null)" 0; }
+_fw_now() { _fw_num "${FW_NOW:-$(date +%s 2>/dev/null)}" 0; }      # FW_NOW: the clock, when the caller has read it already
 
 fw_clock_ok() { [ "$(_fw_now)" -ge "$FW_MIN_EPOCH" ]; }
 
@@ -81,10 +81,11 @@ fw_validity_mins() {
 #    0  = this device may claim now
 #   >0  = seconds until it may claim again
 #   -1  = already claimed and the admin set "once per device"
+# A caller that has read the device's row of FREE_CLAIM_FILE already gives it as $2 (empty = it has none).
 fw_wait() {
     local mac="$1" row last cd now el
     FW_WAIT=0
-    row=$($BB grep "^${mac} " "$FREE_CLAIM_FILE" 2>/dev/null | $BB head -1)
+    if [ $# -ge 2 ]; then row=$2; else row=$($BB grep "^${mac} " "$FREE_CLAIM_FILE" 2>/dev/null | $BB head -1); fi
     [ -n "$row" ] || return 0
     last=$(_fw_num "$(printf '%s' "$row" | $BB awk '{print $2}')" "")
     [ -n "$last" ] || return 0

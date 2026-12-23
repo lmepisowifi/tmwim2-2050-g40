@@ -134,6 +134,10 @@ _rv_rebooted() {
     [ "$1" -lt "$RV_FREEZE_UPTIME" ]
 }
 
+# Rows that the caller has read already, for the read-only rv_peek / rvd_peek of status.sh: with RV_ROWS_OF = the MAC they take these
+# (empty = no row) and do not open the files. Only for a process that reads the rows, uses them at once and ends.
+RV_ROWS_OF=""; RV_ROW_LIVE=""; RV_ROW_FROZEN=""; RVD_ROW_ACTIVE=""; RVD_ROW_FROZEN=""; RVD_ROW_DATA=""
+
 _rv_grep_row() {
     # $1=file $2=mac
     [ -f "$1" ] || return 0
@@ -176,13 +180,14 @@ rv_clear() {
 # found), then the frozen one (already static values, no decay needed).
 # Read-only; never itself judges forfeiture.
 rv_peek() {
-    local mac="$1" now_up="${2:-$(_rv_now_uptime)}" row boundary deadline remain freeze_up
+    local mac="$1" now_up="${2:-$(_rv_now_uptime)}" row boundary deadline remain freeze_up _x
     RV_REMAIN=0; RV_DEADLINE=0; RV_FREEZE_UPTIME=0; RV_BOOT=""
 
-    row=$(_rv_grep_row "$RV_LIVE_FILE" "$mac")
+    if [ -n "$mac" ] && [ "$RV_ROWS_OF" = "$mac" ]; then row=$RV_ROW_LIVE; else row=$(_rv_grep_row "$RV_LIVE_FILE" "$mac"); fi
     if [ -n "$row" ]; then
-        boundary=$($BB echo "$row" | $BB awk '{print $2}')
-        deadline=$($BB echo "$row" | $BB awk '{print $3}')
+        read -r _x boundary deadline _x <<EOT
+$row
+EOT
         case "$boundary" in ''|*[!0-9]*) boundary=0 ;; esac
         case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
         remain=$(( boundary - now_up ))
@@ -192,12 +197,11 @@ rv_peek() {
         return 0
     fi
 
-    row=$(_rv_grep_row "$RV_FROZEN_FILE" "$mac")
+    if [ -n "$mac" ] && [ "$RV_ROWS_OF" = "$mac" ]; then row=$RV_ROW_FROZEN; else row=$(_rv_grep_row "$RV_FROZEN_FILE" "$mac"); fi
     if [ -n "$row" ]; then
-        remain=$($BB echo "$row" | $BB awk '{print $2}')
-        freeze_up=$($BB echo "$row" | $BB awk '{print $3}')
-        deadline=$($BB echo "$row" | $BB awk '{print $4}')
-        RV_BOOT=$($BB echo "$row" | $BB awk '{print $5}')
+        read -r _x remain freeze_up deadline RV_BOOT _x <<EOT
+$row
+EOT
         case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
         case "$freeze_up" in ''|*[!0-9]*) freeze_up=0 ;; esac
         case "$deadline" in ''|*[!0-9]*) deadline=0 ;; esac
@@ -659,6 +663,22 @@ _rvd_int() {
 
 _rvd_min() { $BB awk -v a="$1" -v b="$2" 'BEGIN { x = a + 0; y = b + 0; printf "%.0f", (x < y) ? x : y }'; }
 
+# The same into _RVD_M without a process, for two plain numbers. Compared by length, then in two pieces of at most 9 digits:
+# the ash of BusyBox 1.22 counts in 32 bits.
+_rvd_min_v() {
+    local a b x y
+    _rvd_int "$1"; a=$_RVD_I; _rvd_int "$2"; b=$_RVD_I; _RVD_M=$a
+    if [ "${#a}" -gt 15 ] || [ "${#b}" -gt 15 ]; then _RVD_M=$(_rvd_min "$a" "$b"); return 0; fi
+    if [ "${#a}" -ne "${#b}" ]; then [ "${#a}" -lt "${#b}" ] || _RVD_M=$b; return 0; fi
+    x=$a; y=$b
+    if [ "${#a}" -gt 9 ]; then
+        x=${a%?????????}; y=${b%?????????}
+        if [ "$x" = "$y" ]; then x=${a#"$x"}; y=${b#"$y"}; fi
+    fi
+    [ "$x" -le "$y" ] || _RVD_M=$b
+    return 0
+}
+
 # This boot's id into _RVD_CUR_BOOT; _RVD_BOOT_OK is 1 only for 36 chars of [0-9a-f-].
 _rvd_boot_load() {
     _RVD_CUR_BOOT=""; _RVD_BOOT_OK=0
@@ -674,8 +694,10 @@ _rvd_active_row() { [ -f "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] && $BB gr
 _rvd_data_remain() {
     local row _m r
     row=""
-    [ -f "${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}" ] && \
+    if [ -n "$1" ] && [ "$RV_ROWS_OF" = "$1" ]; then row=$RVD_ROW_DATA
+    elif [ -f "${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}" ]; then
         row=$($BB grep "^$1 " "${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}" 2>/dev/null | $BB head -1)
+    fi
     r=0
     [ -n "$row" ] && { read -r _m r _ <<EOT
 $row
@@ -734,8 +756,11 @@ _rvd_frozen_put() {
 _rvd_load_frozen() {
     local row _m e f d b
     _RVD_EXP_RAW=0; _RVD_FREEZE=0; _RVD_DEADLINE=0; _RVD_BOOT=""
-    [ -f "$RVD_FROZEN_FILE" ] || return 0
-    row=$($BB grep "^$1 " "$RVD_FROZEN_FILE" 2>/dev/null | $BB head -1)
+    if [ -n "$1" ] && [ "$RV_ROWS_OF" = "$1" ]; then row=$RVD_ROW_FROZEN
+    else
+        [ -f "$RVD_FROZEN_FILE" ] || return 0
+        row=$($BB grep "^$1 " "$RVD_FROZEN_FILE" 2>/dev/null | $BB head -1)
+    fi
     [ -n "$row" ] || return 0
     read -r _m e f d b _ <<EOT
 $row
@@ -786,7 +811,7 @@ rvd_peek() {
     local mac="$1" now_up row _m c u d remain exp dl
     _rvd_int "$2"; now_up=$_RVD_I
     RVD_EXP=0; RVD_DEADLINE_REL=0; RVD_LIVE=0; RVD_FORFEITABLE=0
-    row=$(_rvd_active_row "$mac")
+    if [ -n "$mac" ] && [ "$RV_ROWS_OF" = "$mac" ]; then row=$RVD_ROW_ACTIVE; else row=$(_rvd_active_row "$mac"); fi
     if [ -n "$row" ]; then
         RVD_LIVE=1
         read -r _m c u d remain exp dl _ <<EOT
@@ -794,7 +819,7 @@ $row
 EOT
         case "$remain" in ''|*[!0-9]*) remain=0 ;; esac
         case "$exp" in ''|*[!0-9]*) exp=0 ;; esac
-        RVD_EXP=$(_rvd_min "$exp" "$remain")
+        _rvd_min_v "$exp" "$remain"; RVD_EXP=$_RVD_M
         if _rvd_pos "$RVD_EXP"; then
             _rvd_int "$dl"
             [ "$_RVD_I" -gt "$now_up" ] && RVD_DEADLINE_REL=$(( _RVD_I - now_up ))
@@ -806,10 +831,10 @@ EOT
     _rvd_judge "$now_up"
     case "$_RVD_VERDICT" in
         keep)
-            RVD_EXP=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")")
+            _rvd_min_v "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")"; RVD_EXP=$_RVD_M
             [ "$_RVD_DEADLINE_NEW" -gt "$now_up" ] && RVD_DEADLINE_REL=$(( _RVD_DEADLINE_NEW - now_up )) ;;
         forfeit)
-            RVD_FORFEITABLE=$(_rvd_min "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")") ;;
+            _rvd_min_v "$_RVD_EXP_RAW" "$(_rvd_data_remain "$mac")"; RVD_FORFEITABLE=$_RVD_M ;;
     esac
     return 0
 }

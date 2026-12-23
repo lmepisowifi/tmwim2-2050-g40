@@ -35,7 +35,9 @@ AUTO_PAUSED_FILE="/lmepisowifi/hotspot_data/auto_paused.txt"
 DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
 DATA_ACTIVE_FILE="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
-_unlock() { rm -f /tmp/hotspot_session.lock/pid 2>/dev/null; rmdir /tmp/hotspot_session.lock 2>/dev/null; }
+# Only while we hold it (_LK): the exit trap runs this again, and by then the lock can belong to another request.
+_LK=0
+_unlock() { [ "$_LK" = 1 ] || return 0; _LK=0; rm -rf /tmp/hotspot_session.lock 2>/dev/null; }
 _lock() {
     local i=0
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -59,6 +61,7 @@ _lock() {
         i=$((i + 1))
     done
     $BB echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    _LK=1
     trap _unlock EXIT INT TERM
 }
 _fmt_secs() {
@@ -131,12 +134,7 @@ _users_file_commit() {
 }
 
 CLIENT_IP="$REMOTE_ADDR"
-CLIENT_MAC=$(
-    $BB cat /proc/net/arp \
-    | $BB grep "^$CLIENT_IP " \
-    | $BB awk '{print $4}' \
-    | $BB head -1
-)
+CLIENT_MAC=$($BB awk -v ip="$CLIENT_IP " 'index($0, ip) == 1 { print $4; exit }' /proc/net/arp)
 # Verify/refresh this browser's fingerprint cookie and, if it was last seen
 # on a different MAC, migrate its live session/firewall rule onto the
 # current one first — so a manual Pause tap finds the right session even
@@ -176,7 +174,7 @@ if [ -z "$SESSION" ]; then
             _unlock
             # Alert (8.5 rule 8): only when something was kept, like the time path. TPL_DATA_SESSION_PAUSED comes with notify_templates.sh.
             case "$_DREM" in 0) ;; *)
-                if command -v tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_PAUSED:-}" ]; then
+                if type tpl_render >/dev/null 2>&1 && [ -n "${TPL_DATA_SESSION_PAUSED:-}" ]; then
                     _PAa=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null); _PAb=$($BB grep -c '.' "$DATA_ACTIVE_FILE" 2>/dev/null)   # a missing file prints nothing: default each to 0
                     _P_ACTIVE=$(( ${_PAa:-0} + ${_PAb:-0} ))
                     _P_MSG=$(tpl_render "$TPL_DATA_SESSION_PAUSED" \
@@ -258,7 +256,7 @@ _unlock
 # tapped Pause on the portal). Fire-and-forget; the session_paused event
 # key lets the admin mute it from the www2 UI. Skipped if nothing was
 # actually paused (no remaining time) or if templates aren't available.
-if [ "$PAUSED_OK" = "1" ] && command -v tpl_render >/dev/null 2>&1; then
+if [ "$PAUSED_OK" = "1" ] && type tpl_render >/dev/null 2>&1; then
     _P_ACTIVE=$($BB grep -c '.' "$SESSION_FILE" 2>/dev/null)
     [ -n "$_P_ACTIVE" ] || _P_ACTIVE=0
     # running data sessions count as active users too (spec 8.5 rule 8); no data session, no extra fork
