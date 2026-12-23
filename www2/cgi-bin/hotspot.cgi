@@ -2846,8 +2846,15 @@ if qs_has "action=nodemcu_edit"; then
             err_json "mac_in_use"
         fi
 
-        # NODEMCU_IP is intentionally left untouched.
-        for _kv in "NODEMCU_MAC=$NMACV" "NODEMCU_PORT=$NPORTV" "NODEMCU_1_TITLE=$NTITLE" "NODEMCU_1_ENABLED=$NENV" "COIN_PSK=$NPSKV"; do
+        # The unit keeps its address. It has none when the hotspot never started with it, or (up to 1.6.8 / 1.6.4) when a shipped entry was
+        # edited before the first start: then it gets the lowest free one. Always written, or the next start finds no address for it.
+        NIPV="${NODEMCU_IP:-$OLD_NIP}"
+        if [ -n "$NIPV" ] && [ -z "$NODEMCU_IP" ] && _nodemcu_ip_in_use "$NIPV" 1; then NIPV=""; fi
+        if [ -z "$NIPV" ]; then
+            NIPV=$(_next_free_nodemcu_ip)
+            [ -n "$NIPV" ] || err_json "pool_full"
+        fi
+        for _kv in "NODEMCU_IP=$NIPV" "NODEMCU_MAC=$NMACV" "NODEMCU_PORT=$NPORTV" "NODEMCU_1_TITLE=$NTITLE" "NODEMCU_1_ENABLED=$NENV" "COIN_PSK=$NPSKV"; do
             _k=${_kv%%=*}; _v=${_kv#*=}
             save_coin_env_var "$_k" "$_v"
             set_lmehspt_var  "$_k" "$_v"
@@ -2856,17 +2863,17 @@ if qs_has "action=nodemcu_edit"; then
 
         NEW_NMC=$(read_lmehspt_var NODEMCU_MAC)
         NEW_NEN=$(read_lmehspt_var NODEMCU_1_ENABLED)
-        if [ "$OLD_NMC" != "$NEW_NMC" ] || [ "${OLD_NEN:-1}" != "${NEW_NEN:-1}" ]; then
+        if [ "$OLD_NMC" != "$NEW_NMC" ] || [ "${OLD_NEN:-1}" != "${NEW_NEN:-1}" ] || [ "$NIPV" != "$NODEMCU_IP" ]; then
             [ -f /tmp/hotspot_dhcp.pid ] && kill -9 "$(cat /tmp/hotspot_dhcp.pid)" 2>/dev/null
             load_coin_env
             LMEHSPT_LIB_ONLY=1
             . /lmepisowifi/lmehspt.sh --lib
             rm -f /tmp/udhcpd.leases
             start_dhcp
-            ip neigh del "$OLD_NIP" dev "$HOTSPOT_BR" 2>/dev/null
-            $BB arp -d "$OLD_NIP" 2>/dev/null
+            ip neigh del "$NIPV" dev "$HOTSPOT_BR" 2>/dev/null
+            $BB arp -d "$NIPV" 2>/dev/null
             kick_sta_mac "$NEW_NMC"
-            ping -c 1 -W 1 "$OLD_NIP" >/dev/null 2>&1
+            ping -c 1 -W 1 "$NIPV" >/dev/null 2>&1
         fi
         touch /tmp/hotspot_qos_reload
         ok_json "{\"ok\":true}"

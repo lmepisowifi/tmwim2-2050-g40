@@ -744,6 +744,30 @@ EOT
 # Address at a position (after portal_geom)
 portal_ip_at() { printf '%s.%s.%s' "$PG_AB" "$(( (PG_BASE + $1) / 256 ))" "$(( (PG_BASE + $1) % 256 ))"; }
 
+# A primary coin slot with a MAC but without an address (a shipped entry that was edited before the hotspot's first start) cannot be used: the
+# portal says "Selected coin slot is unavailable". Gives it the lowest free address between the gateway and the DHCP range, and saves it.
+nodemcu_fix_ip() {
+    [ -n "$NODEMCU_MAC" ] && [ -z "$NODEMCU_IP" ] || return 0
+    local _used=" " _p _a _b _c _d _f
+    portal_geom
+    IFS=. read -r _a _b _c _d <<EOT
+$PORTAL_IP
+EOT
+    [ -f "$NODEMCU_EXTRA_FILE" ] && _used=" $($BB awk -F'|' '$3 != "" { printf "%s ", $3 }' "$NODEMCU_EXTRA_FILE")"
+    _p=$(( ${_c:-0} * 256 + ${_d:-0} - PG_BASE + 1 ))
+    while [ "$_p" -lt "${DHCP_START:-5}" ]; do
+        _a=$(portal_ip_at "$_p"); _p=$((_p + 1))
+        case "$_used" in *" $_a "*) continue ;; esac
+        NODEMCU_IP=$_a; break
+    done
+    [ -n "$NODEMCU_IP" ] || return 0
+    for _f in /lmepisowifi/globals.env /tmp/coin_config.env; do
+        [ -f "$_f" ] || continue
+        { $BB grep -v '^NODEMCU_IP=' "$_f"; printf 'NODEMCU_IP="%s"\n' "$NODEMCU_IP"; } > "$_f.tmp" 2>/dev/null && $BB mv "$_f.tmp" "$_f"
+    done
+    logger -t lmehspt "coin slot 1 had no address: it is $NODEMCU_IP now" 2>/dev/null
+}
+
 format_mac() {
     printf '%s' "$1" | tr -d ':' | tr 'A-F' 'a-f' | \
         sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/'
@@ -3737,6 +3761,7 @@ if [ "${HOTSPOT_ENABLED:-1}" != "1" ] && [ "$1" != "--force" ] && [ -z "$LMEHSPT
 fi
 
 if [ -z "$LMEHSPT_LIB_ONLY" ]; then
+nodemcu_fix_ip
 wait_for_wlan_ready
 restart_stale_bot  # R4: a bot that started before this update must not keep running the old code
 cleanup_old_hotspot
