@@ -25,19 +25,12 @@
         }
         .invalid-feedback { display: block; }
         .form-control.is-invalid { border-color: #dc3545; }
-        code { color: var(--accent-color, #fff); }
-        .pw-wrap { position: relative; }
-        .pw-eye {
-            position: absolute;
-            top: 50%;
-            right: 10px;
-            transform: translateY(-50%);
-            cursor: pointer;
-            font-size: 12px;
-            color: var(--text-secondary);
-            user-select: none;
-        }
-        .pw-eye:hover { color: var(--bs-body-color); }
+        /* two fields next to each other, also on a phone */
+        .acc { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+        .acc .form-label { font-size: 12px; margin-bottom: 3px; white-space: nowrap; }
+        .acc .invalid-feedback { font-size: 11.5px; line-height: 1.3; margin-top: 3px; }
+        .acc-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+        .acc-foot .form-check { min-height: 0; margin: 0; font-size: 13px; }
     </style>
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
 </head>
@@ -53,75 +46,42 @@
 
     <script src="/js/nav.js?v=1.0.0"></script>
 
-    <div class="container mt-5">
-        <div class="row justify-content-center">
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header">Admin Account</div>
-                    <div class="card-body">
-
-                        <p class="field-hint mb-3">
-                            Change the administrator login used to access this web interface.
-                            You must enter your current password to confirm any change.
-                        </p>
-
-                        <!-- Username -->
-                        <div class="mb-3">
+    <div class="container mt-4" style="max-width:560px;">
+        <div class="card">
+            <div class="card-header">Admin Account</div>
+            <div class="card-body">
+                <form onsubmit="applyAccount(); return false;">
+                    <div class="acc">
+                        <div>
                             <label for="suser-name" class="form-label">Username</label>
-                            <input type="text" class="form-control"
-                                   id="suser-name" maxlength="32" autocomplete="username"
-                                   placeholder="e.g. admin">
-                            <div class="field-hint">1&ndash;32 chars: letters, digits, <code>. _ -</code></div>
+                            <input type="text" class="form-control" id="suser-name" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">
                             <div class="invalid-feedback" id="suser-name-err" style="display:none"></div>
                         </div>
-
-                        <!-- New password -->
-                        <div class="mb-3">
-                            <label for="suser-passwd" class="form-label">New Password</label>
-                            <div class="pw-wrap">
-                                <input type="password" class="form-control"
-                                       id="suser-passwd" maxlength="32" autocomplete="new-password"
-                                       placeholder="Leave blank to keep current password">
-                                <span class="pw-eye" onclick="togglePw('suser-passwd')">Show</span>
-                            </div>
-                            <div class="field-hint">4&ndash;32 chars, no spaces. Leave blank to keep the current password.</div>
-                            <div class="invalid-feedback" id="suser-passwd-err" style="display:none"></div>
-                        </div>
-
-                        <!-- Confirm new password -->
-                        <div class="mb-3">
-                            <label for="suser-passwd2" class="form-label">Confirm New Password</label>
-                            <div class="pw-wrap">
-                                <input type="password" class="form-control"
-                                       id="suser-passwd2" maxlength="32" autocomplete="new-password"
-                                       placeholder="Re-enter new password">
-                                <span class="pw-eye" onclick="togglePw('suser-passwd2')">Show</span>
-                            </div>
-                            <div class="invalid-feedback" id="suser-passwd2-err" style="display:none"></div>
-                        </div>
-
-                        <hr>
-
-                        <!-- Current password (required to authorise) -->
-                        <div class="mb-3">
-                            <label for="cur-passwd" class="form-label">Current Password</label>
-                            <div class="pw-wrap">
-                                <input type="password" class="form-control"
-                                       id="cur-passwd" maxlength="32" autocomplete="current-password"
-                                       placeholder="Enter your current password">
-                                <span class="pw-eye" onclick="togglePw('cur-passwd')">Show</span>
-                            </div>
-                            <div class="field-hint">Required to confirm changes to this account.</div>
+                        <div>
+                            <label for="cur-passwd" class="form-label">Current password</label>
+                            <input type="password" class="form-control" id="cur-passwd" maxlength="32" autocomplete="current-password" placeholder="required">
                             <div class="invalid-feedback" id="cur-passwd-err" style="display:none"></div>
                         </div>
-
-                        <!-- Apply button -->
-                        <div class="d-grid mt-4">
-                            <button class="btn btn-primary" id="apply-btn" onclick="applyAccount()">Save Changes</button>
+                        <div>
+                            <label for="suser-passwd" class="form-label">New password</label>
+                            <input type="password" class="form-control" id="suser-passwd" maxlength="32" autocomplete="new-password" placeholder="empty = keep">
+                            <div class="invalid-feedback" id="suser-passwd-err" style="display:none"></div>
                         </div>
-
+                        <div>
+                            <label for="suser-passwd2" class="form-label">Repeat new password</label>
+                            <input type="password" class="form-control" id="suser-passwd2" maxlength="32" autocomplete="new-password">
+                            <div class="invalid-feedback" id="suser-passwd2-err" style="display:none"></div>
+                        </div>
                     </div>
-                </div>
+                    <div class="field-hint">Password: 4 to 32 characters, no spaces.</div>
+                    <div class="acc-foot">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="show-pw" onchange="showPasswords(this.checked)">
+                            <label class="form-check-label" for="show-pw">Show passwords</label>
+                        </div>
+                        <button type="submit" class="btn btn-primary" id="apply-btn">Save</button>
+                    </div>
+                </form>
             </div>
         </div>
     </div>
@@ -149,17 +109,8 @@
     // ---------------------------------------------------------------
     // Show / hide password
     // ---------------------------------------------------------------
-    function togglePw(id) {
-        var inp = document.getElementById(id);
-        if (!inp) return;
-        var eye = inp.parentNode.querySelector('.pw-eye');
-        if (inp.type === 'password') {
-            inp.type = 'text';
-            if (eye) eye.textContent = 'Hide';
-        } else {
-            inp.type = 'password';
-            if (eye) eye.textContent = 'Show';
-        }
+    function showPasswords(on) {
+        ['suser-passwd', 'suser-passwd2', 'cur-passwd'].forEach(function(id) { document.getElementById(id).type = on ? 'text' : 'password'; });
     }
 
     // ---------------------------------------------------------------
@@ -243,12 +194,10 @@
         setFieldError('suser-passwd', 'suser-passwd-err', passErr);
 
         var pass2Err = null;
-        if (passVal && passVal !== pass2Val) {
-            pass2Err = 'Passwords do not match';
-        }
+        if (passVal !== pass2Val && !passErr) pass2Err = 'The passwords do not match';      // also when only the second one is filled in
         setFieldError('suser-passwd2', 'suser-passwd2-err', pass2Err);
 
-        var curErr = curVal ? null : 'Current password is required';
+        var curErr = curVal ? null : 'Enter your current password';
         setFieldError('cur-passwd', 'cur-passwd-err', curErr);
 
         if (nameErr || passErr || pass2Err || curErr) return;
@@ -269,19 +218,13 @@
             return r.text().then(function(t) { return { ok: r.ok, status: r.status, text: t }; });
         })
         .then(function(res) {
-            overlaySpinner.style.display = 'none';
             if (res.ok && res.text.trim() === 'OK') {
-                overlayTxt.textContent = 'Changes Saved.';
-                setTimeout(function() {
-                    hideOverlay(function() {
-                        setFormLocked(false);
-                        // Clear password fields after a successful save
-                        document.getElementById('suser-passwd').value  = '';
-                        document.getElementById('suser-passwd2').value = '';
-                        document.getElementById('cur-passwd').value    = '';
-                        toastr['success']('Account updated. Use your new credentials next time you log in.', 'Saved');
-                    });
-                }, 1200);
+                hideOverlay(function() {
+                    setFormLocked(false);
+                    ['suser-passwd', 'suser-passwd2', 'cur-passwd'].forEach(function(id) { document.getElementById(id).value = ''; });
+                    document.getElementById('show-pw').checked = false; showPasswords(false);
+                    toastr['success']('Use the new login next time.', 'Saved');
+                });
             } else if (res.status === 403) {
                 hideOverlay(function() {
                     setFormLocked(false);

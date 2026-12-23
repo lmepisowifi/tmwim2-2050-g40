@@ -75,6 +75,7 @@
 - **Vouchers page: much shorter.** One line per voucher, one row to add one, and an empty code gives a random one. The time can be typed in minutes, hours or days. A voucher of 90 minutes was shown as "2h"; now it is "1h 30m".
 - **Over the Air: the changelog is readable,** with headings, lists and bold text. Older versions are folded.
 - **Dashboard on a computer: no more holes between the cards.** Both columns end at the same height, WAN Profile Status is a normal card in one of them, and a card no longer jumps to the other column when it gets taller.
+- **Accounts page: shorter.** The four fields are in two rows, also on a phone, with one switch to show the passwords. Enter saves. Filling in only "Repeat new password" is now an error; before, the page said "Saved" and the password stayed the old one.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
