@@ -757,6 +757,12 @@ if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
         fi
     fi
     # (the leftover pesos were written to the bank before the grant, above)
+    # A conversion is a sale: the empty sessions before it are no longer held against this customer (coin_result.sh, _strike_clear)
+    if $BB grep -q "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null; then
+        $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
+        $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
+        $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+    fi
 
     _CV_MODE=none; [ "$_CV_RD" = 1 ] && _CV_MODE=data; [ "$_CV_RT" = 1 ] && _CV_MODE=time
     [ "$_CV_RESUMED" = true ] && _CV_MODE=$_CV_TO

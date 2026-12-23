@@ -408,16 +408,44 @@ else
     CLIENT_MAC=$(awk '{print $1}' "$SESSION_PATH")
 fi
 
+# Anti-troll: a session that got no coin and gave nothing counts as a strike; coin.sh refuses a new session after COIN_STRIKE_THRESHOLD of them, for
+# COIN_COOLDOWN seconds. A coin, a grant or a conversion clears them.
+_strike_clear() {
+    $BB grep -q "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null || return 0
+    $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
+    $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
+    $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+}
+_strike_add() {
+    [ "${COIN_STRIKE_ENABLED:-1}" = "1" ] || return 0
+    STRIKES=$($BB grep "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null | $BB awk '{print $2}')
+    STRIKES=$(( ${STRIKES:-0} + 1 ))
+    $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
+    printf '%s %s %s\n' "$CLIENT_MAC" "$STRIKES" "$NOW" >> /tmp/cs.tmp
+    $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
+    $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+
+    # Notify once when suspension is first triggered (strikes exactly == threshold)
+    _ST=${COIN_STRIKE_THRESHOLD:-3}
+    _CD=${COIN_COOLDOWN:-300}
+    if [ "$STRIKES" -eq "$_ST" ]; then
+        _CD_MINS=$(( _CD / 60 ))
+        _SUSP_MSG=$(tpl_render "$TPL_ANTI_TROLL" \
+            mac "$CLIENT_MAC" strikes "$STRIKES" strikemax "$_ST" cooldownmins "$_CD_MINS")
+        ( /lmepisowifi/hotspot/notify.sh "$_SUSP_MSG" "" anti_troll >/dev/null 2>&1 </dev/null & )
+    fi
+}
+
 if [ "${AMOUNT:-0}" -eq 0 ]; then
     # A session ending with literally zero coins THIS time is only a true
-    # no-op — and only counts as an anti-troll strike — when the customer
+    # no-op when the customer
     # also has nothing sitting in the coin bank. Otherwise this is just a
     # customer cashing in a pre-existing banked balance (e.g. rescued by
     # coin.sh's RESUME_NODEMCU_OFFLINE/stale-lock paths, which bank coins
     # directly without ever routing through here) by pressing Done on a
     # fresh session they didn't feed any new coins into. Bouncing that with
-    # "0 minutes" here both denies time they already paid for and unfairly
-    # flags them as a troll. Peek at the bank now (outside _lock — this is
+    # "0 minutes" here denies time they already paid for. (Whether it is a
+    # strike is decided below, once we know what the banked coins bought.) Peek at the bank now (outside _lock — this is
     # only a branch decision; the authoritative, lock-protected read still
     # happens below where it's actually spent) and fall through to the
     # normal fold/grant logic whenever it's nonzero.
@@ -425,24 +453,7 @@ if [ "${AMOUNT:-0}" -eq 0 ]; then
     case "$_PEEK_BANKED" in ''|*[!0-9]*) _PEEK_BANKED=0 ;; esac
 
     if [ "$_PEEK_BANKED" -eq 0 ]; then
-        if [ "${COIN_STRIKE_ENABLED:-1}" = "1" ]; then
-            STRIKES=$($BB grep "^$CLIENT_MAC " /tmp/coin_strikes.txt 2>/dev/null | $BB awk '{print $2}')
-            STRIKES=$(( ${STRIKES:-0} + 1 ))
-            $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
-            printf '%s %s %s\n' "$CLIENT_MAC" "$STRIKES" "$NOW" >> /tmp/cs.tmp
-            $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
-            $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
-
-            # Notify once when suspension is first triggered (strikes exactly == threshold)
-            _ST=${COIN_STRIKE_THRESHOLD:-3}
-            _CD=${COIN_COOLDOWN:-300}
-            if [ "$STRIKES" -eq "$_ST" ]; then
-                _CD_MINS=$(( _CD / 60 ))
-                _SUSP_MSG=$(tpl_render "$TPL_ANTI_TROLL" \
-                    mac "$CLIENT_MAC" strikes "$STRIKES" strikemax "$_ST" cooldownmins "$_CD_MINS")
-                ( /lmepisowifi/hotspot/notify.sh "$_SUSP_MSG" "" anti_troll >/dev/null 2>&1 </dev/null & )
-            fi
-        fi
+        _strike_add
 
         if [ "$DATA_ON" = 1 ]; then printf '0 0 0 grant\n' > "$RESULT_PATH"; else printf '0 0\n' > "$RESULT_PATH"; fi
         rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PATH}.rem" "/tmp/coin_lock_${CALL_NODE}"
@@ -508,6 +519,11 @@ if [ "$DATA_ON" = 1 ]; then
     fi
 fi
 
+# No coin, and the banked ones bought nothing: a strike, as without banked coins. One banked peso used to be enough to open the slot again and again,
+# without end. "choose" counts too, because the portal offers the conversion without the coin slot.
+if [ "${AMOUNT:-0}" -gt 0 ]; then _strike_clear
+elif [ "${MINUTES:-0}" -eq 0 ] && [ "${DBYTES:-0}" = 0 ]; then _strike_add; fi
+
 # Whatever's left over (0 once TOTAL_FOR_TIME exactly covers whole tiers)
 # REPLACES the pre-top-up balance rather than adding to it — BANKED was
 # already folded into TOTAL_FOR_TIME above, so re-adding it here would
@@ -528,9 +544,7 @@ CONSUMED=$(( TOTAL_FOR_TIME - BANK_AFTER ))
 
 # --- Grant or extend session (3-COLUMN AWARE) ---
 if [ "${MINUTES:-0}" -gt 0 ]; then
-    $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
-    $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
-    $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+    _strike_clear
 
     SECS=$(( MINUTES * 60 ))
     EXISTING=$(grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | head -1)
@@ -642,9 +656,7 @@ _cr_lastmode_time() {
 # grant_data (datalib.sh) credits, merges the expiring bucket (rvd_grant) and, for RESUME, starts the session. RESUME unless the customer is
 # running TIME: then the purchase is balance-only and the running mode is never changed under them (A-19, D-8).
 case "$DBYTES" in 0|'') ;; *)
-    $BB grep -v "^$CLIENT_MAC " /tmp/coin_strikes.txt > /tmp/cs.tmp 2>/dev/null
-    $BB mv /tmp/cs.tmp /tmp/coin_strikes.txt
-    $BB chmod 600 /tmp/coin_strikes.txt 2>/dev/null
+    _strike_clear
     _GM=RESUME
     $BB grep -q "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null && _GM=BALANCE_ONLY
     # Hold DATA_LOCK around the grant with a BOUNDED wait (5 s). datalib's contract: a caller that holds it keeps it throughout and the rvd_* calls
