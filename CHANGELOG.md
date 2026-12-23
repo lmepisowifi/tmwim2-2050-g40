@@ -141,6 +141,7 @@
   - The SSH port cannot be set to one the router uses itself (80, 53, 8080, TR-069).
 - **Telegram and Discord:** `/reboot` can no longer restart the router again and again. Alerts are not sent twice when many are waiting, one that is refused for good is dropped, and at most 200 wait.
 - **The start file is replaced in one step**, so a power cut while you save a WAN, LAN speed or reboot time cannot leave half of it.
+- **No internet no longer stops the hotspot's main loop.** Once a minute it checked name lookup and waited for the answer: 20 seconds without internet, up to 4 minutes with the vendor's own busybox. For that time customers whose time was over stayed online, and a firewall that the vendor had reset was not repaired. The hotspot also starts sooner when the internet is down. The check runs in the background now.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

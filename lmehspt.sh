@@ -786,23 +786,21 @@ is_whitelisted() {
 }
 
 # DNS watchdog: monitors and recovers name resolution when loopback resolver fails
+# In the background and one at a time: without internet each nslookup waits 10 s (2 minutes with the vendor's busybox). The hotspot's loop called it
+# every minute and stood still for that time: nobody whose time was over was cut off, and coins were not counted. A process of its own name, so that
+# nothing takes it for a second hotspot.
 check_and_fix_dns() {
-    # Check if DNS resolution is broken
-    if ! $BB nslookup google.com >/dev/null 2>&1 && ! $BB nslookup pool.ntp.org >/dev/null 2>&1; then
-        # DNS is not resolving. Check if we already modified resolv.conf to prevent infinite writes
-        if ! $BB grep -q "1.1.1.1" /etc/resolv.conf 2>/dev/null; then
-            # Backup original resolv.conf if not already backed up
-            [ -f /etc/resolv.conf.bak ] || cp /etc/resolv.conf /etc/resolv.conf.bak 2>/dev/null
-            
-            # Rewrite resolv.conf to use reliable public DNS servers first, keeping loopback as fallback
-            cat > /etc/resolv.conf << 'EOF'
-nameserver 1.1.1.1
-nameserver 8.8.8.8
-nameserver 127.0.0.1
-nameserver ::1
-EOF
-        fi
-    fi
+    local _dcp=""; { read -r _dcp < /tmp/hotspot_dnscheck.pid; } 2>/dev/null
+    [ -n "$_dcp" ] && kill -0 "$_dcp" 2>/dev/null && return 0
+    $BB ash -c '
+        "$0" nslookup google.com >/dev/null 2>&1 || "$0" nslookup pool.ntp.org >/dev/null 2>&1 || {
+            # Not resolving. Use public DNS servers first and keep loopback as fallback, unless that was done already
+            "$0" grep -q "1.1.1.1" /etc/resolv.conf 2>/dev/null || {
+                [ -f /etc/resolv.conf.bak ] || cp /etc/resolv.conf /etc/resolv.conf.bak
+                printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 127.0.0.1\nnameserver ::1\n" > /etc/resolv.conf
+            }
+        }' "$BB" >/dev/null 2>&1 </dev/null &
+    echo $! > /tmp/hotspot_dnscheck.pid
 }
 
 
