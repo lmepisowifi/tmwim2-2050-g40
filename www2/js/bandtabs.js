@@ -45,9 +45,9 @@
         });
         function sync() {
             var v = native.get.call(sel);
-            tabs.forEach(function (b) {
+            tabs.forEach(function (b, i) {
                 var on = b.dataset.value === v;
-                b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; b.disabled = sel.disabled;
+                b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1; b.disabled = sel.disabled || sel.options[i].disabled;
             });
         }
         function choose(v) {
@@ -58,12 +58,12 @@
         // the page's code sets sel.value and sel.disabled: the tabs follow
         Object.defineProperty(sel, 'value', { configurable: true, get: function () { return native.get.call(sel); },
             set: function (v) { native.set.call(sel, v); sync(); } });
-        new MutationObserver(sync).observe(sel, { attributes: true, attributeFilter: ['disabled'] });
+        new MutationObserver(sync).observe(sel, { attributes: true, attributeFilter: ['disabled'], subtree: true });      // subtree: a single band can be disabled too
         sel.addEventListener('change', sync);
         bar.addEventListener('keydown', function (e) {
             var i = tabs.indexOf(document.activeElement), n = tabs.length;
             var to = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
-            if (to < 0 || i < 0) return;
+            if (to < 0 || i < 0 || tabs[to].disabled) return;
             e.preventDefault(); choose(tabs[to].dataset.value); tabs[to].focus();
         });
         before.parentNode.insertBefore(bar, before);

@@ -121,7 +121,7 @@
                 <option value="5">5 GHz</option>
             </select>
         </div>
-        <script src="/js/bandtabs.js?v=1.0.0"></script>
+        <script src="/js/bandtabs.js?v=1.0.1"></script>
 
         <!-- Main card: switch + push button -->
         <div class="card mb-3" id="wps-card" style="display:none;">
@@ -335,10 +335,10 @@
         }
         $('wps-card').style.display = supported ? '' : 'none';
         $('pin-card').style.display = supported ? '' : 'none';
-        $('band-bar').style.display = supported ? '' : 'none';
+        $('band-select').bandTabs.style.display = supported ? '' : 'none';   // the tabs; #band-bar with the list stays hidden (bandtabs.js)
         if (!supported) { tick(); return; }
 
-        // band dropdown: grey out a radio this firmware doesn't expose
+        // band tabs: grey out a radio this firmware doesn't expose
         var sel = $('band-select');
         for (var i = 0; i < sel.options.length; i++) {
             var bx = findBand(sel.options[i].value);
