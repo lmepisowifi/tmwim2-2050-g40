@@ -25,6 +25,9 @@
 # a unit that is off now gets it when it is back. NodeMCU firmware 1.4.1 or newer;
 # older ones refuse the new address and must be set by hand.
 # ============================================================
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 BB="busybox"
 CFG=/tmp/coin_config.env
 FLAG=/tmp/hotspot_nodemcu_portal.flag     # made by lmehspt.sh: check all units

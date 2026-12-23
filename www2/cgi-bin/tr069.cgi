@@ -60,6 +60,7 @@ fi
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_STMP"
 $BB mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 send_json() { printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n%s" "$1"; }

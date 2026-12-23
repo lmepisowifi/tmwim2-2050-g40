@@ -62,6 +62,7 @@ if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$
     # which never happens on success) is what keeps the next wrong password
     # from anyone starting from a stale count.
     lockout_reset
+    [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login notice "login from ${REMOTE_ADDR:-?}"
 
     # Generate the session ID from 256 bits of kernel randomness. It used to be
     # sha256(date + $RANDOM + username): $RANDOM is only 15 bits, and the date
@@ -100,6 +101,7 @@ if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$
     printf "Location: /index.html\r\n\r\n"
 else
     _FAIL_RES=$(lockout_register_failure)
+    [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login warning "wrong user name or password from ${REMOTE_ADDR:-?}, answer: ${_FAIL_RES%% *}"
     case "$_FAIL_RES" in
         locked*)
             _FAIL_SECS=$(printf '%s' "$_FAIL_RES" | busybox cut -d' ' -f2)

@@ -14,6 +14,9 @@
 # revertwan.sh — Revert a repurposed WAN interface back to the br0 bridge
 # Usage: revertwan.sh <interface>
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 if [ -z "$1" ]; then
     echo "Usage: $0 <interface>" >&2
     exit 1
@@ -122,3 +125,4 @@ rm -f "$DEFROUTE_FILE"
 rm -f "$GW_FILE"
 
 printf '[%s] %s restored to br0\n' "$(busybox date)" "$TARGET_IFACE"
+log_to wan notice "$TARGET_IFACE is a LAN port or WiFi again"

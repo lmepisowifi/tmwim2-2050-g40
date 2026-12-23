@@ -36,6 +36,9 @@
 # specifically need them):
 #   DNS_MODE, SPC_ENABLED, SPC_IPTYPE
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 DHCPD_BIN="/bin/udhcpd"
 DHCPD_CONF="/var/udhcpd/udhcpd.conf"
 DHCPD_LEASES="/var/udhcpd/udhcpd.leases"
@@ -54,6 +57,8 @@ DBG_LOG="/tmp/dhcp_control_debug.log"
 dbg() {
     printf '[%s] dhcp_control.sh: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
         >> "$DBG_LOG" 2>/dev/null
+    type log_to >/dev/null 2>&1 && log_to wan debug "$*"
+    return 0
 }
 
 mib_get() { mib get "$1" 2>/dev/null | busybox cut -d= -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }

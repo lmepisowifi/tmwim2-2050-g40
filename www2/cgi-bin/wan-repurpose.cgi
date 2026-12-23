@@ -77,6 +77,7 @@ fi
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_STMP"
 busybox mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ── Constants ─────────────────────────────────────────────────────────────────
 REPURPOSE_SH="/lmepisowifi/www2/sh/repurposeaswan.sh"

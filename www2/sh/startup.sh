@@ -76,6 +76,12 @@ wait_for_iface() {
 # --- END_IPACL ---
 
 # ---------------------------------------------------------------------------
+# System log: the vendor's start-up starts slogd when it is switched on. This adds the kernel's messages if they are wanted, and starts
+# slogd in case the vendor did not (System > System Log).
+# ---------------------------------------------------------------------------
+( sleep 10; sh /lmepisowifi/www2/sh/syslog_ctl.sh boot ) >/dev/null 2>&1 &
+
+# ---------------------------------------------------------------------------
 # OTA scheduled update check.
 # One-shot check ~15 min after boot (so a device isn't left waiting up to
 # 6h for the first check). The recurring every-6h check is a crond job

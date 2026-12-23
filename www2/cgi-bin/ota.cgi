@@ -33,6 +33,7 @@ LAST=$(cat "$SESSION_FILE" 2>/dev/null | busybox tr -d '\r\n'); NOW=$(date +%s)
 [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ] && { rm -f "$SESSION_FILE"; _deny; }
 # refresh session (atomic)
 _T=$(mktemp /tmp/sessions/.tmp.XXXXXX); echo "$NOW" > "$_T"; busybox mv "$_T" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 json_hdr() { printf "Content-Type: application/json\r\n\r\n"; }
 text_hdr() { printf "Content-Type: text/plain\r\n\r\n"; }

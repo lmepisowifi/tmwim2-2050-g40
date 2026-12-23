@@ -40,6 +40,7 @@ if [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ]; then
 fi
 # in one step (mv): "> file" empties it first, and a login check that read it at that moment ended the session
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX) && echo "$NOW" > "$_STMP" && busybox mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # wlanwps.cgi — WLAN > WPS page backend
 #
@@ -64,6 +65,8 @@ dbg() {
         : > "$DBG_LOG"
     fi
     printf '[%s] wlanwps.cgi: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$DBG_LOG" 2>/dev/null
+    type log_to >/dev/null 2>&1 && log_to wifi debug "$*"
+    return 0
 }
 
 WSCD=/bin/wscd

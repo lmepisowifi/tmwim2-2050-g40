@@ -441,7 +441,7 @@ _mf_fold_paused() {
     if [ "$rc" -gt 1 ]; then rm -f "${USERS_FILE}.tmp" 2>/dev/null; return 1; fi
     # the part of the paused time whose "Valid" limit has passed is gone, as with a resume
     RV_FORFEITED=0
-    command -v rv_apply_resume >/dev/null 2>&1 && rv_apply_resume "$2" "$now"
+    type rv_apply_resume >/dev/null 2>&1 && rv_apply_resume "$2" "$now"
     rem=$(( rem - ${RV_FORFEITED:-0} )); tot=$(( tot - ${RV_FORFEITED:-0} ))
     [ "$rem" -gt 0 ] || { rem=0; tot=0; }
     exp=$(( exp + rem )); stot=$(( stot + tot ))

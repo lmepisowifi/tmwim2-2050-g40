@@ -302,7 +302,7 @@ fi
 PAUSED=$($BB grep -E "^$CLIENT_MAC (paused|active) " "$USERS_FILE" 2>/dev/null | $BB head -1)
 case "$PAUSED" in
     *" active "*)
-        if [ -z "$SESSION" ] && command -v users_orphan_to_paused >/dev/null 2>&1 && users_orphan_to_paused "$CLIENT_MAC"; then
+        if [ -z "$SESSION" ] && type users_orphan_to_paused >/dev/null 2>&1 && users_orphan_to_paused "$CLIENT_MAC"; then
             PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
         else
             PAUSED=""

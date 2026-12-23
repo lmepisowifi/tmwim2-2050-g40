@@ -531,7 +531,7 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
 
     SECS=$(( MINUTES * 60 ))
     EXISTING=$(grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | head -1)
-    [ -n "$EXISTING" ] || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
+    [ -n "$EXISTING" ] || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
     PAUSED=$(grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | head -1)
     # A customer who is running DATA keeps running data: a time purchase is balance-only (A-19, D-8). Only reachable when a data session exists.
     BALANCE_ONLY=0

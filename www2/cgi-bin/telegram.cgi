@@ -46,6 +46,7 @@ fi
 _SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_SESS_TMP"
 busybox mv "$_SESS_TMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # Clamp body size once for every action below: reject non-numeric and cap
 # to 64KB so a malicious Content-Length can't force an oversized read (DoS).

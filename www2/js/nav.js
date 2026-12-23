@@ -263,6 +263,7 @@ setInterval(function () {
             { label: 'Tailscale',        href: '/tailscale.html', module: 'tailscale' },
             { label: 'TR-069',           href: '/tr069.html'         },
             { label: 'MIB Configuration', href: '/mibconfig.html'    },
+            { label: 'System Log',       href: '/syslog.html'        },
             { label: 'Reboot',           href: '/reboot.html'        },
         ]},
         { label: 'Firmware', children: [

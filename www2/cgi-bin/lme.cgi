@@ -50,6 +50,7 @@ fi
 _SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_SESS_TMP"
 busybox mv "$_SESS_TMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ---- Fork-free helpers (this CGI runs on a small MIPS CPU; every fork/exec counts) ----
 # qs_has: does the query string contain $1?  The ~35 dispatch tests below used to be
@@ -869,6 +870,25 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         fi
         printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
         printf '{"ok":true,"mode":%s,"running":%s,%s}' "$LL_MODE" "$LL_RUN" "$LL_OUT"
+        exit 0
+    fi
+
+    # --- action=syslog_get / syslog_lines: System > System Log (www2/sh/syslog_ctl.sh has the details) ---
+    if qs_has "action=syslog_get"; then
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
+        SL_V=$(for _k in SYSLOG MAXLOGLEN SYSLOG_LOG_LEVEL SYSLOG_MODE; do mib get "$_k" 2>/dev/null; done | busybox tr -d '\r ' | busybox awk -F= '
+            $2 ~ /^[0-9]+$/ { v[$1] = $2 } END { if (!("SYSLOG" in v) || !("MAXLOGLEN" in v)) exit 1
+            printf "\"on\":%s,\"size_kb\":%d,\"level\":%d,\"mode\":%d", v["SYSLOG"] == 1 ? "true" : "false", (v["MAXLOGLEN"] + 512) / 1024, v["SYSLOG_LOG_LEVEL"], v["SYSLOG_MODE"] }')
+        if [ -z "$SL_V" ] || [ ! -x /bin/slogd ]; then printf '{"ok":false,"error":"This firmware has no log daemon"}'; exit 0; fi
+        SL_OFF=""; [ -r /lmepisowifi/syslog.conf ] && read -r SL_OFF < /lmepisowifi/syslog.conf
+        SL_OFF=$(printf '%s' "$SL_OFF" | busybox tr -cd 'A-Za-z0-9_/ -')
+        SL_RUN=false; [ -e /var/run/syslogd.pid ] && read -r SL_P < /var/run/syslogd.pid && [ -d "/proc/$SL_P" ] && SL_RUN=true
+        printf '{"ok":true,%s,"running":%s,"off":"%s"}' "$SL_V" "$SL_RUN" "$SL_OFF"
+        exit 0
+    fi
+    if qs_has "action=syslog_lines"; then   # the lines as slogd wrote them, oldest first
+        printf "Status: 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\r\n"
+        cat /var/log/messages.old /var/log/messages 2>/dev/null
         exit 0
     fi
 
@@ -2023,6 +2043,49 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ -e /proc/fastbridge ] && echo 2 > /proc/fastbridge 2>/dev/null    # forget the connections that bypass the rules
         return 0
     }
+
+    # --- action=syslog_save: enabled=0|1&size_kb=16..1024&level=3..7&off=<sources that must not log> ---
+    if qs_has "action=syslog_save"; then
+        printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n"
+        SL_EN=""; SL_KB=""; SL_LV=""; SL_OFF=""
+        _ifs=$IFS; IFS='&'
+        for _f in $POST_DATA; do
+            case "$_f" in enabled=*) SL_EN=${_f#*=} ;; size_kb=*) SL_KB=${_f#*=} ;; level=*) SL_LV=${_f#*=} ;; off=*) SL_OFF=${_f#*=} ;; esac
+        done
+        IFS=$_ifs
+        case "$SL_EN" in 0|1) ;; *) printf '{"ok":false,"error":"Bad request"}'; exit 0 ;; esac
+        case "$SL_LV" in [3-7]) ;; *) printf '{"ok":false,"error":"Bad level"}'; exit 0 ;; esac
+        case "$SL_KB" in ''|*[!0-9]*|?????*|0*) SL_KB=0 ;; esac
+        if [ "$SL_KB" -lt 16 ] || [ "$SL_KB" -gt 1024 ]; then printf '{"ok":false,"error":"The size must be 16 to 1024 KB"}'; exit 0; fi
+        SL_OFF=$(busybox httpd -d "$SL_OFF" | busybox tr -cd 'A-Za-z0-9_/ -' | busybox head -c 4000)
+        SL_OLD=""; SL_OLV=""; SL_OON=""; [ -r /lmepisowifi/syslog.conf ] && { read -r SL_OLD; read -r SL_OLV; read -r SL_OON; } < /lmepisowifi/syslog.conf
+        if [ "$SL_OFF|$SL_LV|$SL_EN" != "$SL_OLD|$SL_OLV|$SL_OON" ]; then
+            { printf '%s\n' "$SL_OFF" "$SL_LV" "$SL_EN" > /lmepisowifi/syslog.conf.tmp && busybox mv /lmepisowifi/syslog.conf.tmp /lmepisowifi/syslog.conf; } 2>/dev/null \
+                || { rm -f /lmepisowifi/syslog.conf.tmp; printf '{"ok":false,"error":"The choice could not be saved (storage full?)"}'; exit 0; }
+        fi
+        SL_CH=0; SL_BAD=""
+        sl_set() {   # MIB VALUE: only when it is another one
+            [ "$(mib_val "$1")" = "$2" ] && return 0
+            mib set "$1" "$2" >/dev/null 2>&1; SL_CH=1
+            [ "$(mib_val "$1")" = "$2" ] || SL_BAD=$1
+        }
+        # the vendor's "mode": bit 0 = keep the log on the router. Bit 1, a log server set on the vendor's page, stays as it is.
+        SL_MO=$(mib_val SYSLOG_MODE); case "$SL_MO" in ''|*[!0-9]*) SL_MO=0 ;; esac
+        sl_set SYSLOG_LOG_LEVEL "$SL_LV"; sl_set SYSLOG_DISPLAY_LEVEL "$SL_LV"; sl_set MAXLOGLEN "$((SL_KB * 1024))"; sl_set SYSLOG_MODE "$((SL_MO | 1))"; sl_set SYSLOG "$SL_EN"
+        [ "$SL_CH" = 1 ] && mib commit >/dev/null 2>&1
+        if [ -n "$SL_BAD" ]; then printf '{"ok":false,"error":"%s could not be saved"}' "$SL_BAD"; exit 0; fi
+        SL_C=/lmepisowifi/www2/sh/syslog_ctl.sh; SL_RUN=false
+        [ -e /var/run/syslogd.pid ] && SL_RUN=true
+        if [ "$SL_CH" = 1 ] || [ "$SL_RUN" = false ]; then sh "$SL_C" restart >/dev/null 2>&1; else sh "$SL_C" kernel >/dev/null 2>&1; fi
+        SL_RUN=false; [ -e /var/run/syslogd.pid ] && SL_RUN=true
+        printf '{"ok":true,"running":%s}' "$SL_RUN"
+        exit 0
+    fi
+    if qs_has "action=syslog_clear"; then
+        sh /lmepisowifi/www2/sh/syslog_ctl.sh clear
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}'
+        exit 0
+    fi
 
     # --- action=lan_opts_save: igmp=0|1 and/or block=0|1 ---
     if qs_has "action=lan_opts_save"; then

@@ -42,6 +42,9 @@
 # Exits cleanly when this interface's own line is removed from that file
 # (e.g. by revertwan.sh), or when the file itself is gone.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 if [ -z "$1" ]; then
     echo "Usage: $0 <interface> [default_route]" >&2
     exit 1
@@ -110,6 +113,7 @@ rp_registry_add "$TARGET_IFACE"
 printf '%s' "$DEFAULT_ROUTE" > "$DEFROUTE_FILE"
 printf '[%s] repurposeaswan started  iface=%s  pid=%s  default_route=%s\n' \
     "$(busybox date)" "$TARGET_IFACE" "$$" "$DEFAULT_ROUTE" > "$LOG"
+log_to wan notice "$TARGET_IFACE is a WAN now"
 
 # ── Create the udhcpc handler (single-quoted heredoc — no expansion) ──────────
 busybox cat > "$SCRIPT_PATH" << 'UDHCPC_HANDLER_EOF'
@@ -617,12 +621,14 @@ while true; do
         ip link set "$TARGET_IFACE" up 2>/dev/null
         printf '[%s] Interface %s was administratively down (flags=%s) — brought back UP\n' \
             "$(busybox date)" "$TARGET_IFACE" "${_FL:-unreadable}" >> "$LOG"
+        log_to wan warning "$TARGET_IFACE was down, switched on again"
     fi
 
     # ── 3. udhcpc liveness check ──────────────────────────────────────────────
     if ! _udhcpc_alive; then
         printf '[%s] udhcpc died — restarting\n' \
             "$(busybox date)" >> "$LOG"
+        log_to wan warning "$TARGET_IFACE: the DHCP client had stopped, started again"
         _start_udhcpc
         _kicked_this_tick=1
     fi
@@ -648,6 +654,7 @@ while true; do
                     ip route add default via "$_GW" dev "$TARGET_IFACE" 2>/dev/null
                     printf '[%s] RESTORED default route via %s dev %s\n' \
                         "$(busybox date)" "$_GW" "$TARGET_IFACE" >> "$LOG"
+                    log_to wan warning "$TARGET_IFACE: default route was gone, set again via $_GW"
                     ;;
             esac
             if _fix_nat; then

@@ -40,6 +40,7 @@ if [ $((NOW - LAST)) -gt $SESSION_TIMEOUT ]; then
 fi
 # in one step (mv): "> file" empties it first, and a login check that read it at that moment ended the session
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX) && echo "$NOW" > "$_STMP" && busybox mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ==========================================
 # Parse /proc/<iface>/sta_info -> JSON object list

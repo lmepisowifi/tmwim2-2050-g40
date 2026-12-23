@@ -23,6 +23,9 @@
 # the library is missing (no hotspot module, or an older one) or no data session is running. www2/sh/reboot_sched.sh keeps its own
 # copy of this logic (data_flush_before_reboot), accepted earlier.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 [ -f /lmepisowifi/hotspot/datalib.sh ] || exit 0
 [ -s "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" ] || exit 0
 (

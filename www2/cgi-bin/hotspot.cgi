@@ -44,6 +44,7 @@ fi
 _SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_SESS_TMP"
 busybox mv "$_SESS_TMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # Clamp body size once for every action below: reject non-numeric and cap
 # to 64KB so a malicious Content-Length can't force an oversized read (DoS).
@@ -1584,7 +1585,7 @@ if qs_has "action=add_time"; then
     DATA_RUN=0; _AT_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
     _lock
-    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
+    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     [ -f "$_AT_DAF" ] && $BB grep -q "^$MAC " "$_AT_DAF" 2>/dev/null && DATA_RUN=1
     # Active session -> update RAM and Flash
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
@@ -1704,7 +1705,7 @@ if qs_has "action=create_session"; then
         _unlock; err_json "session_exists"
     fi
     if [ "$SES_MODE" = "time" ]; then
-        $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
+        $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
         if [ -f "$USERS_FILE" ] && $BB grep -q "^$MAC paused " "$USERS_FILE"; then
             _unlock; err_json "session_exists"
         fi
@@ -1868,7 +1869,7 @@ if qs_has "action=remove_time"; then
     FOUND=0
 
     _lock
-    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
+    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     # Active session — update RAM session file
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
         $BB awk -v m="$MAC" -v deduct="$SUB" -v up="$UPTIME" -v minr="$MIN_REM" '

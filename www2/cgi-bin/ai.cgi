@@ -84,6 +84,7 @@ fi
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_STMP"
 $BB mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 json_out() {

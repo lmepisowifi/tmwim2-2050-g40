@@ -408,7 +408,7 @@ fi
 # --- Proceed with Core Logic ---
 _lock
 EXISTING=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
-[ -n "$EXISTING" ] || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
+[ -n "$EXISTING" ] || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
 PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
 _lg_data_prep
 
@@ -928,7 +928,7 @@ if [ "$NEED_FW_RULES" = "true" ]; then
     # A whitelisted device has the whitelist's own copy. The session needs one more, or its end takes the whitelist's; with an old
     # session row (EXISTING) that extra copy is there already.
     _wl=0
-    [ -z "$EXISTING" ] && command -v data_is_whitelisted >/dev/null 2>&1 && data_is_whitelisted "$CLIENT_MAC" && _wl=1
+    [ -z "$EXISTING" ] && type data_is_whitelisted >/dev/null 2>&1 && data_is_whitelisted "$CLIENT_MAC" && _wl=1
     { [ "$_wl" = 0 ] && iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null; } || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
     { [ "$_wl" = 0 ] && iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null; } || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
 fi

@@ -37,6 +37,9 @@
 # sed, awk, grep, mv, cp, rm, mkdir.
 # ============================================================
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 ROOT="/lmepisowifi"
 ENV_FILE="$ROOT/ota.env"
 VERSION_FILE="$ROOT/VERSION"
@@ -129,7 +132,7 @@ OTA_NODEMCU="1"                    # 1 = also push firmware to the coin-slot Nod
 [ -f "$OTA_CACERT" ] || OTA_CACERT="$ROOT/www2/sh/cacert.pem"
 
 # ---- helpers ---------------------------------------------------------------
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG"; }
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG"; log_to update notice "$*"; }
 set_status() { printf '%s' "$1" > "$STATUS_FILE"; }
 now_ver() { [ -f "$VERSION_FILE" ] && tr -d ' \t\r\n' < "$VERSION_FILE" || echo "0.0.0"; }
 

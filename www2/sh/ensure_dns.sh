@@ -31,13 +31,16 @@
 #
 # Test hooks: ENSURE_DNS_RESOLV, ENSURE_DNS_BB, ENSURE_DNS_NSLOOKUP, ENSURE_DNS_LOG.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 RESOLV="${ENSURE_DNS_RESOLV:-/etc/resolv.conf}"
 BB="${ENSURE_DNS_BB:-busybox}"
 NSL="${ENSURE_DNS_NSLOOKUP:-$BB nslookup}"
 LOG="${ENSURE_DNS_LOG:-/tmp/ensure_dns.log}"
 HOST="${1:-github.com}"
 
-say() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; }
+say() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; log_to wan info "$*"; }
 
 case "$HOST" in ""|*[!A-Za-z0-9.-]*) exit 1 ;; esac
 

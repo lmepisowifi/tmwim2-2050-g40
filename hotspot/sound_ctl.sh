@@ -37,6 +37,9 @@
 # Test hooks: SOUND_CTL_ROOT, SOUND_CTL_BB, SOUND_CTL_TMP, SOUND_CTL_LOG.
 # ============================================================
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 ROOT="${SOUND_CTL_ROOT:-/lmepisowifi}"
 BB="${SOUND_CTL_BB:-busybox}"
 WORK="${SOUND_CTL_TMP:-/tmp/sound_lib}"
@@ -62,7 +65,7 @@ CATALOG_TTL=600          # seconds a downloaded sounds.txt is reused before refe
 MAX_BYTES=8388608        # refuse a single sound larger than 8 MB
 FREE_FLOOR=3145728       # keep >= 3 MB free on /lmepisowifi (same floor as portal uploads)
 
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; }
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; log_to sounds notice "$*"; }
 json_err() { printf '{"ok":false,"error":"%s"}\n' "$1"; }
 
 # ── Where the library lives ─────────────────────────────────────────────────

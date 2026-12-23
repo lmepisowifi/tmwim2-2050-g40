@@ -40,6 +40,7 @@ fi
 _SESS_TMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_SESS_TMP"
 busybox mv "$_SESS_TMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 case "${CONTENT_LENGTH:-0}" in *[!0-9]*|"") CONTENT_LENGTH=0 ;; esac
 [ "$CONTENT_LENGTH" -gt 4096 ] && CONTENT_LENGTH=4096

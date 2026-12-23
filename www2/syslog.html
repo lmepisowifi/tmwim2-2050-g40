@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        .field-hint { font-size:11.5px; color:var(--text-secondary); margin-top:3px; }
+        /* style.css gives .card-header a fixed height and .form-select its height and padding with !important, hence the !important here */
+        .sess-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; height:auto !important; min-height:38px; padding:3px 14px 2px !important; }
+        .sess-title { display:flex; align-items:center; gap:8px; flex:1 1 auto; min-width:0; }
+        .sess-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .sess-round {
+            position:relative; flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--border-color); background:transparent;
+            color:var(--text-primary); display:inline-flex; align-items:center; justify-content:center; cursor:pointer;
+        }
+        .sess-round::after { content:""; position:absolute; top:-7px; right:-7px; bottom:-7px; left:-7px; }   /* 32 px to look at, 44 px to tap */
+        .sess-round:hover { background:var(--bg-surface-hover); }
+        .sess-head select { height:32px !important; min-height:0; width:auto; max-width:42vw; flex:none; padding:0 30px 0 10px !important; text-overflow:ellipsis; font-size:13px; }
+        .log-bar { display:flex; gap:8px; padding:8px 10px; border-bottom:1px solid var(--border-color); }
+        .log-bar .form-control { flex:1 1 auto; min-width:0; }
+        .log-row { padding:6px 12px; border-bottom:1px solid var(--border-color); font-size:13px; line-height:1.45; overflow-wrap:anywhere; }
+        .log-row:last-child { border-bottom:none; }
+        .log-meta { font-size:11.5px; color:var(--text-secondary); }
+        .log-row.warn .log-text { color:var(--lme-warn, #ffb74d); }
+        .log-row.err .log-text { color:var(--lme-danger, #e57373); }
+        #more { width:100%; border:0; border-top:1px solid var(--border-color); background:transparent; color:var(--text-secondary); padding:10px; font-size:13px; }
+        .set-line { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+        .set-two { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; margin-top:12px; }
+        .src-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:12px 0 4px; font-size:12px; font-weight:700; color:var(--text-secondary); }
+        .src-head button { border:0; background:transparent; color:var(--lme-info, #7fa3ec); font-size:12px; padding:4px 0; }
+        .src-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(135px, 1fr)); gap:2px 10px; }
+        .src-grid label { display:flex; align-items:center; gap:7px; font-size:13px; min-height:30px; cursor:pointer; min-width:0; }
+        .src-grid input { flex:none; width:16px; height:16px; margin:0; }
+        summary { cursor:pointer; font-size:13px; font-weight:600; padding:4px 0; }
+        [hidden] { display:none !important; }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div id="overlay"><div id="overlay-blur"></div><div id="overlay-msg"><div id="overlay-spinner"></div><span id="overlay-text"></span></div></div>
+
+<div class="container mt-4" style="max-width:960px;">
+
+    <div class="card">
+        <div class="card-header sess-head">
+            <div class="sess-title">
+                <span class="sess-title-text">Log<span id="count"></span></span>
+                <button type="button" class="sess-round" onclick="loadLines(true)" aria-label="Refresh" title="Refresh">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 1.8v2.9h-2.9"/></svg>
+                </button>
+            </div>
+            <select id="src" class="form-select form-select-sm" aria-label="Source" onchange="draw(true)"><option value="">All sources</option></select>
+        </div>
+        <div class="log-bar">
+            <input type="search" id="search" class="form-control form-control-sm" placeholder="Search..." aria-label="Search the log" autocomplete="off" oninput="draw(true)">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="dl" onclick="download()">Download</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" id="clr" onclick="clearLog()">Clear</button>
+        </div>
+        <div class="card-body p-0">
+            <div class="empty-state" id="empty">Loading…</div>
+            <div id="list"></div>
+            <button type="button" id="more" onclick="_show += 200; draw()" hidden>Show older lines</button>
+        </div>
+    </div>
+
+    <div class="card mt-3" id="set" hidden>
+        <div class="card-header">Settings</div>
+        <div class="card-body">
+            <div class="set-line">
+                <label for="on" class="fw-semibold" style="font-size:14px;cursor:pointer;">Keep a system log</label>
+                <div class="form-check form-switch mb-0"><input class="form-check-input" type="checkbox" role="switch" id="on"></div>
+            </div>
+            <div class="set-two">
+                <div>
+                    <label class="form-label" for="kb">Maximum size (KB)</label>
+                    <input type="number" id="kb" class="form-control" min="16" max="1024" step="1" inputmode="numeric">
+                </div>
+                <div>
+                    <label class="form-label" for="level">What to keep</label>
+                    <select id="level" class="form-select">
+                        <option value="4">Only problems</option>
+                        <option value="5">Normal</option>
+                        <option value="6">More details</option>
+                        <option value="7">Everything</option>
+                    </select>
+                </div>
+            </div>
+            <div class="field-hint">16 to 1024 KB. A full log is kept as the older half and a new one begins, so it can take twice this size of memory. It is emptied when the router loses power.</div>
+            <details class="mt-2" id="choose">
+                <summary>Choose what is logged <span class="field-hint" id="chosen" style="font-weight:400;"></span></summary>
+                <div class="field-hint">A page logs every change made on it: what, when, and from which address. Never what was typed.</div>
+                <div id="groups"></div>
+            </details>
+            <div class="d-grid mt-3"><button type="button" class="btn btn-primary" id="save" onclick="save()">Save</button></div>
+        </div>
+    </div>
+
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+var $id = function(i){ return document.getElementById(i); }, _ovTimer;
+function showOverlay(m){ $id('overlay-text').textContent = m; $id('overlay').classList.add('visible'); clearTimeout(_ovTimer); _ovTimer = setTimeout(hideOverlay, 60000); }
+function hideOverlay(){ clearTimeout(_ovTimer); $id('overlay').classList.remove('visible'); }
+function api(action, body){
+    return fetch('/cgi-bin/lme.cgi?action=' + action, body === undefined ? { cache:'no-store' } :
+        { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:body })
+        .then(function(r){ return r.json(); }).catch(function(){ return { ok:false, error:'no answer from the router' }; });
+}
+
+// ── What can log ─────────────────────────────────────────────────────────────
+// The scripts of www2/sh/syslog.sh. The pages are read from the menu, so a new page or an installed module is in the list by itself.
+var SCRIPTS = [['login', 'Login and logout'], ['hotspot', 'Hotspot events', 1], ['nodemcu', 'NodeMCU address', 1], ['sounds', 'Portal sounds', 1], ['telegram', 'Telegram bot'],
+    ['update', 'Software update'], ['modules', 'Modules'], ['quicksetup', 'Quick Setup'], ['wan', 'WAN and DHCP'], ['wifi', 'WiFi details'], ['reboot', 'Scheduled reboot'], ['tailscale', 'Tailscale', 2], ['kernel', 'Kernel']];
+var READ_ONLY = { index:1, arp:1, 'lan-leases':1, terminal:1 };     // nothing is changed there
+var _names = {}, _off = '', _known = {};
+function menuPages(){
+    var g = [], seen = {};
+    document.querySelectorAll('.navbar a[href$=".html"]').forEach(function(a){
+        var p = a.getAttribute('href').replace(/^.*\//, '').replace('.html', ''), up = a.closest('.dropdown'), t = up ? up.querySelector('.dropdown-toggle').textContent.trim() : 'Other';
+        if (seen[p] || READ_ONLY[p] || !p) return;
+        seen[p] = 1;
+        var h = g.filter(function(x){ return x.name === t; })[0];
+        if (!h) { h = { name:t, items:[] }; g.push(h); }
+        h.items.push(['page/' + p, a.textContent.trim()]);
+    });
+    return g;
+}
+function buildGroups(){
+    var pages = menuPages(), hs = pages.some(function(g){ return g.name === 'Hotspot'; }), ts = pages.some(function(g){ return g.items.some(function(i){ return i[0] === 'page/tailscale'; }); }), box = $id('groups'), off = {};
+    if (!pages.length) return false;
+    _off.split(' ').forEach(function(k){ if (k) off[k] = 1; });
+    var groups = [{ name:'Scripts', items:SCRIPTS.filter(function(s){ return !s[2] || (s[2] === 1 ? hs : ts); }) }].concat(pages.map(function(g){ return { name:g.name === 'Other' ? 'Other pages' : g.name + ' pages', items:g.items }; }));
+    box.textContent = ''; _known = {};
+    groups.forEach(function(g){
+        var h = document.createElement('div'), d = document.createElement('div'), b = document.createElement('button');
+        h.className = 'src-head'; h.appendChild(document.createElement('span')).textContent = g.name;
+        b.type = 'button'; b.textContent = 'All / none'; b.setAttribute('aria-label', g.name + ': all or none');
+        b.onclick = function(){ var c = d.querySelectorAll('input'), some = Array.prototype.some.call(c, function(x){ return !x.checked; }); c.forEach(function(x){ x.checked = some; }); countChosen(); };
+        h.appendChild(b); d.className = 'src-grid';
+        g.items.forEach(function(it){
+            var l = document.createElement('label'), c = document.createElement('input');
+            c.type = 'checkbox'; c.value = it[0]; c.checked = !off[it[0]]; c.onchange = countChosen; _known[it[0]] = 1;
+            _names[it[0]] = it[0].indexOf('page/') ? it[1] : g.name.replace(/ pages$/, '') === 'Other' ? it[1] : g.name.replace(/ pages$/, '') + ' › ' + it[1];
+            l.appendChild(c); l.appendChild(document.createElement('span')).textContent = it[1]; d.appendChild(l);
+        });
+        box.appendChild(h); box.appendChild(d);
+    });
+    countChosen();
+    return true;
+}
+function countChosen(){
+    var c = $id('groups').querySelectorAll('input'), n = $id('groups').querySelectorAll('input:checked').length;
+    $id('chosen').textContent = n === c.length ? '(everything)' : '(' + n + ' of ' + c.length + ')';
+}
+
+// ── The log ──────────────────────────────────────────────────────────────────
+var _st = null, _lines = [], _raw = '', _show = 200;
+// the names that older parts of the scripts use, as in www2/sh/syslog.sh
+var ALIAS = { lmehspt:'hotspot', datalib:'hotspot', datameter:'hotspot', autoswitch:'hotspot', macfix:'hotspot', lastmode:'hotspot', ratevalidity:'hotspot', coin_result:'hotspot', voucher:'hotspot',
+    nodemcu_portal:'nodemcu', telegram_bot:'telegram', module_ctl:'modules', reboot_sched:'reboot', data_flush_reboot:'reboot' };
+function nameOf(k){ return _names[k] || (k.indexOf('page/') ? k : k.slice(5)); }
+// slogd: "13|Dec 23 11:48:01|user.notice|page/hotspot-rates: config_set from 192.168.1.5"
+function parse(t){
+    var out = [];
+    t.split('\n').forEach(function(l){
+        var m = /^(\d+)\|([^|]*)\|[^|]*\|([\s\S]*)$/.exec(l), x, s;
+        if (!m) return;
+        x = m[3]; s = /^([\w./-]{1,48})(?:\[\d+\])?: /.exec(x);
+        out.push({ p:m[1] & 7, t:m[2], s:s ? ALIAS[s[1]] || s[1] : 'system', x:s ? x.slice(s[0].length) : x });
+    });
+    return out.reverse();
+}
+function draw(first){
+    if (first) _show = 200;
+    var q = $id('search').value.trim().toLowerCase(), src = $id('src').value, box = $id('list'), n = 0, f = document.createDocumentFragment();
+    _lines.forEach(function(l){
+        if (src && l.s !== src || q && (l.t + ' ' + nameOf(l.s) + ' ' + l.x).toLowerCase().indexOf(q) < 0) return;
+        if (++n > _show) return;
+        var r = document.createElement('div'), m = r.appendChild(document.createElement('div')), x = r.appendChild(document.createElement('div'));
+        r.className = 'log-row' + (l.p <= 3 ? ' err' : l.p === 4 ? ' warn' : ''); m.className = 'log-meta'; x.className = 'log-text';
+        m.textContent = l.t + ' · ' + nameOf(l.s); x.textContent = l.x; f.appendChild(r);
+    });
+    box.textContent = ''; box.appendChild(f);
+    $id('more').hidden = n <= _show;
+    $id('count').textContent = _lines.length ? ' (' + (n === _lines.length ? n : n + '/' + _lines.length) + ')' : '';
+    $id('empty').hidden = n > 0;
+    $id('empty').textContent = _lines.length ? 'No line matches' : !_st ? 'Loading…' : !_st.ok ? _st.error : !_st.on ? 'The log is off. Switch it on under Settings.' : !_st.running ? 'The log daemon is not running. Press Save to start it.' : 'Nothing logged yet';
+    $id('dl').disabled = $id('clr').disabled = !_lines.length;
+}
+function loadLines(manual){
+    return fetch('/cgi-bin/lme.cgi?action=syslog_lines', { cache:'no-store' }).then(function(r){ if (!r.ok) throw 0; return r.text(); }).then(function(t){
+        _raw = t; _lines = parse(t);
+        var sel = $id('src'), v = sel.value, k = {};
+        _lines.forEach(function(l){ k[l.s] = 1; }); if (v) k[v] = 1;
+        k = Object.keys(k).sort(function(a, b){ return nameOf(a).localeCompare(nameOf(b)); });
+        sel.length = 1; k.forEach(function(s){ sel.add(new Option(nameOf(s), s)); }); sel.value = v;
+        draw(!manual);
+    }).catch(function(){ if (manual) toastr.error('Failed to load the log'); });
+}
+function download(){
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([_raw], { type:'text/plain' })); a.download = 'system-log.txt';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+}
+async function clearLog(){
+    if (!(await lmeConfirm('Delete all lines of the system log?', { title:'Clear the log', okText:'Clear' }))) return;
+    var d = await api('syslog_clear', '');
+    if (d.ok) toastr.success('Log cleared'); else toastr.error('Failed: ' + d.error);
+    loadLines();
+}
+
+// ── Settings ─────────────────────────────────────────────────────────────────
+function loadState(){
+    return api('syslog_get').then(function(d){
+        _st = d; $id('set').hidden = !d.ok;
+        if (!d.ok) return draw();
+        $id('on').checked = d.on; $id('kb').value = Math.min(1024, Math.max(16, d.size_kb));
+        // the vendor's own levels 0 to 3 (or never set) are "Normal" here as long as the log has not been switched on
+        $id('level').value = d.on ? Math.max(4, d.level) : d.level < 4 ? 5 : d.level; _off = d.off;
+        if (!buildGroups()) { var t = 0, w = setInterval(function(){ if (buildGroups() || ++t > 40) { clearInterval(w); draw(); } }, 250); }
+    });
+}
+function save(){
+    var kb = $id('kb').value.trim(), off = [];
+    if (!/^\d{2,4}$/.test(kb) || +kb < 16 || +kb > 1024) { toastr.error('The size must be 16 to 1024 KB'); $id('kb').focus(); return; }
+    // left out earlier but not in the list now (a module that is not installed): keep it left out
+    _off.split(' ').forEach(function(k){ if (k && !_known[k]) off.push(k); });
+    $id('groups').querySelectorAll('input:not(:checked)').forEach(function(c){ off.push(c.value); });
+    $id('save').disabled = true; showOverlay('Saving…');
+    api('syslog_save', 'enabled=' + ($id('on').checked ? 1 : 0) + '&size_kb=' + (+kb) + '&level=' + $id('level').value + '&off=' + encodeURIComponent(off.join(' '))).then(function(d){
+        $id('save').disabled = false; hideOverlay();
+        if (!d.ok) toastr.error('Save failed: ' + (d.error || ''));
+        else if ($id('on').checked && !d.running) toastr.warning('Saved, but the log daemon did not start');
+        else toastr.success($id('on').checked ? 'Saved. The log is on.' : 'Saved. The log is off.');
+        return loadState().then(function(){ return loadLines(); });
+    });
+}
+loadState().then(function(){ return loadLines(); });
+</script>
+</body>
+</html>

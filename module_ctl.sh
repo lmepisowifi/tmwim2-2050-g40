@@ -40,6 +40,9 @@
 # keeps everything under /config/ (state + config).
 # ============================================================
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 ROOT="/lmepisowifi"
 BB="busybox"
 MODDIR="$ROOT/modules"
@@ -64,7 +67,7 @@ MOD_AUTO_UPDATE="1"            # default on; ota.env may set "0" to disable
 [ -f "$OTA_CACERT" ] || OTA_CACERT="$ROOT/www2/sh/cacert.pem"
 
 mkdir -p "$MODDIR" 2>/dev/null
-log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; }
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; log_to modules notice "$*"; }
 json_esc() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 # ── Per-module definitions ──────────────────────────────────────────────────

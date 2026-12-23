@@ -29,6 +29,9 @@
 #   Written on start so lme.cgi can kill the old instance before
 #   launching a new one.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 SCHED_FILE=/lmepisowifi/reboot_sched.conf
 PID_FILE=/tmp/reboot_sched.pid
 LOCK_FILE=/tmp/reboot_sched_fired   # prevents double-fire within same minute

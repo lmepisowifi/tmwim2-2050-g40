@@ -41,6 +41,9 @@
 # Test hooks: QS_JOB, QS_STATE, QS_NOTES, QS_LOG, QS_LOCK, QS_CFG, QS_BB,
 # QS_WANAPPLY, QS_WLANAPPLY, QS_DHCP_CONTROL, QS_BR0STATIC, QS_STATIC_ENV.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 JOB="${QS_JOB:-/tmp/quicksetup.job}"
 STATE="${QS_STATE:-/tmp/quicksetup.state}"
 NOTES="${QS_NOTES:-/tmp/quicksetup.notes}"
@@ -72,7 +75,7 @@ WAN_REPLACED=0
 WAN_TRIAL=0
 
 # ── plumbing ──────────────────────────────────────────────────────────────────
-log() { printf '[%s] %s\n' "$(date +%T)" "$*" >> "$LOG" 2>/dev/null; }
+log() { printf '[%s] %s\n' "$(date +%T)" "$*" >> "$LOG" 2>/dev/null; log_to quicksetup notice "$*"; }
 
 # jg KEY — value from the job file (first match; may contain '=')
 jg() {

@@ -12,6 +12,9 @@
 # ---------------------------------------------------------------------------
 
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 export GOMIPS=softfloat
 export GOGC=20
 export GOMEMLIMIT=1MiB

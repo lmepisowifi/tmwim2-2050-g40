@@ -34,13 +34,16 @@
 #
 # Test hooks: BR0S_ENV, BR0S_RESOLV, BR0S_BB, BR0S_LOG.
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 ENV_FILE="${BR0S_ENV:-/lmepisowifi/www2/data/br0_static.env}"
 RESOLV="${BR0S_RESOLV:-/etc/resolv.conf}"
 BB="${BR0S_BB:-busybox}"
 LOG="${BR0S_LOG:-/tmp/br0static.log}"
 LAN_IF=br0
 
-say() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; }
+say() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*" >> "$LOG" 2>/dev/null; log_to wan info "$*"; }
 
 is_ipv4() {
     [ -n "$1" ] || return 1

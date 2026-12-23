@@ -79,6 +79,9 @@
 # through GNU wget (see $WGET / $TLS_OPT below).
 # ============================================================
 
+# System > System Log (does nothing while the log is off)
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh || { log_to() { :; }; log_on() { return 1; }; }
+
 BB="busybox"
 bb() { if [ -n "$BB" ]; then "$BB" "$@"; else "$@"; fi; }
 
@@ -819,7 +822,7 @@ cmd_add_time() {
     UPTIME=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null); [ -n "$UPTIME" ] || UPTIME=0
 
     _hs_lock
-    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
+    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     if [ -f "$SESSION_DATA" ] && bb grep -q "^$MAC " "$SESSION_DATA"; then
         bb awk -v m="$MAC" -v add="$ADD" -v up="$UPTIME" '
             $1==m {
@@ -923,7 +926,7 @@ cmd_remove_time() {
     UPTIME=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null); [ -n "$UPTIME" ] || UPTIME=0
 
     _hs_lock
-    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
+    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     if [ -f "$SESSION_DATA" ] && bb grep -q "^$MAC " "$SESSION_DATA"; then
         bb awk -v m="$MAC" -v deduct="$SUB" -v up="$UPTIME" -v minr="$MIN_REM" '
             $1==m {
@@ -1180,6 +1183,7 @@ EOF
                         [ -n "$CMD_NAME" ] && HANDLER=$(lookup_handler "$CMD_NAME")
 
                         if [ -n "$HANDLER" ] && cmd_is_enabled "$CMD_NAME"; then
+                            log_to telegram notice "command /$CMD_NAME from $USER_ID"
                             if cmd_needs_hotspot "$CMD_NAME" && ! hotspot_installed; then
                                 RESPONSE=$(tpl_render "$TPL_CMD_HOTSPOTSTATS_NOTINSTALLED")
                             else
@@ -1255,6 +1259,13 @@ if [ "$MSG" = "--bot-refresh" ] || [ "$MSG" = "--bot-restart" ]; then
 fi
 
 [ -n "$MSG" ] || exit 0
+# The same event in the system log (System > System Log), also when Telegram and Discord are off or were never set up
+case "$MSG" in --*) _SLT="" ;; *) _SLT=1 ;; esac
+if [ -n "$_SLT" ] && [ "$FORCE" != "force" ] && log_on hotspot; then
+    _SLT=$(printf '%s' "$MSG" | bb tr '\r\n\t' '   ' | bb sed 's/  */ /g; s/^ //' | bb head -c 400)
+    log_to hotspot notice "${EVENT:-message}: $_SLT"
+fi
+
 [ -f "$NOTIFY_ENV" ] || exit 0
 
 # ── Source notify config ──────────────────────────────────────────────────────

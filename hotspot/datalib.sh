@@ -26,6 +26,7 @@
 
 # ---- paths and settings (every one overridable from the environment) ----
 BB="${BB:-}"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh   # logger asks first whether the hotspot may log
 DATA_FILE="${DATA_FILE:-/lmepisowifi/hotspot_data/data_balances.txt}"
 DATA_BACKUP_A="${DATA_BACKUP_A:-${DATA_FILE}_backup_a}"
 DATA_BACKUP_B="${DATA_BACKUP_B:-${DATA_FILE}_backup_b}"

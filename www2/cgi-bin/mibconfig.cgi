@@ -49,6 +49,7 @@ fi
 _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX)
 echo "$NOW" > "$_STMP"
 $BB mv "$_STMP" "$SESSION_FILE"
+[ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 err_json() { printf "Status: 400 Bad Request\r\nContent-Type: application/json\r\n\r\n{\"ok\":false,\"error\":\"%s\"}" "$1"; exit 0; }
