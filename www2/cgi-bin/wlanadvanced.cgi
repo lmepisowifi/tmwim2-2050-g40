@@ -760,13 +760,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     printf '%s' "$OLD_RATEADAPT" > "${RP}_rateadapt"
     printf '%s' "$OLD_FIXEDRATE" > "${RP}_fixedrate"
     [ "$IDX" = "0" ] && printf '%s' "$OLD_SGI" > "${RP}_sgi"
-    touch "${RP}_pending"
+    echo $$ > "${RP}_pending"
     date +%s > "${RP}_start"
 
     # Background revert timer
     (
         sleep $ADV_TIMEOUT
-        if [ -f "${RP}_pending" ]; then
+        if [ "$(cat "${RP}_pending" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
             dbg "save_adv idx=$IDX: revert timeout reached, rolling back"
             RB_MIMO=$(cat "${RP}_mimo")
             RB_TXBF=$(cat "${RP}_txbf")

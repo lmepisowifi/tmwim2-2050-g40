@@ -820,7 +820,7 @@ if(d.disk_avail_mb !== undefined){
         renderWlanSubs();
     }
 
-    function _wlanSecLabel(iface) { return WLAN_ENC_SHORT[iface.encrypt] || 'Unknown'; }
+    function _wlanSecLabel(iface) { return (WLAN_ENC_SHORT[iface.encrypt] || 'Unknown') + (iface.radius ? ' + RADIUS' : ''); }
 
     // State of an AP / VAP from its entry in the ifaces list (d = its band of the answer, for the channel).
     function _wlanIfaceState(iface, d) {

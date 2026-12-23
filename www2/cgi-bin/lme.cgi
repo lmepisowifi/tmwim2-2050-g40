@@ -726,7 +726,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             WC_Q="$WC_Q ${WC_B:+WLAN${WC_B}_}CHANNEL ${WC_B:+WLAN${WC_B}_}AUTO_CHANNEL"
             for WC_I in 0 1 2 3 4 5; do
                 WC_T="WLAN${WC_B}_MBSSIB_TBL.$WC_I"
-                WC_Q="$WC_Q $WC_T.ssid $WC_T.wlanDisabled $WC_T.encrypt"
+                WC_Q="$WC_Q $WC_T.ssid $WC_T.wlanDisabled $WC_T.encrypt $WC_T.wpaAuth"
             done
         done
         # live values of the driver; a file that is not there is left out (awk would stop at it)
@@ -792,7 +792,8 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
                     printf "],\"ifaces\":["
                     for (i = 0; i < 6; i++) {
                         dis[i] = int0(m[b, i, "wlanDisabled"], 1)
-                        printf "%s{\"idx\":%d,\"ssid\":\"%s\",\"disabled\":%d,\"encrypt\":%d}", (i ? "," : ""), i, esc(m[b, i, "ssid"]), dis[i], int0(m[b, i, "encrypt"], 0)
+                        printf "%s{\"idx\":%d,\"ssid\":\"%s\",\"disabled\":%d,\"encrypt\":%d%s}", (i ? "," : ""), i, esc(m[b, i, "ssid"]), dis[i], int0(m[b, i, "encrypt"], 0), \
+                            (m[b, i, "wpaAuth"] == 1 && m[b, i, "encrypt"] ~ /^[246]$/ ? ",\"radius\":1" : "")
                     }
                     printf "]"
                     if (dis[5] == 0) {
@@ -2374,7 +2375,7 @@ PLAN_EOT
         # Save rollback state
         rm -f "$DHCP_REVERT_PENDING" "$DHCP_REVERT_MODE" "$DHCP_REVERT_START"
         echo "$OLD_MODE" > "$DHCP_REVERT_MODE"
-        touch "$DHCP_REVERT_PENDING"
+        echo $$ > "$DHCP_REVERT_PENDING"
         date +%s > "$DHCP_REVERT_START"
 
         # The server toggle means "server" (2) or "off" (0). dhcp_control.sh
@@ -2391,7 +2392,7 @@ PLAN_EOT
         # Background revert timer
         (
             sleep $DHCP_REVERT_TIMEOUT
-            if [ -f "$DHCP_REVERT_PENDING" ]; then
+            if [ "$(cat "$DHCP_REVERT_PENDING" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 RB_MODE=$(cat "$DHCP_REVERT_MODE")
                 dhcp_set_mode_mibs "$RB_MODE"
                 mib commit
@@ -2457,7 +2458,7 @@ PLAN_EOT
         rm -f "$DHCP_REVERT_PENDING" "$DHCP_REVERT_MODE" "$DHCP_REVERT_START" "$DHCP_REVERT_RELAY"
         echo "$OLD_MODE" > "$DHCP_REVERT_MODE"
         [ "$FORM_MODE" = "1" ] && [ -n "$OLD_RELAY" ] && echo "$OLD_RELAY" > "$DHCP_REVERT_RELAY"
-        touch "$DHCP_REVERT_PENDING"
+        echo $$ > "$DHCP_REVERT_PENDING"
         date +%s > "$DHCP_REVERT_START"
 
         [ "$FORM_MODE" = "1" ] && mib set DHCPS "$FORM_RELAY"
@@ -2490,7 +2491,7 @@ PLAN_EOT
         # Background revert timer (same shape as dhcp_enable's)
         (
             sleep $DHCP_REVERT_TIMEOUT
-            if [ -f "$DHCP_REVERT_PENDING" ]; then
+            if [ "$(cat "$DHCP_REVERT_PENDING" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 RB_MODE=$(cat "$DHCP_REVERT_MODE")
                 [ -f "$DHCP_REVERT_RELAY" ] && mib set DHCPS "$(cat "$DHCP_REVERT_RELAY")"
                 dhcp_set_mode_mibs "$RB_MODE"
@@ -2958,7 +2959,7 @@ PLAN_EOT
             echo "$PORT"      > "$LAN_REVERT_PORT"
             echo "$OLD_POWER" > "$LAN_REVERT_POWER"
             echo "$OLD_SPD"   > "$LAN_REVERT_SPEED"
-            touch "$LAN_REVERT_PENDING"
+            echo $$ > "$LAN_REVERT_PENDING"
             date +%s > "$LAN_REVERT_START"
 
             # Persist the new speed to startup.sh so it survives reboots.
@@ -2984,7 +2985,7 @@ PLAN_EOT
 
             (
                 sleep $LAN_REVERT_TIMEOUT
-                if [ -f "$LAN_REVERT_PENDING" ]; then
+                if [ "$(cat "$LAN_REVERT_PENDING" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                     RB_PORT=$(cat "$LAN_REVERT_PORT")
                     RB_PWR=$(cat "$LAN_REVERT_POWER")
                     RB_SPD=$(cat "$LAN_REVERT_SPEED")
@@ -3289,12 +3290,12 @@ PLAN_EOT
         get_controlband  > "$REVERT_ROLLBACK_CB"
         get_txpower      > "$REVERT_ROLLBACK_TP"
 
-        touch "$REVERT_PENDING"
+        echo $$ > "$REVERT_PENDING"
         date +%s > "$REVERT_START"
 
         (
             sleep $REVERT_TIMEOUT
-            if [ -f "$REVERT_PENDING" ]; then
+            if [ "$(cat "$REVERT_PENDING" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 ORIG_DIS=$(cat "$REVERT_ROLLBACK_DIS")
                 mib set WLAN1_MBSSIB_TBL.0.ssid "$(cat $REVERT_ROLLBACK)"
                 mib set WLAN1_MBSSIB_TBL.0.wlanBand "$(cat $REVERT_ROLLBACK_BAND)"

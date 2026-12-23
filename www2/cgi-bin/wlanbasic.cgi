@@ -123,6 +123,77 @@ set_pmf() {
     return 0
 }
 
+# ── RADIUS sign-in (WPA/WPA2-Enterprise) ─────────────────────────────────────
+# The vendor's firmware does the work: with wpaAuth=1 on a WPA or WPA2 network, its WiFi start-up code writes
+# /var/config/<interface>.conf from the fields below and starts /bin/auth, the program that talks to the RADIUS server
+# (also after a reboot). wpaAuth=2 is the ordinary password. enable1X is for 802.1X without WPA and stays 0.
+RS_FIELDS="wpaAuth enable1X rsIpAddr rsPort rsPassword rs2IpAddr rs2Port rs2Password"
+
+# rs_get PFX.IDX → "field=value" for each of RS_FIELDS that this firmware has, one `mib` for all of them
+rs_get() {
+    _rg=""; for _rf in $RS_FIELDS; do _rg="$_rg $1.$_rf"; done
+    mib get $_rg 2>/dev/null | busybox tr -d '\r' \
+        | busybox sed -n 's/^\([A-Za-z0-9_]*\)[[:space:]]*=[[:space:]]*\(.*\)$/\1=\2/p' | busybox sed 's/[[:space:]]*$//'
+}
+
+# rs_put PFX.IDX  < "field=value" lines, as rs_get prints them
+rs_put() {
+    while IFS= read -r _rl; do
+        case "$_rl" in [a-z]*=*) mib set "$1.${_rl%%=*}" "${_rl#*=}" </dev/null >/dev/null ;; esac
+    done
+}
+
+# rs_on PFX.IDX  → 0 if this network signs in against a RADIUS server
+rs_on() {
+    case "$(mib_field "$1.encrypt")" in 2|4|6) [ "$(mib_field "$1.wpaAuth")" = "1" ] ;; *) return 1 ;; esac
+}
+
+# rs_band_on PFX  → 0 if one of the band's networks that are on does so
+rs_band_on() {
+    for _ri in 0 1 2 3 4; do
+        rs_on "$1.$_ri" && [ "$(mib_field "$1.$_ri.wlanDisabled")" = "0" ] && return 0
+    done
+    return 1
+}
+
+# rs_ip_ok TEXT  → 0 for the address of one host
+rs_ip_ok() {
+    printf '%s' "$1" | busybox awk -F. '{ if (NF != 4) exit 1
+        for (i = 1; i <= 4; i++) if ($i !~ /^[0-9]+$/ || length($i) > 3 || $i > 255) exit 1
+        if ($1 == 0 || $1 == 127 || $1 > 223) exit 1; ok = 1 } END { exit !ok }'
+}
+
+# rs_key_ok TEXT  → 0 for 1 to 63 printable characters. " would end the value in the file that /bin/auth reads.
+rs_key_ok() {
+    [ -n "$1" ] && [ "${#1}" -le 63 ] || return 1
+    case "$1" in *[!\ -~]*|*\"*|*\\*|" "*|*" ") return 1 ;; esac
+    return 0
+}
+
+# rs_json PFX.IDX INTERFACE ENCRYPT DISABLED  → the fields of action=status for one network, with a comma in front.
+# rsRun: does the vendor's program run for it (1/0; -1 where it does not apply)
+rs_json() {
+    _rr=-1
+    if [ "$4" = "0" ]; then
+        _rr=0; _rp=$(busybox tr -cd '0-9' < "/var/run/auth-$2.pid" 2>/dev/null)
+        [ -n "$_rp" ] && busybox grep -q auth "/proc/$_rp/cmdline" 2>/dev/null && _rr=1
+    fi
+    rs_get "$1" | busybox awk -v enc="$3" -v run="$_rr" '
+        function esc(s,   i, c, o) { for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); o = o (c == "\\" || c == "\"" ? "\\" c : c < " " ? " " : c) } return o }
+        function port(v) { return v ~ /^[0-9]+$/ && v > 0 && v < 65536 ? v + 0 : 1812 }
+        function ip(v) { return v ~ /^[0-9.]+$/ && v != "0.0.0.0" ? v : "" }
+        { p = index($0, "="); v[substr($0, 1, p - 1)] = substr($0, p + 1) }
+        END {
+            on = v["wpaAuth"] == 1 && (enc == 2 || enc == 4 || enc == 6)
+            printf ",\"radius\":%d,\"rsRun\":%d,\"rsOk\":%d,\"rs2Ok\":%d", on, (on ? run : -1), ("rsIpAddr" in v), ("rs2IpAddr" in v)
+            printf ",\"rsIp\":\"%s\",\"rsPort\":%d,\"rsKey\":\"%s\"", ip(v["rsIpAddr"]), port(v["rsPort"]), esc(v["rsPassword"])
+            printf ",\"rs2Ip\":\"%s\",\"rs2Port\":%d,\"rs2Key\":\"%s\"", ip(v["rs2IpAddr"]), port(v["rs2Port"]), esc(v["rs2Password"])
+        }'
+}
+
+# rs_refuse STATUS TEXT  → plain answer, ends the request
+rs_refuse() { printf "Status: %s\r\nContent-Type: text/plain\r\n\r\n%s" "$1" "$2"; exit 0; }
+
 # ── Channel width: page/API value <-> MIB ─────────────────────────────────────
 # The page and the API use 0=20 MHz, 1=40 MHz, 2=80 MHz, 3=Auto. The vendor
 # stack has no width 3: its own form handler (fmwlan.c) stores the 2.4 GHz
@@ -952,11 +1023,12 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             if [ "$I" = "0" ] || [ "$I" = "5" ]; then
                 LKB=$(lme_lock_get "$TBL_PFX" "$I")
             fi
+            RS_IF="$WLAN_IF"; [ "$I" != "0" ] && RS_IF="$WLAN_IF-vap$((I - 1))"
             if   [ "$I" = "0" ]; then TY="ap"
             elif [ "$I" = "5" ]; then TY="vxd"
             else                       TY="vap"
             fi
-            IFACES_J="${IFACES_J}${ISEP}{\"idx\":${I},\"type\":\"${TY}\",\"ssid\":\"${SE}\",\"disabled\":${DIS},\"wlanMode\":${WMOD},\"wlanBand\":${WBD},\"encrypt\":${ENC},\"unicastCipher\":${UC},\"wpa2UnicastCipher\":${U2C},\"psk\":\"${PE}\",\"wep\":${WEP},\"wepKeyType\":${WKT},\"wepDefaultKey\":${WDK},\"wepKey\":\"${WEPKEY}\",\"authType\":${AUTHTYPE},\"lockedBssid\":\"${LKB}\"}"
+            IFACES_J="${IFACES_J}${ISEP}{\"idx\":${I},\"type\":\"${TY}\",\"ssid\":\"${SE}\",\"disabled\":${DIS},\"wlanMode\":${WMOD},\"wlanBand\":${WBD},\"encrypt\":${ENC},\"unicastCipher\":${UC},\"wpa2UnicastCipher\":${U2C},\"psk\":\"${PE}\",\"wep\":${WEP},\"wepKeyType\":${WKT},\"wepDefaultKey\":${WDK},\"wepKey\":\"${WEPKEY}\",\"authType\":${AUTHTYPE},\"lockedBssid\":\"${LKB}\"$(rs_json "${TBL_PFX}.${I}" "$RS_IF" "$ENC" "$DIS")}"
             ISEP=","
             I=$((I + 1))
         done
@@ -1078,6 +1150,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 printf "The 2.4 GHz WiFi uses WEP, and a coin slot (NodeMCU) on the 5 GHz name cannot connect with WEP. Nothing was changed."
                 exit 0
             fi
+            if rs_on "WLAN1_MBSSIB_TBL.${M_I24}"; then
+                nm_any_here 5 "$M_I5" && rs_refuse "409 Conflict" "The 2.4 GHz WiFi uses RADIUS, and a coin slot (NodeMCU) on the 5 GHz name cannot sign in there. Nothing was changed."
+            fi
             C5_SSID=$(mib_field "WLAN_MBSSIB_TBL.${M_I5}.ssid")
             C5_PASS=$(nm_effective_pass "WLAN_MBSSIB_TBL" "$M_I5")
             if [ "$S_SSID" != "$C5_SSID" ] || [ "$NM_MPASS" != "$C5_PASS" ]; then
@@ -1109,8 +1184,12 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                     [ -n "$_wv" ] && mib set "WLAN_MBSSIB_TBL.${M_I5}.$_wf" "$_wv"
                 done
             elif [ "$S_ENC" != "0" ]; then
-                mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaAuth"           2
-                mib set "WLAN_MBSSIB_TBL.${M_I5}.enable1X"          0
+                if rs_on "WLAN1_MBSSIB_TBL.${M_I24}"; then
+                    rs_get "WLAN1_MBSSIB_TBL.${M_I24}" | rs_put "WLAN_MBSSIB_TBL.${M_I5}"
+                else
+                    mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaAuth"       2
+                    mib set "WLAN_MBSSIB_TBL.${M_I5}.enable1X"      0
+                fi
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.unicastCipher"     "$S_UC"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wpa2UnicastCipher" "$S_U2C"
                 mib set "WLAN_MBSSIB_TBL.${M_I5}.wpaPSK"            "$S_PSK"
@@ -1146,6 +1225,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf "Content-Type: text/plain\r\n\r\n"
             printf "Invalid NodeMCU unit id"
             exit 0
+        fi
+        if [ "$NB_EN" = "1" ] && rs_on "$(tbl_pfx_for "$NB_BAND").$NB_IFACE"; then
+            rs_refuse "409 Conflict" "This WiFi uses a RADIUS server, and a NodeMCU cannot sign in there. Choose another one."
         fi
         mkdir -p /lmepisowifi/www2/data
         touch "$NODEMCU_IFACES_FILE"
@@ -1274,6 +1356,14 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 WBD_AND_SSID_CHANGED=1
             fi
         fi
+        # A network with RADIUS sign-in gets its keys from a program that sets them when the radio starts, so the short ways that
+        # take the radio down and up, or change it while it runs, would leave it without them: restart WiFi the full way.
+        RS_BAND=0
+        if rs_band_on "$TBL_PFX"; then
+            RS_BAND=1
+            ONLY_CHANNEL_CHANGED=0; ONLY_SSID_CHANGED=0; CHANNEL_AND_SSID_CHANGED=0; ONLY_AUTO_CHANGED=0
+            AUTO_AND_SSID_CHANGED=0; ONLY_WBD_CHANGED=0; WBD_AND_SSID_CHANGED=0
+        fi
         # ── Coin-slot NodeMCU: if the SSID of the interface the coin
         #    acceptor rides on is changing, hand it the new credentials and
         #    wait for its ACK *before* we retune the radio. If it does not
@@ -1365,6 +1455,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 LV_RESTART=1   # Auto width is resolved by the vendor's full setup, not a raw set_mib
             fi
             [ "$CW_LEGACY" = "1" ] && LV_RESTART=1   # see CW_LEGACY above
+            [ "$RS_BAND" = "1" ] && [ "$LV_SSID$LV_CH$LV_CW$LV_WBD" != "0000" ] && LV_RESTART=1   # see RS_BAND above
             if [ "$LV_OWN" = "1" ] && [ "$LV_RESTART" = "1" ]; then
                 LV_MODE=restart
             elif { [ "$LV_OWN" = "1" ] && [ "$LV_SSID$LV_CH$LV_CW$LV_WBD" != "0000" ]; } \
@@ -1410,13 +1501,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf '%s' "$RV_P_PFX"  > "${RV_PFX}_p_pfx"
             printf '%s' "$RV_P_IDX"  > "${RV_PFX}_p_idx"
         fi
-        touch "${RV_PFX}_pending"
+        echo $$ > "${RV_PFX}_pending"
         date +%s > "${RV_PFX}_start"
 
         # Background revert timer
         (
             sleep "$REVERT_TIMEOUT"
-            if [ -f "${RV_PFX}_pending" ]; then
+            if [ "$(cat "${RV_PFX}_pending" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 dbg "save_ap: revert timeout reached, rolling back"
                 _RB_SSID=$(cat "${RV_PFX}_ssid")
                 # ── Coin-slot NodeMCU(s): the forward path already handed
@@ -1469,7 +1560,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ "$LV_MODE" = "restart" ]; then
             dbg "save_ap: live apply - restarting only this radio ($BAND) via wlanapply"
             wl_restart_scoped "$BAND" 0
-            [ -n "$LV_PART_IF" ] && wl_set "$LV_PART_IF" ssid "$FORM_SSID"
+            if [ -n "$LV_PART_IF" ]; then
+                if rs_on "$PART_PFX.$PART_IDX"; then wl_restart_scoped "$PART_BAND" "$PART_IDX"   # see RS_BAND above
+                else wl_set "$LV_PART_IF" ssid "$FORM_SSID"; fi
+            fi
         elif [ "$LV_MODE" = "iwpriv" ]; then
             dbg "save_ap: live apply - iwpriv only, no restart"
             live_apply_ap "$FORM_SSID" "$FORM_AUTO_CH" "$FORM_CH" "$FORM_CW" "$FORM_CB" "$FORM_WBD" "$FORM_SSID"
@@ -1625,12 +1719,14 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 dbg "save_iface idx=$IDX: live apply - restarting only this SSID via wlanapply"
                 wl_restart_scoped "$BAND" "$IDX"
                 [ "$IDX" = "5" ] && sysconf multi_ap_agent_restart
+            elif [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ] && rs_on "$TBL_PFX.$IDX"; then
+                wl_restart_scoped "$BAND" "$IDX"   # RADIUS sign-in: see RS_BAND in save_ap
             elif [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
                 dbg "save_iface idx=$IDX: live apply - SSID rename via iwpriv, no restart"
                 wl_set "$(wl_ssid_if "$BAND" "$IDX")" ssid "$FORM_SSID"
             fi
             if [ -n "$PART_PFX" ]; then
-                if [ "$FORM_DIS" != "${PART_DIS:-1}" ]; then
+                if [ "$FORM_DIS" != "${PART_DIS:-1}" ] || { [ "$FORM_DIS" = "0" ] && rs_on "$PART_PFX.$PART_IDX"; }; then
                     wl_restart_scoped "$PART_BAND" "$PART_IDX"
                 elif [ "$FORM_DIS" = "0" ] && [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
                     wl_set "$(wl_ssid_if "$PART_BAND" "$PART_IDX")" ssid "$FORM_SSID"
@@ -1812,8 +1908,42 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
         fi
 
+        # ── RADIUS sign-in (auth=radius): the server, and an optional second one ──
+        FORM_RS=0; RS_SET=""
+        if [ "$(pd_str auth)" = "radius" ]; then
+            FORM_RS=1
+            case "$FORM_ENC" in 2|4|6) ;; *) rs_refuse "400 Bad Request" "RADIUS sign-in works with WPA2 or WPA, not with WPA3, WEP or an open network. Nothing was changed." ;; esac
+            [ "$IDX" = "5" ] && rs_refuse "400 Bad Request" "The repeater connection cannot use RADIUS. Nothing was changed."
+            [ -n "$(mib_field "${TBL_PFX}.${IDX}.rsPort")" ] || rs_refuse "400 Bad Request" "This firmware has no RADIUS settings."
+            FORM_RSIP=$(pd_str rsIp);   FORM_RSPORT=$(pd_int rsPort 1812);   FORM_RSKEY=$(pd_str rsKey)
+            FORM_RS2IP=$(pd_str rs2Ip); FORM_RS2PORT=$(pd_int rs2Port 1812); FORM_RS2KEY=$(pd_str rs2Key)
+            rs_ip_ok "$FORM_RSIP" || rs_refuse "400 Bad Request" "Type the IP address of the RADIUS server, for example 192.168.1.10."
+            [ "$FORM_RSPORT" -ge 1 ] 2>/dev/null && [ "$FORM_RSPORT" -le 65535 ] || rs_refuse "400 Bad Request" "The port must be 1 to 65535."
+            rs_key_ok "$FORM_RSKEY" || rs_refuse "400 Bad Request" "The shared key must be 1 to 63 characters, without quotation marks, backslashes or accents."
+            RS_SET="wpaAuth=1
+enable1X=0
+rsIpAddr=$FORM_RSIP
+rsPort=$FORM_RSPORT
+rsPassword=$FORM_RSKEY"
+            if [ -n "$(mib_field "${TBL_PFX}.${IDX}.rs2Port")" ]; then
+                if [ -n "$FORM_RS2IP" ]; then
+                    rs_ip_ok "$FORM_RS2IP" || rs_refuse "400 Bad Request" "The IP address of the backup server is not valid."
+                    [ "$FORM_RS2PORT" -ge 1 ] 2>/dev/null && [ "$FORM_RS2PORT" -le 65535 ] || rs_refuse "400 Bad Request" "The port of the backup server must be 1 to 65535."
+                    rs_key_ok "$FORM_RS2KEY" || rs_refuse "400 Bad Request" "The shared key of the backup server must be 1 to 63 characters, without quotation marks, backslashes or accents."
+                else
+                    FORM_RS2IP=0.0.0.0; FORM_RS2PORT=1812; FORM_RS2KEY=""
+                fi
+                RS_SET="$RS_SET
+rs2IpAddr=$FORM_RS2IP
+rs2Port=$FORM_RS2PORT
+rs2Password=$FORM_RS2KEY"
+            fi
+            # the password of the network stays stored as it is, for a change back
+            FORM_PSK=$(mib_field "${TBL_PFX}.${IDX}.wpaPSK")
+        fi
+
         # PSK required for all non-open, non-WEP modes
-        if [ "$FORM_ENC" != "0" ] && [ "$FORM_ENC" != "1" ]; then
+        if [ "$FORM_ENC" != "0" ] && [ "$FORM_ENC" != "1" ] && [ "$FORM_RS" = "0" ]; then
             PSK_LEN=$(printf '%s' "$FORM_PSK" \
                 | busybox wc -c | busybox tr -d ' ')
             if [ "$PSK_LEN" -lt 8 ] || [ "$PSK_LEN" -gt 63 ]; then
@@ -1839,6 +1969,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         SV_WKT=$(mib_field "${TBL_PFX}.${IDX}.wepKeyType");    [ -z "$SV_WKT" ] && SV_WKT=0
         SV_WDK=$(mib_field "${TBL_PFX}.${IDX}.wepDefaultKey"); [ -z "$SV_WDK" ] && SV_WDK=0
         SV_AUTHTYPE=$(mib_field "${TBL_PFX}.${IDX}.authType"); [ -z "$SV_AUTHTYPE" ] && SV_AUTHTYPE=0
+        SV_RS=$(rs_get "${TBL_PFX}.${IDX}"); SVP_RS=""
         # Only the exact slot this save is about to (possibly) overwrite needs
         # a snapshot — other WEP key slots are never touched by this action.
         # Slot is chosen by key LENGTH (wep), not key format (wepKeyType).
@@ -1861,6 +1992,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 printf "A coin slot (NodeMCU) uses this WiFi and it cannot connect with WEP. Nothing was changed. Choose WPA2."
                 exit 0
             fi
+        fi
+        if [ "$FORM_RS" = "1" ]; then
+            resolve_partner "$BAND" "$IDX"
+            if nm_any_here "$BAND" "$IDX" || { [ -n "$PART_PFX" ] && nm_any_here "$PART_BAND" "$PART_IDX"; }; then
+                rs_refuse "409 Conflict" "A coin slot (NodeMCU) uses this WiFi and it cannot sign in against a RADIUS server. Nothing was changed. Use another WiFi name for RADIUS."
+            fi
+            NM_NEW_PASS="$NM_OLD_PASS"
         fi
         if [ "$NM_NEW_PASS" != "$NM_OLD_PASS" ]; then
             NM_CUR_SSID=$(mib_field "${TBL_PFX}.${IDX}.ssid")
@@ -1895,12 +2033,16 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
         elif [ "$FORM_ENC" != "0" ]; then
             # WPA family
-            mib set "${TBL_PFX}.${IDX}.wpaAuth"          2
-            mib set "${TBL_PFX}.${IDX}.enable1X"         0
+            if [ "$FORM_RS" = "1" ]; then
+                printf '%s\n' "$RS_SET" | rs_put "${TBL_PFX}.${IDX}"
+            else
+                mib set "${TBL_PFX}.${IDX}.wpaAuth"      2
+                mib set "${TBL_PFX}.${IDX}.enable1X"     0
+                mib set "${TBL_PFX}.${IDX}.wpaPSK"       "$FORM_PSK"
+                mib set "${TBL_PFX}.${IDX}.wscPsk"       "$FORM_PSK"
+            fi
             mib set "${TBL_PFX}.${IDX}.unicastCipher"    "$FORM_UC"
             mib set "${TBL_PFX}.${IDX}.wpa2UnicastCipher" "$FORM_U2C"
-            mib set "${TBL_PFX}.${IDX}.wpaPSK"           "$FORM_PSK"
-            mib set "${TBL_PFX}.${IDX}.wscPsk"           "$FORM_PSK"
             # PMF + SHA256 as the vendor stores them: WPA3 2+1, WPA2/WPA3 1+1, else 0+0
             set_pmf "${TBL_PFX}.${IDX}" "$FORM_ENC"
         fi
@@ -1928,7 +2070,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             else                           SVP_WKEY_FIELD="wep64Key$((FORM_WDK + 1))"
             fi
             SVP_WKEY_VAL=$(mib_field "${PART_PFX}.${PART_IDX}.${SVP_WKEY_FIELD}")
-            SVP_PFX="$PART_PFX"; SVP_IDX="$PART_IDX"
+            SVP_PFX="$PART_PFX"; SVP_IDX="$PART_IDX"; SVP_RS=$(rs_get "${PART_PFX}.${PART_IDX}")
 
             mib set "${PART_PFX}.${PART_IDX}.encrypt" "$FORM_ENC"
             if [ "$FORM_ENC" = "1" ]; then
@@ -1942,12 +2084,16 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                     mib set "${PART_PFX}.${PART_IDX}.wep64Key$((FORM_WDK + 1))" "$FORM_WKEY"
                 fi
             elif [ "$FORM_ENC" != "0" ]; then
-                mib set "${PART_PFX}.${PART_IDX}.wpaAuth"           2
-                mib set "${PART_PFX}.${PART_IDX}.enable1X"          0
+                if [ "$FORM_RS" = "1" ]; then
+                    printf '%s\n' "$RS_SET" | rs_put "${PART_PFX}.${PART_IDX}"
+                else
+                    mib set "${PART_PFX}.${PART_IDX}.wpaAuth"       2
+                    mib set "${PART_PFX}.${PART_IDX}.enable1X"      0
+                    mib set "${PART_PFX}.${PART_IDX}.wpaPSK"        "$FORM_PSK"
+                    mib set "${PART_PFX}.${PART_IDX}.wscPsk"        "$FORM_PSK"
+                fi
                 mib set "${PART_PFX}.${PART_IDX}.unicastCipher"     "$FORM_UC"
                 mib set "${PART_PFX}.${PART_IDX}.wpa2UnicastCipher" "$FORM_U2C"
-                mib set "${PART_PFX}.${PART_IDX}.wpaPSK"            "$FORM_PSK"
-                mib set "${PART_PFX}.${PART_IDX}.wscPsk"            "$FORM_PSK"
                 set_pmf "${PART_PFX}.${PART_IDX}" "$FORM_ENC"
             fi
             mib commit
@@ -1980,6 +2126,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         printf '%s' "$SV_AUTHTYPE" > "${SP}_authtype"
         printf '%s' "$SV_WKEY_FIELD" > "${SP}_wkey_field"
         printf '%s' "$SV_WKEY_VAL"   > "${SP}_wkey_val"
+        printf '%s\n' "$SV_RS" > "${SP}_radius"
         # Merged partner security rollback (only present when a mirror happened)
         if [ -n "$SVP_PFX" ]; then
             printf '%s' "$SVP_ENC" > "${SP}_p_enc"
@@ -1996,14 +2143,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf '%s' "$SVP_AUTHTYPE" > "${SP}_p_authtype"
             printf '%s' "$SVP_WKEY_FIELD" > "${SP}_p_wkey_field"
             printf '%s' "$SVP_WKEY_VAL"   > "${SP}_p_wkey_val"
+            printf '%s\n' "$SVP_RS" > "${SP}_p_radius"
         fi
-        touch "${SP}_pending"
+        echo $$ > "${SP}_pending"
         date +%s > "${SP}_start"
 
         # Background revert timer
         (
             sleep "$REVERT_TIMEOUT"
-            if [ -f "${SP}_pending" ]; then
+            if [ "$(cat "${SP}_pending" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 dbg "save_security idx=$IDX: revert timeout reached, rolling back"
                 # ── Coin-slot NodeMCU(s): may have been handed the new
                 #    passphrase on the forward path. Hand every unit bound
@@ -2032,6 +2180,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "${TBL_PFX}.${IDX}.wepDefaultKey"    "$(cat ${SP}_wdk)"
                 mib set "${TBL_PFX}.${IDX}.authType"         "$(cat ${SP}_authtype)"
                 mib set "${TBL_PFX}.${IDX}.$(cat ${SP}_wkey_field)" "$(cat ${SP}_wkey_val)"
+                rs_put "${TBL_PFX}.${IDX}" < "${SP}_radius"
                 # Roll back the mirrored security on the merged partner too
                 if [ -f "${SP}_p_pfx" ]; then
                     _pp=$(cat ${SP}_p_pfx); _pi=$(cat ${SP}_p_idx)
@@ -2054,6 +2203,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                     mib set "${_pp}.${_pi}.wepDefaultKey"    "$(cat ${SP}_p_wdk)"
                     mib set "${_pp}.${_pi}.authType"         "$(cat ${SP}_p_authtype)"
                     mib set "${_pp}.${_pi}.$(cat ${SP}_p_wkey_field)" "$(cat ${SP}_p_wkey_val)"
+                    rs_put "${_pp}.${_pi}" < "${SP}_p_radius"
                 fi
                 mib commit
                 wlan_apply restart
