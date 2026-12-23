@@ -16,6 +16,12 @@
 #   income.sh add <pesos>   add a sale amount to all buckets
 #   income.sh get           print current income as JSON ("est_month" is the
 #                           estimated total of this month, see est_month)
+#   income.sh days FROM TO  sales of each day from FROM to TO (YYYY-MM-DD) as JSON, with the 24 hours when FROM = TO
+#
+# Sales per day: when a day ends, one line "DAY AMOUNT ID H0,H1,...,H23" goes to hotspot_data/income_days.txt (one flash write a day); the
+# running day is in income.env. ID is the time at which the counting of that day began: a line that was written twice because the power went
+# off in between counts once, and a day that was counted in two parts (the time zone was changed) is added up. Resetting "Today" does not
+# change this record (INCOME_DAY_KEPT holds what was taken off the counter); resetting the all-time total starts it again.
 #
 # Stored in /lmepisowifi/hotspot_data/income.env so it survives reboots.
 # Uses the (NTP-synced) wall clock to roll daily / monthly / yearly
@@ -27,6 +33,7 @@
 BB="busybox"
 DATA_DIR="/lmepisowifi/hotspot_data"
 F="$DATA_DIR/income.env"
+DAYS="$DATA_DIR/income_days.txt"
 LOCK="$DATA_DIR/.income.lock"
 MIN_YEAR=2024
 NTP_MARK="/tmp/ntp_synced"   # maintained by busybox ntpd's -S handler
@@ -68,7 +75,11 @@ INCOME_MONTH_FROM=""         # epoch at which this month's counter started, only
 load() {
     INCOME_MONTH_FROM=""; INCOME_DAY=""; INCOME_MONTH=""; INCOME_YEAR=""
     INCOME_DAILY=0; INCOME_MONTHLY=0; INCOME_YEARLY=0; INCOME_TOTAL=0
+    INCOME_DAY_KEPT=0; INCOME_DAY_ID=0; INCOME_HOURS=""
     [ -f "$F" ] && . "$F" 2>/dev/null
+    case "$INCOME_DAY_KEPT" in ''|*[!0-9]*) INCOME_DAY_KEPT=0 ;; esac
+    case "$INCOME_DAY_ID"   in ''|*[!0-9]*) INCOME_DAY_ID=0 ;;   esac
+    case "$INCOME_HOURS"    in *[!0-9\ ]*) INCOME_HOURS="" ;;    esac
     # coerce numerics
     case "$INCOME_DAILY"   in ''|*[!0-9]*) INCOME_DAILY=0 ;;   esac
     case "$INCOME_MONTHLY" in ''|*[!0-9]*) INCOME_MONTHLY=0 ;; esac
@@ -76,7 +87,33 @@ load() {
     case "$INCOME_TOTAL"   in ''|*[!0-9]*) INCOME_TOTAL=0 ;;   esac
 }
 
+# The record of a day that has ended. Before income.env is written: if the power goes off in between, the line is written again with the same ID.
+day_write() {
+    [ -n "$DAY_ROW" ] || return 0
+    printf '%s\n' "$DAY_ROW" >> "$DAYS" 2>/dev/null
+    DAY_ROW=""
+    _dl=$(bb wc -l < "$DAYS" 2>/dev/null)
+    if [ "${_dl:-0}" -gt 1200 ] 2>/dev/null; then     # more than three years
+        bb tail -n 1100 "$DAYS" > "$DAYS.tmp" 2>/dev/null && mv "$DAYS.tmp" "$DAYS" 2>/dev/null
+    fi
+    bb sync 2>/dev/null
+}
+
+# Adds $1 pesos to the present hour. Without a clock that is in the running day they count for the day only.
+hour_add() {
+    [ -n "$CUR_DAY" ] && [ "$CUR_DAY" = "$INCOME_DAY" ] || return 0
+    _hh=${CLOCK% * *}; _hh=${_hh##* }; _hh=${_hh#0}; _ha=$1
+    set -- $INCOME_HOURS
+    [ $# = 24 ] || set -- 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+    INCOME_HOURS=""; _hn=0
+    for _hv in "$@"; do
+        [ "$_hn" = "$_hh" ] && _hv=$((_hv + _ha))
+        INCOME_HOURS="$INCOME_HOURS${INCOME_HOURS:+ }$_hv"; _hn=$((_hn + 1))
+    done
+}
+
 save() {
+    day_write
     {
         echo "INCOME_DAY=\"$INCOME_DAY\""
         echo "INCOME_MONTH=\"$INCOME_MONTH\""
@@ -85,6 +122,9 @@ save() {
         echo "INCOME_MONTHLY=\"$INCOME_MONTHLY\""
         echo "INCOME_YEARLY=\"$INCOME_YEARLY\""
         echo "INCOME_TOTAL=\"$INCOME_TOTAL\""
+        echo "INCOME_DAY_KEPT=\"$INCOME_DAY_KEPT\""
+        echo "INCOME_DAY_ID=\"$INCOME_DAY_ID\""
+        echo "INCOME_HOURS=\"$INCOME_HOURS\""
         [ -n "$INCOME_MONTH_FROM" ] && echo "INCOME_MONTH_FROM=\"$INCOME_MONTH_FROM\""
     } > "$F.tmp" 2>/dev/null
     mv "$F.tmp" "$F" 2>/dev/null
@@ -95,6 +135,7 @@ SYNCED=0
 CHANGED=0   # set to 1 when roll_periods alters stored data (gate flash writes)
 # Rollover report queue (label|amount) — filled by roll_periods, sent after unlock
 RPT_DAILY=""; RPT_MONTHLY=""; RPT_YEARLY=""
+DAY_ROW=""  # the line of a day that has ended, written by save
 roll_periods() {
     read_clock
     SYNCED=0
@@ -109,7 +150,7 @@ roll_periods() {
     [ "$SYNCED" = "1" ] || return  # clock not trusted yet -> never reset
 
     # initialize stamps on first trusted run (no rollover, no report)
-    [ -z "$INCOME_DAY" ]   && { INCOME_DAY="$CUR_DAY";   CHANGED=1; }
+    [ -z "$INCOME_DAY" ]   && { INCOME_DAY="$CUR_DAY"; INCOME_DAY_ID=$NOW; CHANGED=1; }
     [ -z "$INCOME_MONTH" ] && { INCOME_MONTH="$CUR_MON"; INCOME_MONTH_FROM=$NOW; CHANGED=1; }
     [ -z "$INCOME_YEAR" ]  && { INCOME_YEAR="$CUR_YEAR"; CHANGED=1; }
 
@@ -118,7 +159,10 @@ roll_periods() {
     # then zero the bucket and advance the marker.
     if [ "$INCOME_DAY" != "$CUR_DAY" ]; then
         [ "${INCOME_DAILY:-0}" -gt 0 ] 2>/dev/null && RPT_DAILY="${INCOME_DAY}|${INCOME_DAILY}"
+        _dh=""; for _dv in $INCOME_HOURS; do _dh="$_dh${_dh:+,}$_dv"; done
+        DAY_ROW="$INCOME_DAY $((INCOME_DAILY + INCOME_DAY_KEPT)) $INCOME_DAY_ID${_dh:+ $_dh}"
         INCOME_DAILY=0; INCOME_DAY="$CUR_DAY"; CHANGED=1
+        INCOME_DAY_KEPT=0; INCOME_DAY_ID=$NOW; INCOME_HOURS=""
     fi
     if [ "$INCOME_MONTH" != "$CUR_MON" ]; then
         [ "${INCOME_MONTHLY:-0}" -gt 0 ] 2>/dev/null && RPT_MONTHLY="${INCOME_MONTH}|${INCOME_MONTHLY}"
@@ -202,6 +246,7 @@ case "$CMD" in
         lock
         load
         roll_periods
+        hour_add "$AMT"
         INCOME_DAILY=$((INCOME_DAILY + AMT))
         INCOME_MONTHLY=$((INCOME_MONTHLY + AMT))
         INCOME_YEARLY=$((INCOME_YEARLY + AMT))
@@ -221,12 +266,13 @@ case "$CMD" in
         load
         case "$WHICH" in monthly|all) INCOME_MONTH_FROM=""; read_clock; is_ntp_synced && INCOME_MONTH_FROM=$NOW ;; esac
         case "$WHICH" in
-            daily)   INCOME_DAILY=0 ;;
+            daily)   INCOME_DAY_KEPT=$((INCOME_DAY_KEPT + INCOME_DAILY)); INCOME_DAILY=0 ;;
             monthly) INCOME_MONTHLY=0 ;;
             yearly)  INCOME_YEARLY=0 ;;
             total)   INCOME_TOTAL=0 ;;
             all)     INCOME_DAILY=0; INCOME_MONTHLY=0; INCOME_YEARLY=0; INCOME_TOTAL=0 ;;
         esac
+        case "$WHICH" in total|all) INCOME_DAY_KEPT=0; INCOME_HOURS=""; : > "$DAYS" ;; esac      # the sales per day start again too
         save
         unlock
         printf '{"ok":true,"reset":"%s"}\n' "$WHICH"
@@ -238,7 +284,7 @@ case "$CMD" in
         [ "$_busy" = 0 ] && { load; roll_periods; }
         if [ "$_busy" = 1 ] || [ "$CHANGED" = 1 ]; then
             lock
-            CHANGED=0; RPT_DAILY=""; RPT_MONTHLY=""; RPT_YEARLY=""
+            CHANGED=0; RPT_DAILY=""; RPT_MONTHLY=""; RPT_YEARLY=""; DAY_ROW=""
             load
             roll_periods
             [ "$CHANGED" = "1" ] && save   # only touch flash when something changed
@@ -250,8 +296,34 @@ case "$CMD" in
             "${INCOME_DAILY:-0}" "${INCOME_MONTHLY:-0}" "${INCOME_YEARLY:-0}" "${INCOME_TOTAL:-0}" \
             "$INCOME_DAY" "$INCOME_MONTH" "$INCOME_YEAR" "$SYNC_STR" "$(est_month)"
         ;;
+    days)
+        for _dd in "$2" "$3"; do
+            case "$_dd" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) echo '{"ok":false,"error":"bad_date"}'; exit 1 ;; esac
+        done
+        load; read_clock
+        _dt=$INCOME_DAY; is_ntp_synced && _dt=$CUR_DAY
+        _dh=""; for _dv in $INCOME_HOURS; do _dh="$_dh${_dh:+,}$_dv"; done
+        # both sources in one stream, the running day last
+        { [ -f "$DAYS" ] && cat "$DAYS"
+          [ -n "$INCOME_DAY" ] && echo "$INCOME_DAY $((INCOME_DAILY + INCOME_DAY_KEPT)) $INCOME_DAY_ID $_dh"; } 2>/dev/null | bb awk -v from="$2" -v to="$3" -v today="$_dt" '
+            $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+$/ { next }      # a line cut off by a power failure
+            { if (first == "" || $1 "" < first "") first = $1 }
+            $1 "" < from "" || $1 "" > to "" { next }
+            { k = $1 " " $3; if (!(k in amt)) { n++; key[n] = k; day[n] = $1 }; amt[k] = $2; hrs[k] = $4 }
+            END {
+                for (i = 1; i <= n; i++) { if (!(day[i] in sum)) { m++; list[m] = day[i] }; sum[day[i]] += amt[key[i]] }
+                printf "{\"ok\":true,\"today\":\"%s\",\"first\":\"%s\",\"days\":{", today, first
+                for (i = 1; i <= m; i++) printf "%s\"%s\":%.0f", (i > 1 ? "," : ""), list[i], sum[list[i]]
+                printf "}"
+                if (from "" == to "") {
+                    for (i = 1; i <= n; i++) { c = split(hrs[key[i]], a, ","); if (c == 24) for (h = 1; h <= 24; h++) hr[h] += a[h] }
+                    printf ",\"hours\":["; for (h = 1; h <= 24; h++) printf "%s%.0f", (h > 1 ? "," : ""), hr[h]; printf "]"
+                }
+                print "}"
+            }'
+        ;;
     *)
-        echo "usage: income.sh {add <pesos>|get|reset <daily|monthly|yearly|total|all>}" >&2
+        echo "usage: income.sh {add <pesos>|get|days <from> <to>|reset <daily|monthly|yearly|total|all>}" >&2
         exit 1
         ;;
 esac

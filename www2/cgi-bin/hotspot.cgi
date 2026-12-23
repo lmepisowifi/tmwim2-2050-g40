@@ -4158,6 +4158,13 @@ if qs_has "action=income_reset"; then
     ok_json "$OUT"
 fi
 
+# GET ?action=income_days&from=YYYY-MM-DD&to=YYYY-MM-DD   -> sales per day; with from = to also per hour
+if qs_has "action=income_days"; then
+    _idf=$(printf '%s' "$QS" | $BB sed -n 's/.*[?&]from=\([0-9-]*\).*/\1/p'); _idt=$(printf '%s' "$QS" | $BB sed -n 's/.*[?&]to=\([0-9-]*\).*/\1/p')
+    OUT=$(/lmepisowifi/hotspot/income.sh days "$_idf" "$_idt" 2>/dev/null)
+    case "$OUT" in '{"ok":true'*) ok_json "$OUT" ;; *) err_json "bad_date" ;; esac
+fi
+
 if qs_has "action=income"; then
     OUT=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
     [ -n "$OUT" ] || OUT='{"daily":0,"monthly":0,"yearly":0,"total":0,"day":"","month":"","year":"","synced":false}'

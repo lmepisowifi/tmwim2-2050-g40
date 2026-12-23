@@ -51,6 +51,42 @@
         }
         .inc-reset:hover  { color:var(--text-primary); border-color:var(--text-secondary); }
         .inc-reset.danger:hover { color:var(--lme-danger, #ff6b6b); border-color:var(--lme-danger, #ff6b6b); }
+        /* sales chart: one series, one colour (blue, a step for each theme) */
+        .sc { --sc-bar:#338ced; --sc-grid:rgba(255,255,255,.09); }
+        :root[data-bs-theme="light"] .sc { --sc-bar:#257de0; --sc-grid:rgba(0,0,0,.09); }
+        .sc-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .sc-seg { display:flex; border:1px solid var(--border-color); border-radius:6px; overflow:hidden; }
+        .sc-seg button { min-height:34px; padding:0 12px; border:0; background:transparent; color:var(--text-secondary); font-size:13px; }
+        .sc-seg button + button { border-left:1px solid var(--border-color); }
+        .sc-seg button.on { background:var(--bg-surface-hover); color:var(--text-primary); font-weight:600; }
+        .sc-nav { display:flex; align-items:center; gap:4px; margin-left:auto; }
+        .sc-nav button { width:34px; height:34px; padding:0; border:1px solid var(--border-color); border-radius:6px; background:transparent; color:var(--text-primary); font-size:18px; line-height:1; }
+        .sc-nav button:disabled { opacity:.35; }
+        .sc-nav span { min-width:104px; text-align:center; font-size:13px; }
+        .sc-nav input { width:140px; }
+        .sc-sum { margin:14px 0 4px; }
+        .sc-sum b { font-size:22px; font-weight:700; color:var(--text-primary); }
+        .sc-sum span { font-size:12.5px; color:var(--text-secondary); margin-left:8px; }
+        .sc-plot { position:relative; min-height:210px; }
+        .sc-plot.wait { opacity:.5; }
+        .sc-plot svg { display:block; width:100%; outline:none; }
+        .sc-plot svg:focus-visible { outline:2px solid var(--accent-color); outline-offset:3px; border-radius:4px; }
+        .sc-plot text { font-size:11px; fill:var(--text-secondary); }
+        .sc-plot text.v { font-weight:600; fill:var(--text-primary); }
+        .sc-plot .g { stroke:var(--sc-grid); stroke-width:1; }
+        .sc-plot .b { fill:var(--sc-bar); }
+        .sc-plot .h { fill:transparent; }
+        .sc-plot .h.on { fill:var(--sc-grid); }
+        .sc-tip { position:absolute; top:0; pointer-events:none; background:var(--bg-surface); border:1px solid var(--border-color); border-radius:6px; padding:4px 9px; font-size:12px; color:var(--text-secondary); white-space:nowrap; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+        .sc-tip b { display:block; font-size:14px; color:var(--text-primary); }
+        .sc-note { font-size:12px; color:var(--text-secondary); margin-top:6px; }
+        .sc-note:empty { display:none; }
+        .sc details { margin-top:8px; font-size:13px; }
+        .sc summary { color:var(--text-secondary); font-size:12px; cursor:pointer; }
+        .sc table { width:100%; margin-top:6px; }
+        .sc td { padding:4px 0; border-bottom:1px solid var(--sc-grid); }
+        .sc td:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+        @media (max-width:575.98px) { .income-grid { grid-template-columns:1fr 1fr; gap:10px; } .income-card { padding:11px 12px; } .income-label { letter-spacing:.03em; } .income-value { font-size:21px; } .inc-reset { padding:4px 5px; letter-spacing:0; } .sc-nav { margin-left:0; width:100%; } .sc-nav > span, .sc-nav > input { flex:1 1 auto; } .sc-seg { width:100%; } .sc-seg button { flex:1 1 0; } .sc-sum span { display:block; margin:2px 0 0; } }
         .form-hint { font-size:11px; color:var(--text-secondary); margin-top:3px; }
     </style>
 </head>
@@ -92,7 +128,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                         <button class="inc-reset" onclick="resetIncome('yearly','This Year')">Reset</button></div>
                     <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-yearly">0</span></div></div>
                 <div class="income-card total">
-                    <div class="card-top"><div class="income-label">All-time Total</div>
+                    <div class="card-top"><div class="income-label">All time</div>
                         <button class="inc-reset danger" onclick="resetIncome('total','All-time Total')">Reset</button></div>
                     <div class="income-value"><span class="peso lme-cur">&#8369;</span><span id="inc-total">0</span></div></div>
             </div>
@@ -100,6 +136,30 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <span id="inc-date"></span>
                 <span id="inc-sync"></span>
             </div>
+        </div>
+    </div>
+
+    <!-- ── Sales chart (hidden when the router has no record of the days: an older hotspot module) ── -->
+    <div class="card mb-3 sc" id="sc" hidden>
+        <div class="card-header">Sales</div>
+        <div class="card-body">
+            <div class="sc-bar">
+                <div class="sc-seg" role="group" aria-label="Period">
+                    <button type="button" data-m="week" onclick="scMode('week')">7 days</button>
+                    <button type="button" data-m="month" onclick="scMode('month')">Month</button>
+                    <button type="button" data-m="day" onclick="scMode('day')">Date</button>
+                </div>
+                <div class="sc-nav">
+                    <button type="button" id="sc-prev" onclick="scMove(-1)" aria-label="Earlier">&lsaquo;</button>
+                    <span id="sc-label"></span>
+                    <input type="date" class="form-control" id="sc-date" aria-label="Date" onchange="scPick(this.value)" hidden>
+                    <button type="button" id="sc-next" onclick="scMove(1)" aria-label="Later">&rsaquo;</button>
+                </div>
+            </div>
+            <div class="sc-sum"><b id="sc-total"></b><span id="sc-more"></span></div>
+            <div class="sc-plot" id="sc-plot"></div>
+            <div class="sc-note" id="sc-note"></div>
+            <details><summary>Show as a table</summary><table id="sc-table"></table></details>
         </div>
     </div>
 
@@ -123,6 +183,7 @@ function lmeCurSet(c) {
     LME_CUR = String(c || '').replace(/[<>&"']/g, '') || '₱';
     try { sessionStorage.setItem('lme_cur', LME_CUR); } catch (e) {}
     lmeCurPaint();
+    if (typeof SC !== 'undefined' && SC && SC.ok) scLoad();
 }
 lmeCurPaint();
 fetch('/cgi-bin/hotspot.cgi?action=currency_get', { cache:'no-store' })
@@ -157,16 +218,145 @@ function loadIncome(){
             var sync = document.getElementById('inc-sync');
             if (d.synced){ sync.textContent='● Clock synced'; sync.className='sync-ok'; }
             else { sync.textContent='● Clock not synced (NTP pending) — resets paused'; sync.className='sync-warn'; }
+            scNews(d);
             document.getElementById('income-status').textContent = 'Updated ' + new Date().toLocaleTimeString();
         })
         .catch(function(){ document.getElementById('income-status').textContent = 'Failed to load income'; });
 }
 
+// ── Sales chart ──
+// Days are strings YYYY-MM-DD, and "today" is the router's. Calculated in UTC, so no time zone and no summer time can move them.
+var SC = { mode:'week', end:'', today:'', first:'', ok:false, seen:'', seq:0, rows:[], sel:-1 };
+var MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], WD = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function dT(s){ var p = s.split('-'); return Date.UTC(+p[0], p[1]-1, +p[2]); }
+function dS(t){ return new Date(t).toISOString().slice(0,10); }
+function dAdd(s, n){ return dS(dT(s) + n*86400000); }
+function dMonth(s, n){ var p = s.split('-'); return dS(Date.UTC(+p[0], p[1]-1+n, 1)); }      // the 1st, n months on
+function dLong(s){ var d = new Date(dT(s)); return WD[d.getUTCDay()] + ', ' + MON[d.getUTCMonth()] + ' ' + d.getUTCDate(); }
+function hName(h){ h = h % 24; return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); }
+function money(n){ return LME_CUR + fmtNum(n); }
+
+function scRange(){
+    if (SC.mode === 'day') return [SC.end, SC.end];
+    if (SC.mode === 'week') return [dAdd(SC.end, -6), SC.end];
+    var a = dMonth(SC.end, 0); return [a, dAdd(dMonth(a, 1), -1)];
+}
+// called with every answer of loadIncome: the chart asks only when something was sold, reset, or a new day began
+function scNews(d){
+    var key = [d.day, d.daily, d.total].join(' ');
+    if (key === SC.seen) return;
+    var follow = !SC.end || SC.end === SC.today;       // the period shown is the present one
+    SC.seen = key;
+    if (!d.day) return;
+    if (follow) SC.end = d.day;
+    if (follow || scRange()[1] >= d.day) scLoad();
+}
+function scMode(m){ SC.mode = m; if (SC.end > SC.today) SC.end = SC.today; scLoad(); }
+function scPick(v){ if (/^\d{4}-\d\d-\d\d$/.test(v)) { SC.end = v > SC.today ? SC.today : v; scLoad(); } }
+function scMove(n){
+    if (SC.mode === 'month') SC.end = dMonth(SC.end, n);
+    else SC.end = dAdd(SC.end, n * (SC.mode === 'week' ? 7 : 1));
+    if (SC.end > SC.today || (SC.mode === 'month' && SC.end.slice(0,7) === SC.today.slice(0,7))) SC.end = SC.today;
+    scLoad();
+}
+function scLoad(){
+    var r = scRange(), seq = ++SC.seq, plot = document.getElementById('sc-plot');
+    plot.classList.add('wait');
+    fetch('/cgi-bin/hotspot.cgi?action=income_days&from=' + r[0] + '&to=' + r[1], { cache:'no-store' })
+        .then(function(x){ return x.json(); })
+        .then(function(d){
+            if (seq !== SC.seq) return;
+            plot.classList.remove('wait');
+            if (!d || !d.ok) throw 0;
+            SC.ok = true; SC.today = d.today || SC.end; SC.first = d.first || SC.today;
+            document.getElementById('sc').hidden = false;
+            scShow(d, r);
+        })
+        .catch(function(){ if (seq === SC.seq) { plot.classList.remove('wait'); if (SC.ok) document.getElementById('sc-note').textContent = 'The sales could not be loaded.'; } });
+}
+function scShow(d, r){
+    var $ = function(i){ return document.getElementById(i); }, rows = [], note = '', total = 0, i, s;
+    if (SC.mode === 'day') {
+        for (i = 0; i < 24; i++) { rows.push({ name:hName(i) + ' to ' + hName(i+1), tick:i % 6 ? '' : hName(i), v:(d.hours || [])[i] || 0, day:'' }); }
+        total = (d.days || {})[SC.end] || 0;
+        var timed = rows.reduce(function(a, x){ return a + x.v; }, 0);
+        if (SC.end < SC.first) note = 'This day was not recorded. The record starts on ' + dLong(SC.first) + ', ' + SC.first.slice(0,4) + '.';
+        else if (total > timed) note = money(total - timed) + ' of this day has no time (sold before the update, or while the router\'s clock was not set).';
+    } else {
+        var step = r[1].slice(8) - 0;
+        for (s = r[0]; s <= r[1]; s = dAdd(s, 1)) {
+            var dn = +s.slice(8), known = s >= SC.first && s <= SC.today, v = (d.days || {})[s] || 0;
+            rows.push({ name:dLong(s), tick:SC.mode === 'week' ? WD[new Date(dT(s)).getUTCDay()] + ' ' + dn : (dn === 1 || (dn % 5 === 0 && dn < 31) ? String(dn) : ''), v:v, day:known ? s : '', known:known });
+            total += v;
+        }
+        if (r[0] < SC.first) note = r[1] < SC.first ? 'These days were not recorded. The record starts on ' + dLong(SC.first) + ', ' + SC.first.slice(0,4) + '.' : 'Recorded since ' + dLong(SC.first) + '.';
+    }
+    var best = rows.reduce(function(a, x){ return x.v > (a ? a.v : 0) ? x : a; }, null), cnt = rows.filter(function(x){ return x.known; }).length, more = [];
+    if (SC.mode !== 'day' && cnt > 1 && total) more.push(money(Math.round(total / cnt)) + ' a day on average');
+    if (best) more.push((SC.mode === 'day' ? 'busiest: ' : 'best: ') + best.name + ' (' + money(best.v) + ')');
+    $('sc-total').textContent = money(total); $('sc-more').textContent = more.join(' · '); $('sc-note').textContent = note;
+    document.querySelectorAll('.sc-seg button').forEach(function(b){ var on = b.dataset.m === SC.mode; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    $('sc-label').hidden = SC.mode === 'day'; $('sc-date').hidden = SC.mode !== 'day';
+    $('sc-date').value = SC.end; $('sc-date').max = SC.today;
+    var sh = function(x){ return MON[x.slice(5,7) - 1] + ' ' + (+x.slice(8)); };
+    $('sc-label').textContent = SC.mode === 'week' ? sh(r[0]) + ' – ' + sh(r[1]) : MON[r[0].slice(5,7) - 1] + ' ' + r[0].slice(0,4);
+    $('sc-next').disabled = r[1] >= SC.today; $('sc-prev').disabled = r[0] <= SC.first;
+    var t = $('sc-table'); t.textContent = '';
+    rows.forEach(function(x){ if (SC.mode === 'day' ? !x.v : !x.known) return; var tr = t.insertRow(); tr.insertCell().textContent = x.name; tr.insertCell().textContent = money(x.v); });
+    SC.rows = rows; SC.best = best; SC.sel = -1; scDraw();
+}
+function scTicks(max){      // 0 and three or four clean steps
+    if (max < 4) return [0, 1, 2, 3, 4].slice(0, Math.max(max, 1) + 1);
+    var raw = max / 4, p = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10)), k = [1, 2, 2.5, 5, 10].filter(function(m){ return m * p >= raw && (m * p) % 1 === 0; })[0] * p, o = [];
+    for (var v = 0; v < max + k; v += k) o.push(v);
+    return o;
+}
+function scDraw(){
+    var plot = document.getElementById('sc-plot'), W = plot.clientWidth, H = 210, rows = SC.rows, n = rows.length;
+    if (!W || !n) return;
+    var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+    var add = function(tag, at, txt){ var e = document.createElementNS(ns, tag); for (var k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+    var short = function(v){ return v >= 10000 ? (v / 1000) + 'K' : fmtNum(v); };
+    var ticks = scTicks(SC.best ? SC.best.v : 0), top = ticks[ticks.length - 1], L = Math.max(18, short(top).length * 6.6 + 10), T = 18, B = H - 22, slot = (W - L) / n, bw = Math.min(24, Math.max(2, slot - Math.max(2, slot * .3)));
+    var y = function(v){ return B - v / top * (B - T); };
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('height', H); svg.setAttribute('tabindex', '0'); svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Sales, ' + document.getElementById('sc-total').textContent + ' in total. Arrow keys read the bars; the table below has all numbers.');
+    ticks.forEach(function(v){ add('line', { x1:L, x2:W, y1:Math.round(y(v)) + .5, y2:Math.round(y(v)) + .5, 'class':'g' }); add('text', { x:L - 7, y:y(v) + 4, 'text-anchor':'end' }, short(v)); });
+    var hits = [];
+    rows.forEach(function(x, i){
+        var cx = L + slot * (i + .5), h = B - y(x.v), q = Math.min(4, bw / 2, h);
+        hits.push(add('rect', { x:L + slot * i, y:T, width:slot, height:B - T, 'class':'h', 'data-i':i }));
+        if (x.v > 0) add('path', { 'class':'b', style:'pointer-events:none', d:'M' + (cx - bw/2) + ' ' + B + 'V' + (B - h + q) + 'q0 ' + (-q) + ' ' + q + ' ' + (-q) + 'h' + (bw - 2*q) + 'q' + q + ' 0 ' + q + ' ' + q + 'V' + B + 'z' });
+        if (x.tick) add('text', { x:cx, y:H - 6, 'text-anchor':SC.mode === 'day' && !i ? 'start' : 'middle', dx:SC.mode === 'day' && !i ? -bw/2 : 0 }, slot * (n < 10 ? 1 : 5) < 40 && n < 10 ? x.tick.split(' ')[1] : x.tick);
+        // one number on the chart, the best; with a few bars each has its own
+        if (x.v > 0 && (n < 10 || x === SC.best)) add('text', { x:Math.min(Math.max(cx, L + 14), W - 14), y:B - h - 5, 'text-anchor':'middle', 'class':'v', style:'pointer-events:none' }, short(x.v));
+    });
+    var tip = document.createElement('div'); tip.className = 'sc-tip'; tip.hidden = true;
+    var show = function(i){
+        hits.forEach(function(e, k){ e.classList.toggle('on', k === i); }); SC.sel = i; tip.hidden = i < 0; if (i < 0) return;
+        var x = rows[i], b = document.createElement('b'); b.textContent = SC.mode !== 'day' && !x.known ? 'no record' : money(x.v);
+        tip.textContent = ''; tip.appendChild(b); tip.appendChild(document.createTextNode(x.name + (x.day ? ' – tap for the hours' : '')));
+        tip.style.left = Math.min(Math.max(L + slot * (i + .5) - tip.offsetWidth / 2, 0), W - tip.offsetWidth) + 'px';
+    };
+    var go = function(i){ if (rows[i] && rows[i].day) { SC.mode = 'day'; SC.end = rows[i].day; scLoad(); } else show(i); };
+    svg.addEventListener('pointermove', function(e){ var i = e.target.getAttribute('data-i'); if (i != null && e.pointerType === 'mouse') show(+i); });
+    svg.addEventListener('pointerleave', function(e){ if (e.pointerType === 'mouse') show(-1); });
+    svg.addEventListener('click', function(e){ var i = e.target.getAttribute('data-i'); if (i != null) go(+i); });
+    svg.addEventListener('keydown', function(e){
+        var k = { ArrowRight:1, ArrowLeft:-1 }[e.key];
+        if (k) { e.preventDefault(); show(Math.min(Math.max(SC.sel + k, 0), n - 1)); } else if (e.key === 'Enter' && SC.sel >= 0) go(SC.sel); else if (e.key === 'Escape') show(-1);
+    });
+    svg.addEventListener('blur', function(){ show(-1); });
+    plot.textContent = ''; plot.appendChild(svg); plot.appendChild(tip);
+}
+var _scW = 0;
+window.addEventListener('resize', function(){ var w = document.getElementById('sc-plot').clientWidth; if (w && w !== _scW) { _scW = w; scDraw(); } });
+
 // ── Manual reset of a single counter ──
 async function resetIncome(which, label){
     var msg = (which === 'total')
-        ? 'Reset the ALL-TIME TOTAL to ' + LME_CUR + '0? This wipes lifetime earnings and cannot be undone.'
-        : 'Reset the "' + label + '" counter to ' + LME_CUR + '0?';
+        ? 'Reset the ALL-TIME TOTAL to ' + LME_CUR + '0? This wipes lifetime earnings and the days in the sales chart, and cannot be undone.'
+        : 'Reset the "' + label + '" counter to ' + LME_CUR + '0?' + (SC.ok ? ' The sales chart keeps these sales.' : '');
     if (!(await lmeConfirm(msg, {title:'Reset counter', okText:'Reset', danger:true}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=income_reset', {
         method:'POST',
@@ -175,7 +365,7 @@ async function resetIncome(which, label){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d && d.ok){ toastr.success(label + ' counter reset'); loadIncome(); }
+        if (d && d.ok){ toastr.success(label + ' counter reset'); SC.seen = ''; loadIncome(); }
         else { toastr.error('Reset failed: ' + ((d && d.error) || '')); }
     })
     .catch(function(){ toastr.error('Reset request failed'); });
