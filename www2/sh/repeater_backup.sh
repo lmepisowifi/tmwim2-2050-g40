@@ -10,14 +10,14 @@
 # Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
 # presenting this as your own original work.
 # ---------------------------------------------------------------------------
-# repeater_backup.sh - the 2.4 GHz repeater takes over while the 5 GHz one cannot connect (WLAN > Basic Settings).
+# repeater_backup.sh - the 2.4 GHz repeater takes over while the 5 GHz one cannot connect (WLAN > WiFi Basic).
 #   start | stop | boot | run | status
 #
 # Only one of the two connections is ever in use, so there is no loop although both lead to the same network:
 #   - The 2.4 GHz repeater is OFF in the saved settings. It is switched on in the memory only, so after a power cut it is off again.
 #   - ebtables shuts the bridge port of the one that is not in use, before the other one is opened. If that rule cannot be set,
 #     nothing is switched on.
-# When the 5 GHz repeater is a WAN (WAN conversion), the 2.4 GHz one becomes the WAN for as long as it is needed.
+# When the 5 GHz repeater is a WAN (Interfaces > DHCP Client), the 2.4 GHz one becomes the WAN for as long as it is needed.
 BB=busybox
 ROOT=${RB_ROOT:-/lmepisowifi}; PROC=${RB_PROC:-/proc}; NET=${RB_NET:-/sys/class/net}; UDP=${RB_UDP:-/var/run}
 CONF=$ROOT/repeater_backup.env

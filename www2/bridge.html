@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        /* The card list of the hotspot's Sessions page: one block per device, so nothing is off-screen on a phone */
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        code { color:var(--text-soft, #ccc); font-size:12px; }
+        .status-pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+        .sess-search { margin-bottom:12px; }
+        .sess-search .form-control { min-height:44px; }
+        /* style.css gives .card-header a fixed height and .form-select its height and padding with !important, hence the !important here */
+        .sess-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:nowrap; height:auto !important; min-height:38px; padding:3px 14px 2px !important; }
+        .sess-title { display:flex; align-items:center; gap:8px; flex:1 1 auto; min-width:0; }
+        .sess-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .sess-round {
+            position:relative; flex:none; width:32px; height:32px; padding:0; border-radius:50%; border:1px solid var(--border-color); background:transparent;
+            color:var(--text-primary); display:inline-flex; align-items:center; justify-content:center; cursor:pointer;
+        }
+        .sess-round::after { content:""; position:absolute; top:-7px; right:-7px; bottom:-7px; left:-7px; }   /* 32 px to look at, 44 px to tap */
+        .sess-round:hover { background:var(--bg-surface-hover); }
+        .sess-round:focus-visible { outline:2px solid var(--focus-ring-color, var(--accent-color, #fff)); outline-offset:2px; }
+        .sess-filter { flex:none; display:flex; align-items:center; gap:6px; font-size:13px; margin:0; font-weight:400; white-space:nowrap; }
+        .sess-filter select { height:32px !important; min-height:0; width:auto; max-width:46vw; padding:0 30px 0 10px !important; text-overflow:ellipsis; }
+        @media (max-width:480px) { .sess-head { padding-left:10px !important; padding-right:10px !important; gap:6px; } .sess-filter-lbl { display:none; } }
+        .sess-card { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .sess-card:last-child { border-bottom:none; }
+        .sess-card[hidden], .sc-info [hidden] { display:none; }
+        .sc-info { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:14px; line-height:1.55; }
+        .sc-info code { font-size:13px; }
+        .sc-v { white-space:nowrap; }
+        .sc-lbl, .sc-ip { color:var(--text-secondary); }
+        .sc-name { font-weight:700; }
+        .sc-ip { font-size:12px; line-height:1.4; }
+        .sc-side { flex:none; }
+        .intro { font-size:12px; color:var(--text-secondary); margin:10px 2px 0; }
+        @media (max-width:400px) {
+            .sess-card { padding:10px; gap:6px; }
+            .sc-info { font-size:13px; }
+            .sc-info code { font-size:12px; }
+            .status-pill { padding:4px 8px; font-size:11px; }
+        }
+        .set-row { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .set-row:last-of-type { border-bottom:none; }
+        .set-row[hidden] { display:none; }
+        .set-txt { flex:1 1 auto; min-width:0; font-size:14px; }
+        .set-txt label { margin:0; font-weight:600; }
+        .set-help { font-size:12px; line-height:1.45; color:var(--text-secondary); }
+        .set-in { flex:none; display:flex; align-items:center; gap:6px; font-size:13px; }
+        .set-in .form-control { width:96px; min-height:38px; }
+        .set-in .form-check-input { margin:0; }
+        .set-in.wide .form-control { width:150px; }
+        .set-foot { padding:12px 14px; border-top:1px solid var(--border-color); }
+        .set-warn { font-size:12px; color:var(--lme-warning, #d9a441); padding:0 14px 12px; }
+        .set-warn[hidden] { display:none; }
+        .status-pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:960px;">
+
+    <div class="card mb-3">
+        <div class="card-header">Bridging</div>
+        <div class="card-body p-0">
+            <div class="set-row">
+                <div class="set-txt"><label for="age">Ageing Time</label><div class="set-help">How long a silent device is remembered.</div></div>
+                <div class="set-in"><input type="number" class="form-control" id="age" min="10" max="65535" inputmode="numeric"> seconds</div>
+            </div>
+            <div class="set-row">
+                <div class="set-txt"><label for="stp">802.1d Spanning Tree</label><div class="set-help">Finds a loop between the LAN ports and shuts one of them. A device plugged into a LAN port then waits about 40 seconds for its connection.</div></div>
+                <div class="set-in form-switch p-0"><input class="form-check-input" type="checkbox" role="switch" id="stp"></div>
+            </div>
+            <div class="set-warn" id="live" hidden></div>
+            <div class="set-foot"><button type="button" class="btn btn-primary w-100" id="save" onclick="save()" disabled>Apply</button></div>
+        </div>
+    </div>
+    <p class="intro mb-3">For the LAN (br0). The hotspot's own network is not changed.</p>
+
+    <div class="sess-search">
+        <input type="search" id="search" class="form-control" placeholder="MAC Search..." aria-label="MAC Search" autocomplete="off" oninput="applyView()">
+    </div>
+
+    <div class="card">
+        <div class="card-header sess-head">
+            <div class="sess-title">
+                <span class="sess-title-text">MAC Table<span id="count"></span></span>
+                <button type="button" class="sess-round" onclick="refresh(true)" aria-label="Refresh" title="Refresh">
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path d="M13.6 1.8v2.9h-2.9"/></svg>
+                </button>
+            </div>
+            <label class="sess-filter"><span class="sess-filter-lbl">Filter:</span>
+                <select id="dev" class="form-select form-select-sm" aria-label="Port" onchange="applyView()"><option value="">All ports</option></select>
+            </label>
+        </div>
+        <div class="card-body p-0">
+            <div class="empty-state" id="empty">Loading…</div>
+            <div id="list" hidden></div>
+        </div>
+    </div>
+    <p class="intro">Every device that sent something through the router's bridges, and the port it is behind. A device leaves the list when it was silent for the ageing time.</p>
+
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+
+function setText(el, t){ if (el.textContent !== t) el.textContent = t; }
+function setPill(p, cls, text, title){
+    if (p.className !== 'status-pill ' + cls) p.className = 'status-pill ' + cls;
+    setText(p, text);
+    if (p.title !== (title || '')) p.title = title || '';
+}
+// Brings the cards in line with the list. Cards that stay are kept and only changed where something is different, so the scroll
+// position and a selected text stay as they are. fill() returns the text that the search looks in.
+function syncCards(list, key, inner, fill){
+    var box = document.getElementById('list'), at = box.firstElementChild, have = {}, keep = {};
+    list.forEach(function(x){ keep[key(x)] = true; });
+    Array.prototype.slice.call(box.children).forEach(function(c){
+        if (keep[c.dataset.key]) { have[c.dataset.key] = c; return; }
+        if (c === at) at = c.nextElementSibling;
+        box.removeChild(c);
+    });
+    list.forEach(function(x){
+        var c = have[key(x)];
+        if (!c){
+            c = document.createElement('div'); c.className = 'sess-card'; c.dataset.key = key(x);
+            c.innerHTML = '<div class="sc-info">' + inner + '</div><div class="sc-side"><span class="sc-pill"></span></div>';
+            c.pill = c.querySelector('.sc-pill'); have[key(x)] = c;
+        }
+        if (c === at) at = at.nextElementSibling;
+        else box.insertBefore(c, at);
+        c.find = fill(c, x).toLowerCase();
+    });
+}
+var _seq = 0, _loaded = false, _note = 'Loading…';    // _note: what is shown when there is nothing to list
+// Search and filter: hides cards and sets the number in the title, "(3)" or "(1 of 3)"
+function applyView(){
+    var q = document.getElementById('search').value.trim().toLowerCase(), sel = document.getElementById('dev'), dev = sel ? sel.value : '';
+    var cards = document.getElementById('list').children, n = 0, i;
+    var plain = q.replace(/[^0-9a-f]/g, ''), mac = /^[0-9a-f]{2}([:-]?[0-9a-f]{1,2})+$/.test(q) ? plain : '';    // a MAC without colons is found too
+    for (i = 0; i < cards.length; i++){
+        var c = cards[i], show = (!dev || c.dataset.dev === dev) && (!q || c.find.indexOf(q) >= 0 || (mac !== '' && c.find.replace(/:/g, '').indexOf(mac) >= 0));
+        if (c.hidden === show) c.hidden = !show;
+        if (show) n++;
+    }
+    setText(document.getElementById('count'), !cards.length ? '' : n === cards.length ? ' (' + n + ')' : ' (' + n + ' of ' + cards.length + ')');
+    var empty = document.getElementById('empty');
+    setText(empty, cards.length ? 'No device matches' : _note);
+    empty.style.display = n ? 'none' : 'block';
+    document.getElementById('list').hidden = !n;
+}
+// use(d) shows the answer. When a refresh fails, the last list stays.
+function load(action, manual, use){
+    var seq = ++_seq;    // an older answer that arrives late must not overwrite a newer one
+    return fetch('/cgi-bin/lme.cgi?action=' + action, { cache:'no-store' })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (seq !== _seq) return;
+            if (!d.ok) throw new Error('not ok');
+            use(d); _loaded = true; applyView();
+        })
+        .catch(function(){
+            if (seq !== _seq) return;
+            if (!_loaded) { _note = 'Failed to load the list'; applyView(); }
+            else if (manual === true) toastr.error('Failed to load the list');
+        });
+}
+
+function portName(p){
+    var m;
+    if ((m = /^eth0\.([2-5])(\.0)?$/.exec(p))) return 'LAN ' + (m[1] - 1);
+    if ((m = /^wlan([01])(?:-(vxd|vap([0-3])))?$/.exec(p))) return (m[1] === '0' ? '5 GHz' : '2.4 GHz') + (m[2] === 'vxd' ? ' repeater' : m[3] ? ' WiFi, VAP ' + (+m[3] + 1) : ' WiFi');
+    return p;
+}
+function ago(s){ return s < 60 ? s + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : Math.floor(s / 3600) + ' h'; }
+function refresh(manual){
+    load('bridge_macs', manual, function(d){
+        var list = (d.entries || []).sort(function(a, b){ return (a.local - b.local) || (a.br < b.br ? -1 : a.br > b.br ? 1 : a.port < b.port ? -1 : a.port > b.port ? 1 : a.mac < b.mac ? -1 : 1); });
+        var sel = document.getElementById('dev'), was = sel.value, names = [];
+        list.forEach(function(e){ if (names.indexOf(e.port) < 0) names.push(e.port); });
+        if (was && names.indexOf(was) < 0) names.push(was);
+        names.sort();
+        if (names.join() !== sel.dataset.names){
+            sel.dataset.names = names.join();
+            while (sel.options.length > 1) sel.remove(1);
+            names.forEach(function(n){ sel.add(new Option(portName(n), n)); });
+            sel.value = was;
+        }
+        _note = 'No device yet';
+        syncCards(list, function(e){ return e.br + ' ' + e.port + ' ' + e.mac; },
+            '<div><span class="sc-lbl">MAC:</span> <code class="sc-v sc-mac"></code></div><div><span class="sc-lbl">Port:</span> <strong class="sc-v sc-dev"></strong> <span class="sc-ip sc-br"></span></div>',
+            function(c, e){
+                c.dataset.dev = e.port;
+                setText(c.querySelector('.sc-mac'), e.mac);
+                setText(c.querySelector('.sc-dev'), portName(e.port));
+                setText(c.querySelector('.sc-br'), e.br === 'br1' ? 'Hotspot' : 'LAN');
+                if (e.local) setPill(c.pill, 'idle', 'Router', "The router's own address"); else setPill(c.pill, 'ok', ago(e.age), 'Time since it last sent something');
+                return e.mac;
+            });
+    });
+}
+function show(d){
+    document.getElementById('age').value = d.age; document.getElementById('stp').checked = d.stp === 1;
+    var w = document.getElementById('live'), t = d.stp !== d.live_stp ? 'Spanning Tree is ' + (d.live_stp ? 'still on' : 'not running yet') + '. It changes at the next reboot.' : '';
+    w.textContent = t; w.hidden = !t;
+}
+function getSet(){
+    return fetch('/cgi-bin/lme.cgi?action=bridge_get', { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok || d.age === null || d.stp === null) throw new Error();
+        show(d); document.getElementById('save').disabled = false;
+    });
+}
+function save(){
+    var b = document.getElementById('save'), age = document.getElementById('age').value;
+    if (!/^\d+$/.test(age) || +age < 10 || +age > 65535) { toastr.error('The ageing time must be 10 to 65535 seconds'); return; }
+    b.disabled = true; b.textContent = 'Applying…';
+    fetch('/cgi-bin/lme.cgi?action=bridge_save', { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:'age=' + (+age) + '&stp=' + (document.getElementById('stp').checked ? 1 : 0) })
+        .then(function(r){ return r.json(); })
+        .then(function(d){ if (!d.ok) throw new Error(d.error); toastr.success('Saved'); return getSet().then(function(){ refresh(); }, function(){}); })
+        .catch(function(e){ toastr.error(e.message && e.message.indexOf('fetch') < 0 && e.name === 'Error' ? e.message : 'No answer. If you are connected through a LAN port, wait a minute and reload.'); })
+        .then(function(){ b.disabled = false; b.textContent = 'Apply'; });
+}
+getSet().catch(function(){ toastr.error('Failed to load the settings'); });
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

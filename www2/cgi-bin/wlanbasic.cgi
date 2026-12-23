@@ -1140,7 +1140,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         [ "$(mib_field WLAN_MBSSIB_TBL.5.encrypt)" != 1 ] || http_err "409 Conflict" "The 5 GHz repeater uses WEP. The backup does not work with WEP."
         [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanDisabled)" = 0 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is off. The backup needs it."
         [ "$(mib_field WLAN1_MBSSIB_TBL.0.wlanMode)" != 1 ] || http_err "409 Conflict" "The 2.4 GHz WiFi is in client mode. The backup needs it as an access point."
-        if ! rb_on && rep_is_wan wlan1-vxd; then http_err "409 Conflict" "The 2.4 GHz repeater is a WAN of its own. Remove it in WAN Conversion first."; fi
+        if ! rb_on && rep_is_wan wlan1-vxd; then http_err "409 Conflict" "The 2.4 GHz repeater is a WAN of its own. Remove it in Interfaces > DHCP Client first."; fi
         [ "$(printf '%s' "$R_SSID" | busybox wc -c)" -le 32 ] || http_err "400 Bad Request" "The network name is longer than 32 characters."
         R_OWNP=0
         if [ -n "$R_PSK" ]; then
@@ -2306,7 +2306,7 @@ rs2Password=$FORM_RS2KEY"
     # interface, optionally pins LME_BSSID_LOCKING (see save_bssid_lock; only
     # when the firmware has that key), then applies.
     if [ "$ACTION" = "sta_connect" ]; then
-        [ "$BAND" = 24 ] && rb_on && http_err "409 Conflict" "The 2.4 GHz repeater is the backup of the 5 GHz one. Change its network in WLAN > Basic Settings > 2.4 GHz Backup."
+        [ "$BAND" = 24 ] && rb_on && http_err "409 Conflict" "The 2.4 GHz repeater is the backup of the 5 GHz one. Change its network in WLAN > WiFi Basic > 2.4 GHz Backup."
         FORM_SSID=$(pd_str ssid)
         FORM_ENC=$(pd_int  encrypt           0)
         FORM_UC=$(pd_int   unicastCipher     0)

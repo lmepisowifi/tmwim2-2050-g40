@@ -82,7 +82,7 @@ wait_for_iface() {
 ( sleep 10; sh /lmepisowifi/www2/sh/syslog_ctl.sh boot ) >/dev/null 2>&1 &
 
 # ---------------------------------------------------------------------------
-# The 2.4 GHz repeater as the backup of the 5 GHz one (WLAN > Basic Settings). Ends at once when it is off.
+# The 2.4 GHz repeater as the backup of the 5 GHz one (WLAN > WiFi Basic). Ends at once when it is off.
 # ---------------------------------------------------------------------------
 sh /lmepisowifi/www2/sh/repeater_backup.sh boot </dev/null >/dev/null 2>&1 &
 

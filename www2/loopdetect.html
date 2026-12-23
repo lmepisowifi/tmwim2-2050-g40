@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .set-row { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:12px 14px; border-bottom:1px solid var(--border-color); }
+        .set-row:last-of-type { border-bottom:none; }
+        .set-row[hidden] { display:none; }
+        .set-txt { flex:1 1 auto; min-width:0; font-size:14px; }
+        .set-txt label { margin:0; font-weight:600; }
+        .set-help { font-size:12px; line-height:1.45; color:var(--text-secondary); }
+        .set-in { flex:none; display:flex; align-items:center; gap:6px; font-size:13px; }
+        .set-in .form-control { width:96px; min-height:38px; }
+        .set-in .form-check-input { margin:0; }
+        .set-in.wide .form-control { width:150px; }
+        .set-foot { padding:12px 14px; border-top:1px solid var(--border-color); }
+        .set-warn { font-size:12px; color:var(--lme-warning, #d9a441); padding:0 14px 12px; }
+        .set-warn[hidden] { display:none; }
+        .status-pill { display:inline-block; padding:6px 14px; border-radius:999px; font-size:13px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
+        .status-pill.ok   { background:rgba(76,175,80,.2);  color:var(--lme-ok, #81c784); }
+        .status-pill.bad  { background:rgba(244,67,54,.2);  color:var(--lme-danger, #e57373); }
+        .status-pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:960px;">
+
+    <div class="card mb-3" id="none" hidden><div class="card-body">This firmware has no loop detection.</div></div>
+
+    <div id="page">
+    <div class="card mb-3">
+        <div class="card-header">Loop Detection</div>
+        <div class="card-body p-0">
+            <div class="set-row">
+                <div class="set-txt"><label for="on">Enable</label><div class="set-help">Finds a cable that leads back into the router and switches that LAN port off.</div></div>
+                <div class="set-in form-switch p-0"><input class="form-check-input" type="checkbox" role="switch" id="on" onchange="rows()"></div>
+            </div>
+            <div class="set-row lbd"><div class="set-txt"><label for="every">Detection Interval</label><div class="set-help">1 to 60</div></div>
+                <div class="set-in"><input type="number" class="form-control" id="every" min="1" max="60" inputmode="numeric"> seconds</div></div>
+            <div class="set-row lbd"><div class="set-txt"><label for="retry">Recovery Interval</label><div class="set-help">10 to 1800. The port is tried again after this time.</div></div>
+                <div class="set-in"><input type="number" class="form-control" id="retry" min="10" max="1800" inputmode="numeric"> seconds</div></div>
+            <div class="set-row lbd"><div class="set-txt"><label for="type">EtherType</label><div class="set-help">Of the test packets. FFFA is right for almost everyone.</div></div>
+                <div class="set-in">0x <input type="text" class="form-control" id="type" maxlength="4" autocomplete="off" spellcheck="false"></div></div>
+            <div class="set-row lbd"><div class="set-txt"><label for="vlans">VLAN ID</label><div class="set-help">With commas, e.g. 0,45,46. 0 is untagged.</div></div>
+                <div class="set-in wide"><input type="text" class="form-control" id="vlans" autocomplete="off" spellcheck="false"></div></div>
+            <div class="set-warn" id="live" hidden></div>
+            <div class="set-foot"><button type="button" class="btn btn-primary w-100" id="save" onclick="save()" disabled>Apply</button></div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">Status</div>
+        <div class="card-body p-0" id="ports"><div class="set-row"><div class="set-help">Loading…</div></div></div>
+    </div>
+    </div>
+
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+var $id = function(x){ return document.getElementById(x); };
+function rows(){ var on = $id('on').checked; Array.prototype.forEach.call(document.querySelectorAll('.lbd'), function(r){ r.hidden = !on; }); }
+function status(d){
+    var box = $id('ports'); box.textContent = '';
+    d.ports.forEach(function(s, i){
+        var r = document.createElement('div'), n = document.createElement('div'), p = document.createElement('span');
+        r.className = 'set-row'; n.className = 'set-txt'; n.textContent = 'LAN ' + (i + 1);
+        p.className = 'status-pill ' + (!d.running ? 'idle' : s ? 'bad' : 'ok');
+        p.textContent = !d.running ? 'Not checked' : s === 1 ? 'Loop, port is off' : s ? 'Loop' : 'No loop';
+        r.appendChild(n); r.appendChild(p); box.appendChild(r);
+    });
+    if (!d.ports.length) box.innerHTML = '<div class="set-row"><div class="set-help">No status from the router</div></div>';
+    var t = d.on === 1 && !d.running ? 'Loop detection is not running.' : '';
+    $id('live').textContent = t; $id('live').hidden = !t;
+}
+function get(form){
+    return fetch('/cgi-bin/lme.cgi?action=loop_get', { cache:'no-store' }).then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok) { $id('none').hidden = false; $id('page').hidden = true; return; }
+        status(d);
+        if (form) { $id('on').checked = d.on === 1; ['every', 'retry', 'type', 'vlans'].forEach(function(k){ $id(k).value = d[k]; }); rows(); $id('save').disabled = false; }
+    });
+}
+function save(){
+    var b = $id('save'), on = $id('on').checked, q = new URLSearchParams({ on: on ? 1 : 0 });
+    if (on) { ['every', 'retry', 'type', 'vlans'].forEach(function(k){ q.set(k, $id(k).value.trim()); }); q.set('type', ('0000' + $id('type').value.trim().replace(/^0x/i, '')).slice(-4)); }
+    b.disabled = true; b.textContent = 'Applying…';
+    fetch('/cgi-bin/lme.cgi?action=loop_save', { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' }, body:q.toString() })
+        .then(function(r){ return r.json(); })
+        .then(function(d){
+            if (!d.ok) throw new Error(d.error);
+            if (d.live) toastr.success('Saved'); else toastr.warning('Saved. It takes effect at the next reboot.');
+            return new Promise(function(f){ setTimeout(f, 1500); }).then(function(){ return get(true); }).catch(function(){});
+        })
+        .catch(function(e){ toastr.error(e.name === 'Error' && e.message ? e.message : 'Failed to save the settings'); })
+        .then(function(){ b.disabled = false; b.textContent = 'Apply'; });
+}
+get(true).catch(function(){ toastr.error('Failed to load the settings'); });
+setInterval(function(){ if (!document.hidden) get(false).catch(function(){}); }, 10000);
+</script>
+</body>
+</html>

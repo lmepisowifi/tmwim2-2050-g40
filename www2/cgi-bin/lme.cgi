@@ -57,6 +57,9 @@ busybox mv "$_SESS_TMP" "$SESSION_FILE"
 # `echo "$QUERY_STRING" | busybox grep -q "action=..."` -- a subshell plus a grep exec each,
 # and the actions the dashboard polls every few seconds sit 15-21 tests deep, so the
 # dispatch alone cost more processes than the handler.  Same substring semantics, zero forks.
+mib_num() { mib get "$1" 2>/dev/null | busybox sed -n 's/^[^=]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' | busybox head -n 1; }
+post_num() { case "&$POST_DATA&" in *"&$1="*) _pn="&$POST_DATA&"; _pn=${_pn#*"&$1="}; _pn=${_pn%%&*}; case "$_pn" in ''|*[!0-9]*|???????*) ;; *) printf '%s' "$_pn" | busybox sed 's/^0*\([0-9]\)/\1/' ;; esac ;; esac; }
+lan_tool() { [ -x /lmepisowifi/www2/tool/lanapply ] || chmod 755 /lmepisowifi/www2/tool/lanapply 2>/dev/null; /lmepisowifi/www2/tool/lanapply "$@"; }
 qs_has() {
     case "$QUERY_STRING" in
         *"$1"*) return 0 ;;
@@ -916,6 +919,55 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         if [ -n "$LO_BL" ]; then LO_B=false; [ "$LO_BL" != 0 ] && LO_B=true; fi
         printf "Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n"
         printf '{"ok":true,"igmp":%s,"block":%s}' "$LO_I" "$LO_B"
+        exit 0
+    fi
+
+    # --- action=bridge_get: MAC ageing time and spanning tree of the LAN bridge: saved, and as it runs now ---
+    if qs_has "action=bridge_get"; then
+        BR_A=$(mib_num BR_AGEING_TIME); BR_S=$(mib_num BR_STP_ENABLED); BR_LA=0; BR_LS=0
+        [ -r /sys/class/net/br0/bridge/ageing_time ] && read -r BR_LA < /sys/class/net/br0/bridge/ageing_time
+        [ -r /sys/class/net/br0/bridge/stp_state ] && read -r BR_LS < /sys/class/net/br0/bridge/stp_state
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n{"ok":true,"age":%s,"stp":%s,"live_age":%s,"live_stp":%s}' \
+            "${BR_A:-null}" "${BR_S:-null}" "$((BR_LA / 100))" "$([ "$BR_LS" = 0 ] && echo 0 || echo 1)"
+        exit 0
+    fi
+    # --- action=bridge_macs: which device is behind which port, on the LAN's and the hotspot's bridge ---
+    if qs_has "action=bridge_macs"; then
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+        for _b in br0 br1; do
+            [ -d /sys/class/net/$_b/brif ] || continue
+            for _p in /sys/class/net/$_b/brif/*; do [ -r "$_p/port_no" ] && read -r _n < "$_p/port_no" && echo "P $_b $((_n)) ${_p##*/}"; done
+            echo "B $_b"; /bin/brctl showmacs $_b 2>/dev/null
+        done | busybox awk '
+            BEGIN { printf "{\"ok\":true,\"entries\":[" }
+            $1 == "P" { p[$2 " " $3] = $4; next }
+            $1 == "B" { b = $2; next }
+            $2 ~ /^[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F:]+$/ && length($2) == 17 {
+                n = p[b " " ($1 + 0)]; if (n == "") n = "port " ($1 + 0); gsub(/[^A-Za-z0-9._ -]/, "", n)
+                printf "%s{\"mac\":\"%s\",\"port\":\"%s\",\"br\":\"%s\",\"local\":%s,\"age\":%d}", s, tolower($2), n, b, ($3 == "yes" ? "true" : "false"), $4 + 0
+                s = ","
+            }
+            END { printf "]}" }'
+        exit 0
+    fi
+    # --- action=loop_get: the vendor's loop detection (/bin/loopback) on the LAN ports ---
+    if qs_has "action=loop_get"; then
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+        LD_ON=$(mib_num LBD_ENABLE)
+        if [ -z "$LD_ON" ] || [ ! -x /bin/loopback ]; then printf '{"ok":false,"error":"This firmware has no loop detection"}'; exit 0; fi
+        LD_N=$(mib get LBD_VLAN_TBL.NUM 2>/dev/null | busybox sed -n 's/.*NUM=\([0-9]*\).*/\1/p'); LD_V=""; LD_I=0
+        while [ $LD_I -lt "${LD_N:-0}" ]; do LD_V="$LD_V${LD_V:+,}$(mib_num LBD_VLAN_TBL.$LD_I.vid)"; LD_I=$((LD_I + 1)); done
+        LD_RUN=false
+        if [ "$(mib_num PON_MODE)" = 2 ]; then      # EPON: the OAM daemon does it, and answers in a file
+            [ "$LD_ON" = 1 ] && LD_RUN=true
+            oamcli get ctc loopdetect >/dev/null 2>&1; LD_P=$(busybox awk '$1 ~ /^[0-9]$/ { printf "%s%d", s, ($5 > 0); s = "," }' /tmp/loopdetect 2>/dev/null)
+        else
+            [ -r /var/run/loopback.pid ] && read -r LD_PID < /var/run/loopback.pid && [ -d "/proc/$LD_PID" ] && LD_RUN=true
+            LD_P=$(mib get LBD_PORT_STATUS 2>/dev/null | busybox sed -n 's/^[^=]*=//p' | busybox awk '{ n = split($0, a, /[ ,]+/); for (i = 1; i <= n; i++) if (a[i] ~ /^[0-9]+$/) { printf "%s%d", s, a[i]; s = "," } }')
+        fi
+        LD_T=$(mib_num LBD_ETHER_TYPE)
+        printf '{"ok":true,"on":%s,"every":%s,"retry":%s,"type":"%04X","vlans":"%s","running":%s,"ports":[%s]}' "$LD_ON" "$(mib_num LBD_EXIST_PERIOD)" \
+            "$(mib_num LBD_CANCEL_PERIOD)" "${LD_T:-65530}" "$LD_V" "$LD_RUN" "$LD_P"
         exit 0
     fi
 
@@ -2099,6 +2151,60 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     if qs_has "action=syslog_clear"; then
         sh /lmepisowifi/www2/sh/syslog_ctl.sh clear
         printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}'
+        exit 0
+    fi
+
+    # --- action=bridge_save: age=10..65535 stp=0|1, as the stock Bridging page ---
+    if qs_has "action=bridge_save"; then
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n'
+        BR_A=$(post_num age); BR_S=$(post_num stp)
+        [ -n "$BR_A" ] && [ "$BR_A" -ge 10 ] && [ "$BR_A" -le 65535 ] || { printf '{"ok":false,"error":"The ageing time must be 10 to 65535 seconds"}'; exit 0; }
+        case "$BR_S" in 0|1) ;; *) printf '{"ok":false,"error":"Nothing to save"}'; exit 0 ;; esac
+        mib set BR_AGEING_TIME "$BR_A" >/dev/null 2>&1; mib set BR_STP_ENABLED "$BR_S" >/dev/null 2>&1
+        [ "$(mib_num BR_AGEING_TIME)" = "$BR_A" ] && [ "$(mib_num BR_STP_ENABLED)" = "$BR_S" ] || { printf '{"ok":false,"error":"Could not save the settings"}'; exit 0; }
+        mib commit >/dev/null 2>&1
+        BR_L=true; /bin/brctl setageing br0 "$BR_A" >/dev/null 2>&1 || BR_L=false
+        BR_LS=0; [ -r /sys/class/net/br0/bridge/stp_state ] && read -r BR_LS < /sys/class/net/br0/bridge/stp_state; [ "$BR_LS" = 0 ] || BR_LS=1
+        if [ "$BR_LS" != "$BR_S" ]; then
+            # the switch chip must hand the spanning tree frames of the LAN ports to the kernel, or the bridge hears nothing there
+            if [ "$BR_S" = 1 ]; then
+                if lan_tool stp on </dev/null >/dev/null 2>&1; then /bin/brctl setfd br0 20 >/dev/null 2>&1; /bin/brctl stp br0 on >/dev/null 2>&1 || BR_L=false; else BR_L=false; fi
+            else
+                /bin/brctl stp br0 off >/dev/null 2>&1 || BR_L=false; /bin/brctl setfd br0 1 >/dev/null 2>&1; lan_tool stp off </dev/null >/dev/null 2>&1
+            fi
+        fi
+        printf '{"ok":true,"live":%s}' "$BR_L"
+        exit 0
+    fi
+    # --- action=loop_save: on=0|1 every=1..60 retry=10..1800 type=HEX vlans=0,45,46, as the stock Loop Detection page ---
+    if qs_has "action=loop_save"; then
+        printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n'
+        ld_no() { printf '{"ok":false,"error":"%s"}' "$1"; exit 0; }
+        [ -n "$(mib_num LBD_ENABLE)" ] && [ -x /bin/loopback ] || ld_no "This firmware has no loop detection"
+        LD_ON=$(post_num on); case "$LD_ON" in 0|1) ;; *) ld_no "Nothing to save" ;; esac
+        if [ "$LD_ON" = 1 ]; then
+            LD_E=$(post_num every); LD_R=$(post_num retry)
+            LD_T=$(printf '%s' "&$POST_DATA" | busybox sed -n 's/.*&type=\([0-9A-Fa-f]\{4\}\)\(&.*\)*$/\1/p')
+            LD_V=$(printf '%s' "&$POST_DATA" | busybox sed -n 's/.*&vlans=\([^&]*\).*/\1/p' | busybox sed 's/%2[Cc]/,/g; s/%20/,/g; s/+/,/g')
+            [ -n "$LD_E" ] && [ "$LD_E" -ge 1 ] && [ "$LD_E" -le 60 ] || ld_no "The detection interval must be 1 to 60 seconds"
+            [ -n "$LD_R" ] && [ "$LD_R" -ge 10 ] && [ "$LD_R" -le 1800 ] || ld_no "The recovery interval must be 10 to 1800 seconds"
+            [ -n "$LD_T" ] || ld_no "The EtherType must be 4 hex digits"
+            LD_T=$((0x$LD_T))
+            # below 0x0600 it is a length, not a type; the others are real traffic, which would be taken for a loop
+            [ $LD_T -ge 1536 ] || ld_no "The EtherType must be 0600 or higher"
+            case $LD_T in 2048|2054|33024|34525|34915|34916|34958|34984|35020) ld_no "This EtherType is used by normal traffic" ;; esac
+            LD_L=$(printf '%s\n' "$LD_V" | busybox awk -F, '{ for (i = 1; i <= NF; i++) if ($i != "") { if ($i !~ /^[0-9]+$/ || length($i) > 4 || $i + 0 > 4094) { print "bad"; exit } v = $i + 0; if (!(v in h)) { h[v] = 1; o = o " " v; n++ } } print (n > 16 ? "many" : o) }')
+            case "$LD_L" in bad) ld_no "VLAN IDs are numbers from 0 to 4094, with a comma between them" ;; many) ld_no "Up to 16 VLAN IDs are possible" ;; "") ld_no "Enter at least one VLAN ID (0 = untagged)" ;; esac
+            mib set LBD_EXIST_PERIOD "$LD_E" >/dev/null 2>&1; mib set LBD_CANCEL_PERIOD "$LD_R" >/dev/null 2>&1; mib set LBD_ETHER_TYPE "$LD_T" >/dev/null 2>&1
+            LD_N=$(mib get LBD_VLAN_TBL.NUM 2>/dev/null | busybox sed -n 's/.*NUM=\([0-9]*\).*/\1/p'); LD_I=$((${LD_N:-0} - 1))
+            while [ $LD_I -ge 0 ]; do mib del LBD_VLAN_TBL.$LD_I >/dev/null 2>&1; LD_I=$((LD_I - 1)); done
+            LD_I=0
+            for LD_X in $LD_L; do mib add LBD_VLAN_TBL >/dev/null 2>&1; mib set LBD_VLAN_TBL.$LD_I.vid "$LD_X" >/dev/null 2>&1; LD_I=$((LD_I + 1)); done
+            LD_I=$((LD_I - 1)); [ "$(mib_num LBD_VLAN_TBL.$LD_I.vid)" = "${LD_L##* }" ] && [ "$(mib_num LBD_EXIST_PERIOD)" = "$LD_E" ] || ld_no "Could not save the settings"
+        fi
+        mib set LBD_ENABLE "$LD_ON" >/dev/null 2>&1; [ "$(mib_num LBD_ENABLE)" = "$LD_ON" ] || ld_no "Could not save the settings"
+        mib commit >/dev/null 2>&1
+        if lan_tool loop </dev/null >/dev/null 2>&1; then printf '{"ok":true,"live":true}'; else printf '{"ok":true,"live":false}'; fi
         exit 0
     fi
 
