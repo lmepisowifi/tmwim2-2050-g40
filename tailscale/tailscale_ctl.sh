@@ -47,6 +47,8 @@ STARTUP="$ROOT/www2/sh/startup.sh"
 BB="busybox"
 
 LOCKDIR="/tmp/tailscale_ctl.lock"
+STATLOCK="/tmp/tailscale_status.lock"  # one status query at a time (see fetch_status)
+ERR_FILE="/tmp/tailscale_start_error"  # why the last start failed
 
 # Kernel TUN support (added): tun.ko ships next to the daemon. When
 # /dev/net/tun isn't usable, start_daemon() insmods it and, if that works,
@@ -101,24 +103,54 @@ save_cfg() {
     sync
 }
 
+LOCKED=0
+lock_owner() {   # prints the pid of the running job that has the lock, nothing if there is none
+    _lo="$(cat "$LOCKDIR/pid" 2>/dev/null)"
+    case "$_lo" in ''|*[!0-9]*) return 1 ;; esac
+    $BB grep -q 'tailscale_ctl' "/proc/$_lo/cmdline" 2>/dev/null || return 1
+    printf '%s' "$_lo"
+}
+
 lock() {
     _i=0
     while ! mkdir "$LOCKDIR" 2>/dev/null; do
+        # left by a job that was killed (3 s: a new one may not have written its pid yet)
+        if [ "$_i" -ge 3 ] && ! lock_owner >/dev/null; then rm -rf "$LOCKDIR" 2>/dev/null; continue; fi
         _i=$((_i + 1))
         if [ "$_i" -gt 30 ]; then
-            echo '{"ok":false,"error":"timeout acquiring lock"}' >&2
+            echo '{"ok":false,"error":"Tailscale is busy, try again in a minute"}'
             exit 1
         fi
         sleep 1
     done
+    LOCKED=1
     echo $$ > "$LOCKDIR/pid" 2>/dev/null
 }
 
+# Only the job that has the lock may remove it. One that gave up waiting used to do it as well, and the next job then killed the
+# daemon that the first one was still starting.
 unlock() {
+    [ "$LOCKED" = 1 ] || return 0
+    LOCKED=0
     rm -rf "$LOCKDIR" 2>/dev/null
 }
 
-trap unlock EXIT INT TERM
+# Switching off must not wait for a start that takes minutes: end it. stop_daemon removes what it started.
+preempt() {
+    _po="$(lock_owner)" || return 0
+    kill -9 "$_po" 2>/dev/null
+    rm -rf "$LOCKDIR" 2>/dev/null
+}
+
+# The start goes on in the background: it can take minutes, and neither a page nor the installation of the module should wait for it.
+start_later() {
+    rm -f "$ERR_FILE"
+    unlock
+    "$0" boot </dev/null >/dev/null 2>&1 &
+}
+
+trap unlock EXIT
+trap 'exit 1' INT TERM
 
 daemon_pid() {
     [ -f "$PIDF" ] || return 1
@@ -148,6 +180,23 @@ up_running() {
 
 query_status_json() {
     $BB timeout 6 "$CLI" --socket="$SOCK" status --json 2>/dev/null
+}
+
+# fetch_status — puts the daemon's status into $_blob: a fresh one, or the last one that worked. The command-line tool unpacks itself into
+# almost 60 MB of RAM each time, so only one runs at a time, however many pages are open.
+fetch_status() {
+    _blob=""
+    [ -d "$STATLOCK" ] && [ -n "$($BB find "$STATLOCK" -maxdepth 0 -mmin +1 2>/dev/null)" ] && rm -rf "$STATLOCK"
+    if mkdir "$STATLOCK" 2>/dev/null; then
+        _json="$(query_status_json)"
+        rm -rf "$STATLOCK"
+        if [ -n "$_json" ]; then
+            _blob="$_json"
+            printf '%s' "$_json" > "$STATUS_CACHE.$$" 2>/dev/null && $BB mv "$STATUS_CACHE.$$" "$STATUS_CACHE"
+            return
+        fi
+    fi
+    _blob="$(cat "$STATUS_CACHE" 2>/dev/null)"
 }
 
 cleanup_stray_daemons() {
@@ -413,7 +462,7 @@ stop_daemon() {
         $BB timeout 3 "$CLI" --socket="$SOCK" down >/dev/null 2>&1
     fi
     cleanup_stray_daemons
-    rm -f "$NOTE_FILE"
+    rm -f "$NOTE_FILE" "$ERR_FILE"
 }
 
 ts_up() {
@@ -566,23 +615,14 @@ emit_status() {
     [ "$TS_ACCEPT_ROUTES" = "1" ] && _accept_routes="true"
     [ "$TS_ACCEPT_DNS" = "1" ] && _accept_dns="true"
 
-    if daemon_running; then
+    _starting="false"
+    _start_error="$(cat "$ERR_FILE" 2>/dev/null)"
+    # While it starts there is nothing to ask yet, and asking takes the RAM that the start needs
+    if [ "$TS_ENABLED" = "1" ] && [ ! -s "$MODE_FILE" ] && lock_owner >/dev/null; then
+        _starting="true"; _start_error=""
+    elif daemon_running; then
         _tun_mode="$(cat "$MODE_FILE" 2>/dev/null)"
-        _json="$(query_status_json)"
-        if [ -z "$_json" ]; then
-            sleep 1
-            _json="$(query_status_json)"
-        fi
-
-        _blob=""
-        if [ -n "$_json" ]; then
-            _blob="$_json"
-            printf '%s' "$_json" > "$STATUS_CACHE" 2>/dev/null
-        elif [ -f "$STATUS_CACHE" ]; then
-            # RPC stalled both tries -- reuse the last known-good snapshot
-            # so every field stays in sync instead of going blank.
-            _blob="$(cat "$STATUS_CACHE" 2>/dev/null)"
-        fi
+        fetch_status
 
         if [ -n "$_blob" ]; then
             _backend="$(_parse_status_field "$_blob" BackendState)"
@@ -628,12 +668,12 @@ emit_status() {
         _login=""
     fi
 
-    printf '{"ok":true,"running":%s,"enabled":%s,"ssh":%s,"exit_node":%s,"accept_routes":%s,"accept_dns":%s,"routes":"%s","hostname":"%s","tags":"%s","ip":"%s","ipv6":"%s","backend":"%s","login_url":"%s","email":"%s","username":"%s","profile_pic_url":"%s","device_hostname":"%s","dns_name":"%s","relay":"%s","key_expiry":"%s","version":"%s","tun_mode":"%s","tun_note":"%s","health":[%s]}\n' \
+    printf '{"ok":true,"running":%s,"enabled":%s,"ssh":%s,"exit_node":%s,"accept_routes":%s,"accept_dns":%s,"routes":"%s","hostname":"%s","tags":"%s","ip":"%s","ipv6":"%s","backend":"%s","login_url":"%s","email":"%s","username":"%s","profile_pic_url":"%s","device_hostname":"%s","dns_name":"%s","relay":"%s","key_expiry":"%s","version":"%s","tun_mode":"%s","tun_note":"%s","starting":%s,"start_error":"%s","health":[%s]}\n' \
         "$_run" "$_en" "$_ssh" "$_exit_node" "$_accept_routes" "$_accept_dns" \
         "$(json_esc "$TS_ROUTES")" "$(json_esc "$TS_HOSTNAME")" "$(json_esc "$TS_TAGS")" \
         "$(json_esc "$_ip")" "$(json_esc "$_ipv6")" "$(json_esc "$_backend")" "$(json_esc "$_login")" \
         "$(json_esc "$_email")" "$(json_esc "$_username")" "$(json_esc "$_profile_pic")" "$(json_esc "$_device_hostname")" "$(json_esc "$_dns_name")" \
-        "$(json_esc "$_relay")" "$(json_esc "$_key_expiry")" "$(json_esc "$_version")" "$(json_esc "$_tun_mode")" "$(json_esc "$_tun_note")" "$_health"
+        "$(json_esc "$_relay")" "$(json_esc "$_key_expiry")" "$(json_esc "$_version")" "$(json_esc "$_tun_mode")" "$(json_esc "$_tun_note")" "$_starting" "$(json_esc "$_start_error")" "$_health"
 }
 
 do_start() {
@@ -675,10 +715,19 @@ do_logout() {
     return 0
 }
 
+start_failed() {
+    _mt=$($BB awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+    _ma=$($BB awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo 2>/dev/null)
+    printf 'Tailscale did not start. The usual reason is too little free RAM: this device has %s MB, of which %s MB are free now.' \
+        "${_mt:-?}" "${_ma:-?}" > "$ERR_FILE"
+    log_to tailscale err "did not start (${_ma:-?} of ${_mt:-?} MB RAM free)"
+}
+
 do_boot() {
     [ "$TS_ENABLED" = "1" ] || return 0
     [ -x "$DAEMON" ] || return 0
-    start_daemon || return 1
+    rm -f "$ERR_FILE"
+    start_daemon || { start_failed; return 1; }
     ts_up || return 1
     return 0
 }
@@ -701,8 +750,8 @@ do_set_enabled() {
         TS_ENABLED=1
         save_cfg
         add_boot_marker
-        start_daemon || return 1
-        ts_up || return 1
+        [ -x "$DAEMON" ] || return 1
+        start_later
     else
         TS_ENABLED=0
         save_cfg
@@ -712,14 +761,14 @@ do_set_enabled() {
     return 0
 }
 
-do_postinstall() {
+do_postinstall() {   # $2 = fresh: a new installation, not an update. It starts switched off, whatever an earlier installation had.
+    [ "$2" = fresh ] && { TS_ENABLED=0; remove_boot_marker; }
     mkdir -p "$CFG_DIR" "$STATE_DIR" 2>/dev/null
-    [ -f "$CFG" ] || save_cfg
+    { [ -f "$CFG" ] && [ "$2" != fresh ]; } || save_cfg
     chmod +x "$DAEMON" "$CLI" 2>/dev/null
     if [ "$TS_ENABLED" = "1" ]; then
         add_boot_marker
-        start_daemon || return 1
-        ts_up || return 1
+        start_later
     fi
     return 0
 }
@@ -738,6 +787,7 @@ case "$1" in
         do_start && echo '{"ok":true}' || echo '{"ok":false}'
         ;;
     stop)
+        preempt
         lock
         do_stop && echo '{"ok":true}' || echo '{"ok":false}'
         ;;
@@ -758,6 +808,7 @@ case "$1" in
         do_set_config "$@" && echo '{"ok":true}' || echo '{"ok":false}'
         ;;
     set-enabled)
+        [ "$2" = 1 ] || preempt
         lock
         do_set_enabled "$@" && echo '{"ok":true}' || echo '{"ok":false}'
         ;;
@@ -766,9 +817,10 @@ case "$1" in
         ;;
     postinstall)
         lock
-        do_postinstall && echo '{"ok":true}' || echo '{"ok":false}'
+        do_postinstall "$@" && echo '{"ok":true}' || echo '{"ok":false}'
         ;;
     preuninstall)
+        preempt
         lock
         do_preuninstall && echo '{"ok":true}' || echo '{"ok":false}'
         ;;

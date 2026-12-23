@@ -414,7 +414,7 @@ gc_legacy_assets() {
 }
 
 # ── Generic per-module hooks ────────────────────────────────────────────────
-mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had switched off
+mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had switched off; fresh: a new installation of Tailscale
     case "$1" in
         hotspot)   if [ "$2" = stopped ]; then
                        log "hotspot is switched off in Hotspot > Controls — it stays off"
@@ -422,7 +422,7 @@ mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had 
                        set_global HOTSPOT_ENABLED 1; hotspot_start
                    fi ;;
         tailscale) [ -x "$TS_CTL" ] || chmod +x "$TS_CTL" 2>/dev/null
-                   [ -x "$TS_CTL" ] && "$TS_CTL" postinstall >/dev/null 2>&1 ;;
+                   [ -x "$TS_CTL" ] && "$TS_CTL" postinstall $2 >/dev/null 2>&1 ;;
     esac
 }
 mod_prestop() {   # stop services + rescue data BEFORE files are removed
@@ -631,6 +631,7 @@ do_install() {
     # An update must not start a hotspot that the admin switched off on Hotspot > Controls. A new install (or one after an uninstall) starts it.
     _run=""
     [ "$_id" = hotspot ] && [ "$_was" = installed ] && $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' "$GLOBALS" 2>/dev/null && _run=stopped
+    [ "$_id" = tailscale ] && [ "$_was" != installed ] && _run=fresh
     set_mod_status "applying"
     mod_prestop "$_id" 2>/dev/null
     # cp's exit status used to be ignored: on a full ubifs the module was left

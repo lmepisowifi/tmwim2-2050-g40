@@ -124,6 +124,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <span id="ts-ipv6" class="ts-ip"></span>
             </div>
 
+            <div id="ts-start-error" class="ts-health-item" style="display:none"></div>
             <div id="ts-health"></div>
 
 
@@ -240,7 +241,10 @@ function applyStatus(d){
     var badge = document.getElementById('ts-run-badge');
     var running = !!d.running;
     badge.className = 'ts-badge ' + (running ? 'on' : 'off');
-    badge.textContent = running ? 'Running' : 'Stopped';
+    badge.textContent = running ? 'Running' : d.starting ? 'Starting…' : 'Stopped';
+    var se = document.getElementById('ts-start-error');
+    se.textContent = d.starting ? 'Tailscale is starting. This can take a few minutes; you can leave this page.' : (d.start_error || '');
+    se.style.display = se.textContent ? '' : 'none';
     document.getElementById('ts-backend').textContent = d.backend ? ('· ' + d.backend) : '';
     document.getElementById('ts-ip').textContent = d.ip || '';
     document.getElementById('ts-ipv6').textContent = d.ipv6 || '';
@@ -414,12 +418,17 @@ async function doLogout(){
     .catch(function(){ hideOverlay(); toastr.error('Network error'); });
 }
 
+var _statusBusy = 0;     // when the last question was sent, 0 = answered
+function pollStatus(){   // the answer can take longer than 5 seconds: never two at the same time
+    if (!_statusBusy || Date.now() - _statusBusy > 60000) loadStatus();
+}
 function loadStatus(firstLoad){
     var seq = ++_statusSeq;
+    _statusBusy = Date.now();
     fetch('/cgi-bin/tailscale.cgi?action=status', { cache:'no-store' })
         .then(function(r){ return r.json(); })
-        .then(function(d){ if (d.ok && seq === _statusSeq) applyStatus(d); if (firstLoad) hideOverlay(); })
-        .catch(function(){ if (firstLoad) hideOverlay(); });
+        .then(function(d){ _statusBusy = 0; if (d.ok && seq === _statusSeq) applyStatus(d); if (firstLoad) hideOverlay(); })
+        .catch(function(){ _statusBusy = 0; if (firstLoad) hideOverlay(); });
 }
 
 function toggleEnabled(){
@@ -434,7 +443,7 @@ function toggleEnabled(){
     .then(function(r){ return r.json(); })
     .then(function(d){
         hideOverlay();
-        if (d.ok){ toastr.success(turnOn ? 'Tailscale started' : 'Tailscale stopped'); loadStatus(); }
+        if (d.ok){ toastr.success(turnOn ? 'Tailscale is starting' : 'Tailscale stopped'); loadStatus(); }
         else { toastr.error('Failed: ' + (d.error||'unknown')); loadStatus(); }
     })
     .catch(function(){ hideOverlay(); toastr.error('Network error'); loadStatus(); });
@@ -467,7 +476,7 @@ function saveConfig(){
 window.addEventListener('DOMContentLoaded', function(){
     showOverlay('Loading…');
     loadStatus(true);
-    _pollTimer = setInterval(loadStatus, 5000);  // refresh so the login URL / IP appear when ready
+    _pollTimer = setInterval(pollStatus, 5000);  // refresh so the login URL / IP appear when ready
 });
 </script>
 </body>
