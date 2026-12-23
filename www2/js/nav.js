@@ -255,6 +255,7 @@ setInterval(function () {
         ]},
         { label: 'Terminal', href: '/terminal.html' },
         { label: 'System', children: [
+            { label: 'System Information', href: '/sysinfo.html'     },
             { label: 'Settings',         href: '/system.html'        },
             { label: 'Accounts',         href: '/accounts.html'      },
             { label: 'GPON Settings',    href: '/gpon.html'          },

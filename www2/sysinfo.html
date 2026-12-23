@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .si-cols { columns:2; column-gap:36px; }
+        .si-sec { break-inside:avoid; margin:0 0 18px; }
+        .si-sec h6 { font-size:12px; font-weight:700; color:var(--text-secondary); margin:0 0 2px; }
+        .si-row { display:flex; justify-content:space-between; gap:16px; padding:6px 0; border-bottom:1px solid var(--border-color); font-size:13.5px; }
+        .si-row span { color:var(--text-secondary); flex:none; }
+        .si-row b { font-weight:600; text-align:right; min-width:0; overflow-wrap:anywhere; }
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 12px; }
+        @media (max-width:767.98px) { .si-cols { columns:1; } }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:960px;">
+    <div class="card">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <span>System Information</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="copy" onclick="copyAll()" title="Without serial numbers, MAC addresses and passwords" hidden>Copy</button>
+        </div>
+        <div class="card-body">
+            <div class="empty-state" id="empty">Loading…</div>
+            <div class="si-cols" id="list"></div>
+        </div>
+    </div>
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
+
+function size(bytes){
+    var u = ['B', 'KB', 'MB', 'GB'], i = 0, n = +bytes;
+    while (n >= 1024 && i < 3) { n /= 1024; i++; }
+    return (n >= 100 || n % 1 === 0 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
+}
+// "Wed Mar 15 18:56:02 CST 2023" -> "Mar 15, 2023, 18:56 CST"; any other text stays as it is
+function when(s){
+    var m = /^[A-Z][a-z]{2} ([A-Z][a-z]{2}) +(\d+) (\d\d:\d\d)(?::\d\d)? (?:([A-Z]{2,5}) )?(\d{4})$/.exec(s || '');
+    return m ? m[1] + ' ' + (+m[2]) + ', ' + m[5] + ', ' + m[3] + (m[4] ? ' ' + m[4] : '') : s;
+}
+function span(s){
+    if (!/^\d+$/.test(s || '')) return '';
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return (d ? d + 'd ' : '') + (d || h ? h + 'h ' : '') + m + 'm';
+}
+function sections(d){
+    var cores = +d.cores || 0, threads = +d.threads || 0, wifi = function(k){ return d[k] && d[k] + (d[k + '_mimo'] ? ', ' + d[k + '_mimo'] : ''); };
+    return [
+        ['Processor', [
+            ['Chip', d.chip],
+            ['Chip ID', d.chip_id],
+            ['CPU', d.cpu],
+            ['CPU revision', d.cpu_rev && d.cpu_rev + (d.prid ? ' (' + d.prid + ')' : '')],
+            ['Cores', threads ? (cores && threads > cores ? cores + (cores > 1 ? ' cores, ' : ' core, ') + threads + ' threads' : String(threads)) : ''],
+            ['Clock', +d.clock ? Math.round(+d.clock >= 1e6 ? d.clock / 1e6 : +d.clock) + ' MHz' : ''],
+            ['BogoMIPS', d.bogomips],
+            ['Instruction set', d.isa && d.isa.toUpperCase().replace(/^MIPS32R(\d)$/, 'MIPS32 Release $1') + (d.ases ? ' (' + d.ases + ')' : '')]
+        ]],
+        ['Memory and storage', [
+            ['RAM for the system', d.ram_kb && size(d.ram_kb * 1024)],
+            ['Swap', d.swap_kb && size(d.swap_kb * 1024)],
+            ['Flash type', d.flash_type && d.flash_type.toUpperCase() + (d.flash_page > 1 ? ', ' + size(d.flash_page) + ' pages, ' + size(d.flash_block) + ' blocks' : '')],
+            ['Flash for the system', d.flash_bytes && size(d.flash_bytes)],
+            ['Bad flash blocks', d.flash_bad],
+            ['Flash wear', d.flash_wear && 'up to ' + (+d.flash_wear).toLocaleString() + (+d.flash_wear === 1 ? ' erase' : ' erases') + ' per block'],
+            ['TMWI storage', d.data_kb && size(d.data_used_kb * 1024) + ' of ' + size(d.data_kb * 1024) + ' used']
+        ]],
+        ['WiFi chips', [
+            ['5 GHz', wifi('wlan0')],
+            ['2.4 GHz', wifi('wlan1')]
+        ]],
+        ['Firmware', [
+            ['Firmware', d.fw_name],
+            ['Firmware built', when(d.fw_built)],
+            ['Running from', d.slot && 'slot ' + d.slot + (d.slot_version ? ' (' + d.slot_version + ')' : '')],
+            ['Other slot', d.slot && d.other_version],
+            ['Kernel', d.kernel && 'Linux ' + d.kernel],
+            ['Kernel built', when(d.kernel_built)],
+            ['Compiler', d.compiler && d.compiler.replace('gcc version', 'GCC')],
+            ['TMWI', d.tmwi],
+            ['BusyBox', d.busybox],
+            ['Running for', span(d.uptime)]
+        ]]
+    ].map(function(s){ return [s[0], s[1].filter(function(r){ return r[1]; })]; }).filter(function(s){ return s[1].length; });
+}
+var _all = [];
+function show(d){
+    var box = document.getElementById('list'); box.textContent = ''; _all = sections(d);
+    _all.forEach(function(s){
+        var sec = document.createElement('section'), h = document.createElement('h6'); sec.className = 'si-sec'; h.textContent = s[0]; sec.appendChild(h);
+        s[1].forEach(function(r){
+            var row = document.createElement('div'), l = document.createElement('span'), v = document.createElement('b');
+            row.className = 'si-row'; l.textContent = r[0]; v.textContent = r[1]; row.appendChild(l); row.appendChild(v); sec.appendChild(row);
+        });
+        box.appendChild(sec);
+    });
+    document.getElementById('empty').hidden = _all.length > 0; document.getElementById('copy').hidden = !_all.length;
+}
+// The page is opened over http, where the browser has no navigator.clipboard
+function copyAll(){
+    var t = document.createElement('textarea'), ok = false;
+    t.value = document.title.split(' \u2014 ').pop() + '\n' + _all.map(function(s){ return '\n' + s[0] + '\n' + s[1].map(function(r){ return '  ' + r[0] + ': ' + r[1]; }).join('\n'); }).join('\n') + '\n';
+    t.style.cssText = 'position:fixed;top:0;left:0;opacity:0'; t.readOnly = true; document.body.appendChild(t); t.select(); t.setSelectionRange(0, t.value.length);
+    try { ok = document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(t);
+    if (ok) toastr.success('Copied'); else toastr.error('This browser did not allow copying');
+}
+fetch('/cgi-bin/lme.cgi?action=sysinfo', { cache:'no-store' })
+    .then(function(r){ return r.json(); })
+    .then(function(d){ if (!d.ok) throw 0; show(d); if (!_all.length) throw 0; })
+    .catch(function(){ var e = document.getElementById('empty'); e.hidden = false; e.textContent = 'The information could not be loaded'; });
+</script>
+</body>
+</html>

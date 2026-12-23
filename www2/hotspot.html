@@ -26,7 +26,7 @@
         .wlan-toggle-knob{ position:absolute;width:20px;height:20px;border-radius:50%;background:var(--lme-toggle-knob, #fff);top:4px;left:4px;transition:left .25s,background .25s;box-shadow:0 1px 4px rgba(0,0,0,.5); }
         .wlan-toggle.on .wlan-toggle-knob{ left:26px;background:var(--lme-toggle-knob-on, #555); }
         /* ── Hotspot Service power strip: wraps instead of pushing the switch past the card edge on narrow screens ── */
-        .power-strip{ display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;background:var(--bg-surface);border:1px solid var(--border-color);border-radius:8px;padding:14px 18px;margin-bottom:20px;max-width:100%;box-sizing:border-box; }
+        .power-strip{ display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px 16px;background:var(--bg-surface);border:1px solid var(--border-color);border-radius:8px;padding:10px 16px;margin-bottom:14px;max-width:100%;box-sizing:border-box; }
         .power-strip-text{ flex:1 1 200px;min-width:0; }
         .power-strip-ctl{ display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:12px;margin-left:auto;max-width:100%; }
         /* ── Status ── */
@@ -38,15 +38,26 @@
         .field-hint{ font-size:11.5px;color:var(--text-secondary);margin-top:3px; }
         .field-hint.qdisc-warn{ color:#ffc107; }
         code{ color:var(--text-soft, #ccc);font-size:12px; }
-        /* ── Rate input row (number + unit dropdown side-by-side) ── */
-        .rate-row{ display:flex;gap:6px;align-items:stretch; }
-        .rate-row input[type=number]{ flex:1;min-width:0; }
-        .rate-unit-sel{ width:90px;flex-shrink:0; }
-        /* ── Anti-tether card description ── */
-        .at-info{ font-size:12px;color:var(--text-secondary);line-height:1.6;padding:4px 0 0;overflow-wrap:break-word;word-break:break-word; }
-        .at-badge{ display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;margin-right:4px; }
-        .at-badge.on{ background:rgba(76,175,80,.18);color:var(--lme-ok, #81c784); }
-        .at-badge.off{ background:var(--lme-tint-2, rgba(255,255,255,.07));color:var(--text-secondary); }
+        /* ── One setting per line: name and a short hint on the left, the switch or field on the right; two columns on a computer ── */
+        .hs-body{ padding:2px 16px 12px !important; }
+        .hs-rows{ display:grid;grid-template-columns:1fr 1fr;column-gap:36px; }
+        .hs-row{ display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:50px;padding:6px 0;border-bottom:1px solid var(--border-color);min-width:0; }
+        .hs-l{ min-width:0;flex:1 1 auto;overflow-wrap:break-word; }
+        .hs-t, .hs-l label{ font-size:14px;font-weight:600;margin:0;line-height:1.3;color:var(--text-primary); }
+        .hs-row .field-hint{ margin-top:1px;line-height:1.35; }
+        .hs-row .field-hint:empty{ display:none; }
+        .hs-intro{ padding:8px 0 4px; }
+        .hs-c{ flex:none;display:flex;align-items:center;gap:6px; }
+        .hs-n{ width:76px !important; }
+        .hs-n3{ width:46px !important;padding-left:6px !important;padding-right:4px !important; }
+        .hs-u{ width:26px;font-size:13px;color:var(--text-secondary); }
+        .hs-u3{ font-size:13px;color:var(--text-secondary); }
+        .hs-s{ width:172px !important; }
+        .rate-unit-sel{ width:98px !important; }
+        .hs-save{ display:flex;gap:8px;margin-top:12px; }
+        .hs-c input[type=number]{ -moz-appearance:textfield;appearance:textfield; }
+        .hs-c input[type=number]::-webkit-inner-spin-button{ display:none; }
+        @media (max-width:767.98px){ .hs-rows{ grid-template-columns:1fr; } .hs-s{ width:150px !important; } }
     </style>
 </head>
 <body>
@@ -56,7 +67,7 @@
    dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
 if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
-<div class="container mt-4" style="max-width:820px;">
+<div class="container mt-4" style="max-width:960px;">
 
     <!-- Power strip -->
     <div class="power-strip">
@@ -75,448 +86,189 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 
     <!-- ═══ Protections ═══ -->
     <div class="card mb-3">
-        <div class="card-header">Protections</div>
-        <div class="card-body p-0">
-            <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-                <div>
-                    <div style="font-weight:500;">Anti-Tethering</div>
-                    <div class="field-hint">Marks hotspot traffic by TTL so clients cannot re-share the connection as a personal hotspot.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="at-badge" class="at-badge off">Off</span>
-                    <div id="at-toggle" class="wlan-toggle" onclick="toggleAntiTether()" title="Toggle anti-tethering">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Protections</span></div>
+        <div class="card-body hs-body">
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Anti-Tethering</div><div class="field-hint">Customers can't share their internet as a hotspot</div></div>
+                <div class="hs-c"><div id="at-toggle" class="wlan-toggle" onclick="toggleAntiTether()" title="Toggle anti-tethering"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-0" style="border-color:var(--border-color);">
-            <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-                <div>
-                    <div style="font-weight:500;">LAN Isolation</div>
-                    <div class="field-hint">Prevents hotspot clients from reaching the router gateway and RFC 1918 LAN addresses.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="li-badge" class="at-badge off">Off</span>
-                    <div id="li-toggle" class="wlan-toggle" onclick="toggleLanIsolate()" title="Toggle LAN isolation">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">LAN Isolation</div><div class="field-hint">Customers can't reach the router or your home network</div></div>
+                <div class="hs-c"><div id="li-toggle" class="wlan-toggle" onclick="toggleLanIsolate()" title="Toggle LAN isolation"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-0" style="border-color:var(--border-color);">
-            <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-                <div>
-                    <div style="font-weight:500;">MAC Randomization Fix</div>
-                    <div class="field-hint">Recovers active sessions when a client device rotates its MAC address mid-session.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="mf-badge" class="at-badge off">Off</span>
-                    <div id="mf-toggle" class="wlan-toggle" onclick="toggleMacFix()" title="Toggle MAC-randomization fix">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Hotspot Client Isolation</div><div class="field-hint">Customers can't reach each other's devices</div></div>
+                <div class="hs-c"><div id="hi-toggle" class="wlan-toggle" onclick="toggleHotspotIsolate()" title="Toggle hotspot client isolation"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-0" style="border-color:var(--border-color);">
-            <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-                <div>
-                    <div style="font-weight:500;">Hotspot Client Isolation</div>
-                    <div class="field-hint">Blocks clients on the hotspot from reaching each other directly — closes off sniffing/replaying another customer's session cookie over shared WiFi. Portal and internet access are unaffected.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="hi-badge" class="at-badge off">Off</span>
-                    <div id="hi-toggle" class="wlan-toggle" onclick="toggleHotspotIsolate()" title="Toggle hotspot client isolation">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">MAC Randomization Fix</div><div class="field-hint">Keeps the session when a phone changes its MAC address</div></div>
+                <div class="hs-c"><div id="mf-toggle" class="wlan-toggle" onclick="toggleMacFix()" title="Toggle MAC-randomization fix"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-0" style="border-color:var(--border-color);">
-            <div class="d-flex align-items-start justify-content-between gap-3 p-3">
-                <div>
-                    <div style="font-weight:500;">Pause Active Users on Boot</div>
-                    <div class="field-hint">On reboot, converts any session still marked active into paused (preserving its remaining time) instead of leaving it stale. Off skips the one-time boot conversion — the periodic 5-minute self-heal sync still catches it later if it's still stale then.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="pob-badge" class="at-badge off">Off</span>
-                    <div id="pob-toggle" class="wlan-toggle" onclick="togglePauseOnBoot()" title="Toggle pause-active-users-on-boot">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Pause Active Users on Boot</div><div class="field-hint">After a restart, the time waits until the customer resumes</div></div>
+                <div class="hs-c"><div id="pob-toggle" class="wlan-toggle" onclick="togglePauseOnBoot()" title="Toggle pause-active-users-on-boot"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
             </div>
         </div>
     </div>
 
-    <!-- ═══ Bandwidth & QoS ═══ -->
+    <!-- ═══ Bandwidth &amp; QoS ═══ -->
     <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>Bandwidth &amp; QoS</span>
-        </div>
-        <div class="card-body">
-            <div class="row g-3">
-                <!-- Global cap -->
-                <div class="col-sm-6">
-                    <label class="form-label">Global Cap</label>
-                    <div class="rate-row">
-                        <input type="number" class="form-control" id="r-global-val" placeholder="50" min="1" max="10000">
-                        <select class="form-select rate-unit-sel" id="r-global-unit">
-                            <option value="mbit">Mbit/s</option>
-                            <option value="kbit">Kbit/s</option>
-                            <option value="gbit">Gbit/s</option>
-                        </select>
-                    </div>
-                    <div class="field-hint">Shared ceiling for all clients combined</div>
-                </div>
-                <!-- Per-user rate -->
-                <div class="col-sm-6">
-                    <label class="form-label">Per-User Rate <span class="field-hint d-inline">(guaranteed)</span></label>
-                    <div class="rate-row">
-                        <input type="number" class="form-control" id="r-user-val" placeholder="5" min="1" max="10000">
-                        <select class="form-select rate-unit-sel" id="r-user-unit">
-                            <option value="mbit">Mbit/s</option>
-                            <option value="kbit">Kbit/s</option>
-                        </select>
-                    </div>
-                    <div class="field-hint" id="pur-hint">Minimum bandwidth each active client can claim</div>
-                </div>
-                <!-- Per-user burst -->
-                <div class="col-sm-6">
-                    <label class="form-label">Per-User Burst</label>
-                    <div class="rate-row">
-                        <input type="number" class="form-control" id="r-burst-val" placeholder="10" min="1" max="99999">
-                        <select class="form-select rate-unit-sel" id="r-burst-unit">
-                            <option value="k">Kbit</option>
-                            <option value="mbit">Mbit</option>
-                        </select>
-                    </div>
-                    <div class="field-hint">Burst buffer size for HTB token bucket</div>
-                </div>
-                <!-- Unauth rate -->
-                <div class="col-sm-6">
-                    <label class="form-label">Unauthenticated Rate</label>
-                    <div class="rate-row">
-                        <input type="number" class="form-control" id="r-unauth-val" placeholder="1000" min="1" max="10000">
-                        <select class="form-select rate-unit-sel" id="r-unauth-unit">
-                            <option value="kbit">Kbit/s</option>
-                            <option value="mbit">Mbit/s</option>
-                        </select>
-                    </div>
-                    <div class="field-hint">Captive-portal redirect speed for new clients</div>
-                </div>
-                <!-- Equal bandwidth sharing -->
-                <div class="col-sm-6">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div style="font-weight:500;">Equal Sharing</div>
-                        <div id="es-toggle" class="wlan-toggle" onclick="toggleEqualShareUI()" title="Split the Global Cap evenly across everyone currently online">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                    </div>
-                    <div class="field-hint">Splits the Global Cap evenly among online clients (e.g. 20 Mbit/s ÷ 4 users ≈ 5 Mbit/s each). A single active client can still burst up to the full Global Cap whenever the others are idle. Overrides Per-User Rate while enabled.</div>
-                </div>
-                <!-- Queue discipline -->
-                <div class="col-sm-6">
-                    <label class="form-label" for="r-qdisc">Queue Discipline</label>
-                    <select class="form-select" id="r-qdisc">
-                        <option value="auto">Auto (cake, then fq_codel, then sfq)</option>
-                        <option value="cake">cake (forced)</option>
-                        <option value="fq_codel">fq_codel (forced)</option>
-                        <option value="sfq">sfq (forced)</option>
-                    </select>
-                    <div class="field-hint">Queue type inside each client's gaming and bulk lanes. Auto uses cake when it can be loaded, otherwise fq_codel, otherwise sfq. Forcing cake or fq_codel never falls back: if it can't be used, client queues are left as plain FIFO. Takes effect on Save &amp; Apply.</div>
-                    <div class="field-hint" id="qdisc-status"></div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Bandwidth &amp; QoS</span></div>
+        <div class="card-body hs-body">
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Global Cap</div><div class="field-hint">All customers together</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="r-global-val" placeholder="50" min="1" max="10000"><select class="form-select rate-unit-sel" id="r-global-unit" aria-label="Unit"><option value="mbit">Mbit/s</option><option value="kbit">Kbit/s</option><option value="gbit">Gbit/s</option></select></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2">
-                <button class="btn btn-primary" onclick="saveRates()">Save &amp; Apply</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Per-User Rate</div><div class="field-hint" id="pur-hint"></div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="r-user-val" placeholder="5" min="1" max="10000"><select class="form-select rate-unit-sel" id="r-user-unit" aria-label="Unit"><option value="mbit">Mbit/s</option><option value="kbit">Kbit/s</option></select></div>
             </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Per-User Burst</div><div class="field-hint">Burst buffer (HTB)</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="r-burst-val" placeholder="10" min="1" max="99999"><select class="form-select rate-unit-sel" id="r-burst-unit" aria-label="Unit"><option value="k">Kbit</option><option value="mbit">Mbit</option></select></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Unauthenticated Rate</div><div class="field-hint">Portal page, before paying</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="r-unauth-val" placeholder="1000" min="1" max="10000"><select class="form-select rate-unit-sel" id="r-unauth-unit" aria-label="Unit"><option value="kbit">Kbit/s</option><option value="mbit">Mbit/s</option></select></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Equal Sharing</div><div class="field-hint">Splits the Global Cap evenly among everyone online</div></div>
+                <div class="hs-c"><div id="es-toggle" class="wlan-toggle" onclick="toggleEqualShareUI()" title="Split the Global Cap evenly across everyone currently online"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="r-qdisc">Queue Discipline</label><div class="field-hint" id="qdisc-status"></div></div>
+                <div class="hs-c"><select class="form-select hs-s" id="r-qdisc"><option value="auto">Auto</option><option value="cake">cake</option><option value="fq_codel">fq_codel</option><option value="sfq">sfq</option></select></div>
+            </div>
+            </div>
+            <div class="hs-save"><button class="btn btn-primary" onclick="saveRates()">Save</button><button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button></div>
         </div>
     </div>
 
     <!-- ═══ Session Settings ═══ -->
     <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>Session Settings</span>
-        </div>
-        <div class="card-body">
-            <div class="row g-3">
-                <!-- Auto-pause + inactivity timeout -->
-                <div class="col-sm-6">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div style="font-weight:500;">Auto-Pause Session</div>
-                        <div id="ap-toggle" class="wlan-toggle" onclick="toggleAutoPauseUI()" title="Auto-pause a client's session when idle">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                    </div>
-                    <div class="field-hint">Pause a client's session after prolonged inactivity</div>
-                    <div id="ap-timeout-wrap" style="margin-top:10px;">
-                        <label class="form-label">Inactivity Timeout</label>
-                        <div class="rate-row">
-                            <input type="number" class="form-control" id="r-inactivity" placeholder="300" min="30" max="86400">
-                            <span class="form-control" style="width:90px;flex-shrink:0;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px;cursor:default;user-select:none;">seconds</span>
-                        </div>
-                        <div class="field-hint">Idle time before session auto-pauses</div>
-                    </div>
-                </div>
-                <!-- Auto-resume on reconnect (only meaningful — and only shown —
-                     while Auto-Pause Session is on, since it's the only thing
-                     that ever produces a system-paused session for it to act
-                     on; see setAutoPauseUI()) -->
-                <div class="col-sm-6" id="ar-wrap">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div style="font-weight:500;">Auto-Resume on Reconnect</div>
-                        <div id="ar-toggle" class="wlan-toggle" onclick="toggleAutoResumeUI()" title="Automatically resume a paused session the moment the device reconnects">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                    </div>
-                    <div class="field-hint">Skip the Resume Time button — restore remaining time as soon as a paused device is back online</div>
-                </div>
-                <!-- Auto-switch time/data (spec 4.9). Shown only while BOTH a time and a data rate are
-                     configured (loadConfig); saved at once through its own action, like mf-toggle, and
-                     NOT part of Save & Apply. The stored value is kept while it is hidden. -->
-                <div class="col-sm-6" id="as-wrap" style="display:none;">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div style="font-weight:500;">Auto-Switch Time/Data</div>
-                        <div id="as-toggle" class="wlan-toggle" onclick="toggleAutoSwitchUI()" title="Switch a customer to their other balance automatically when this one runs out">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                    </div>
-                    <div class="field-hint">When a customer's time or data runs out, switch them to the other balance automatically if they have one. Off by default.</div>
-                </div>
-                <!-- Reload page after coin/resume success (device compatibility) -->
-                <div class="col-sm-6">
-                    <div class="d-flex align-items-center justify-content-between">
-                        <div style="font-weight:500;">Reload Page After Success</div>
-                        <div id="rl-toggle" class="wlan-toggle" onclick="toggleReloadAfterSuccessUI()" title="Force a page reload right after coins/vouchers add time or a session is resumed">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                    </div>
-                    <div class="field-hint">On for new installs. Some phones keep the "Sign in to network" prompt open after paying: the reload makes them check for internet again.</div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Session Settings</span></div>
+        <div class="card-body hs-body">
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Auto-Pause Session</div><div class="field-hint">When the customer is idle</div></div>
+                <div class="hs-c"><div id="ap-toggle" class="wlan-toggle" onclick="toggleAutoPauseUI()" title="Auto-pause a client's session when idle"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2">
-                <button class="btn btn-primary" onclick="saveSessionSettings()">Save &amp; Apply</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
+            <div class="hs-row" id="ap-timeout-wrap">
+                <div class="hs-l"><label for="r-inactivity">Inactivity Timeout</label><div class="field-hint">Idle time before the pause</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="r-inactivity" placeholder="300" min="30" max="86400"><span class="hs-u">s</span></div>
             </div>
+            <div class="hs-row" id="ar-wrap">
+                <div class="hs-l"><div class="hs-t">Auto-Resume on Reconnect</div><div class="field-hint">The time continues when the device is back</div></div>
+                <div class="hs-c"><div id="ar-toggle" class="wlan-toggle" onclick="toggleAutoResumeUI()" title="Automatically resume a paused session the moment the device reconnects"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row" id="as-wrap" style="display:none;">
+                <div class="hs-l"><div class="hs-t">Auto-Switch Time/Data</div><div class="field-hint">When one runs out, use the other balance</div></div>
+                <div class="hs-c"><div id="as-toggle" class="wlan-toggle" onclick="toggleAutoSwitchUI()" title="Switch a customer to their other balance automatically when this one runs out"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Reload Page After Success</div><div class="field-hint">For phones that keep asking to sign in after paying</div></div>
+                <div class="hs-c"><div id="rl-toggle" class="wlan-toggle" onclick="toggleReloadAfterSuccessUI()" title="Force a page reload right after coins/vouchers add time or a session is resumed"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            </div>
+            <div class="hs-save"><button class="btn btn-primary" onclick="saveSessionSettings()">Save</button><button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button></div>
         </div>
     </div>
 
     <!-- ═══ Coin Acceptor ═══ -->
     <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>Coin Acceptor</span>
-            <div class="d-flex align-items-center gap-2">
-                <span style="font-size:12px;color:var(--text-secondary);" id="coin-toggle-label">Coin: Off</span>
-                <div class="wlan-toggle" id="coin-toggle" onclick="toggleCoin()" title="Toggle coin acceptor">
-                    <div class="wlan-toggle-knob"></div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Coin Acceptor</span><div id="coin-toggle" class="wlan-toggle" onclick="toggleCoin()" title="Toggle coin acceptor"><div class="wlan-toggle-knob"></div></div></div>
+        <div class="card-body hs-body">
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><label for="c-coin-timeout">Coin Session Timeout</label><div class="field-hint">Time to insert coins</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="c-coin-timeout" placeholder="30" min="5"><span class="hs-u">s</span></div>
             </div>
-        </div>
-        <div class="card-body">
-            <!-- Anti-Troll -->
-            <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Anti-Troll Suspension</div>
-                    <div class="field-hint">Temporarily suspend a device that triggers the coin slot repeatedly without inserting coins.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="cs-badge" class="at-badge on">On</span>
-                    <div id="cs-toggle" class="wlan-toggle" onclick="toggleCoinStrike()" title="Toggle coin anti-troll suspension">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Require Internet</div><div class="field-hint">No new coins while the router is offline</div></div>
+                <div class="hs-c"><div id="ci-toggle" class="wlan-toggle" onclick="toggleCoinInternet()" title="Require internet to insert coins"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <div class="row g-3">
-                <div class="col-sm-6">
-                    <label class="form-label">Coin Session Timeout <span class="field-hint d-inline">(seconds)</span></label>
-                    <input type="number" class="form-control" id="c-coin-timeout" placeholder="30" min="5">
-                </div>
-                <div class="col-sm-6">
-                    <label class="form-label">Anti-Troll Strike Threshold</label>
-                    <input type="number" class="form-control" id="c-strike-threshold" placeholder="3" min="1" max="20">
-                    <div class="field-hint">Empty sessions before coinslot suspension</div>
-                </div>
-                <div class="col-sm-6">
-                    <label class="form-label">Suspension Cooldown <span class="field-hint d-inline">(seconds)</span></label>
-                    <input type="number" class="form-control" id="c-cooldown" placeholder="60" min="30">
-                    <div class="field-hint">Duration of coinslot suspension after strikes reached</div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Insert Coin Queue</div><div class="field-hint">Customers wait in line while the slot is busy</div></div>
+                <div class="hs-c"><div id="cq-toggle" class="wlan-toggle" onclick="toggleCoinQueue()" title="Toggle the insert coin waiting line"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <!-- Require internet -->
-            <div class="d-flex align-items-start justify-content-between gap-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Require Internet</div>
-                    <div class="field-hint">Refuse new coin sessions while the router has no WAN access. Active sessions are never interrupted.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="ci-badge" class="at-badge off">Off</span>
-                    <div id="ci-toggle" class="wlan-toggle" onclick="toggleCoinInternet()" title="Require internet to insert coins">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Anti-Troll Suspension</div><div class="field-hint">Blocks a device that opens the slot without paying</div></div>
+                <div class="hs-c"><div id="cs-toggle" class="wlan-toggle" onclick="toggleCoinStrike()" title="Toggle coin anti-troll suspension"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <!-- Waiting line -->
-            <div class="d-flex align-items-start justify-content-between gap-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Insert Coin Queue</div>
-                    <div class="field-hint">When someone hits Insert Coin while the slot is busy, put them in line and notify them when it's their turn. When off, they're told the slot is in use and to try again later — no one is queued.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="cq-badge" class="at-badge on">On</span>
-                    <div id="cq-toggle" class="wlan-toggle" onclick="toggleCoinQueue()" title="Toggle the insert coin waiting line">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="c-strike-threshold">Strike Threshold</label><div class="field-hint">Empty sessions before the block</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="c-strike-threshold" placeholder="3" min="1" max="20"></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2 flex-wrap">
-                <button class="btn btn-primary" onclick="saveCoin()">Save Coin Settings</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
+            <div class="hs-row">
+                <div class="hs-l"><label for="c-cooldown">Suspension Cooldown</label><div class="field-hint">How long the block lasts</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="c-cooldown" placeholder="60" min="30"><span class="hs-u">s</span></div>
             </div>
+            </div>
+            <div class="hs-save"><button class="btn btn-primary" onclick="saveCoin()">Save</button><button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button></div>
         </div>
     </div>
 
     <!-- ═══ Voucher Input ═══ -->
     <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>Voucher Input</span>
-            <div class="d-flex align-items-center gap-2">
-                <span style="font-size:12px;color:var(--text-secondary);" id="voucher-toggle-label">Voucher: On</span>
-                <div class="wlan-toggle" id="voucher-toggle" onclick="toggleVoucher()" title="Toggle voucher code redemption">
-                    <div class="wlan-toggle-knob"></div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Voucher Input</span><div id="voucher-toggle" class="wlan-toggle" onclick="toggleVoucher()" title="Toggle voucher code redemption"><div class="wlan-toggle-knob"></div></div></div>
+        <div class="card-body hs-body">
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Require Internet</div><div class="field-hint">No vouchers while the router is offline</div></div>
+                <div class="hs-c"><div id="vi-toggle" class="wlan-toggle" onclick="toggleVoucherInternet()" title="Require internet to redeem vouchers"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-        </div>
-        <div class="card-body">
-            <!-- Wrong-code suspension -->
-            <div class="d-flex align-items-start justify-content-between gap-3 mb-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Wrong-Code Suspension</div>
-                    <div class="field-hint">Temporarily block a device from redeeming vouchers after too many wrong codes in a row.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="vs-badge" class="at-badge off">Off</span>
-                    <div id="vs-toggle" class="wlan-toggle" onclick="toggleVoucherStrike()" title="Toggle wrong-voucher suspension">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Wrong-Code Suspension</div><div class="field-hint">Blocks a device after too many wrong codes</div></div>
+                <div class="hs-c"><div id="vs-toggle" class="wlan-toggle" onclick="toggleVoucherStrike()" title="Toggle wrong-voucher suspension"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <div class="row g-3">
-                <div class="col-sm-6">
-                    <label class="form-label">Wrong Attempts Threshold</label>
-                    <input type="number" class="form-control" id="v-strike-threshold" placeholder="3" min="1" max="20">
-                    <div class="field-hint">Wrong voucher codes before suspension</div>
-                </div>
-                <div class="col-sm-6">
-                    <label class="form-label">Suspension Cooldown <span class="field-hint d-inline">(seconds)</span></label>
-                    <input type="number" class="form-control" id="v-cooldown" placeholder="60" min="30">
-                    <div class="field-hint">Duration of voucher suspension after threshold reached</div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="v-strike-threshold">Wrong Attempts Threshold</label><div class="field-hint">Wrong codes before the block</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="v-strike-threshold" placeholder="3" min="1" max="20"></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <!-- Require internet -->
-            <div class="d-flex align-items-start justify-content-between gap-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Require Internet</div>
-                    <div class="field-hint">Refuse voucher redemption while the router has no WAN access.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="vi-badge" class="at-badge off">Off</span>
-                    <div id="vi-toggle" class="wlan-toggle" onclick="toggleVoucherInternet()" title="Require internet to redeem vouchers">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="v-cooldown">Suspension Cooldown</label><div class="field-hint">How long the block lasts</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="v-cooldown" placeholder="60" min="30"><span class="hs-u">s</span></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2 flex-wrap">
-                <button class="btn btn-primary" onclick="saveVoucherStrike()">Save Voucher Settings</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
             </div>
+            <div class="hs-save"><button class="btn btn-primary" onclick="saveVoucherStrike()">Save</button><button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button></div>
         </div>
     </div>
 
     <!-- ═══ Free WiFi ═══ -->
     <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between gap-2">
-            <span>Free WiFi</span>
-            <div class="d-flex align-items-center gap-2">
-                <span style="font-size:12px;color:var(--text-secondary);" id="fw-toggle-label">Free WiFi: Off</span>
-                <div class="wlan-toggle" id="fw-toggle" onclick="toggleFreeWifi()" title="Toggle the one-tap Free WiFi button on the captive portal">
-                    <div class="wlan-toggle-knob"></div>
-                </div>
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Free WiFi</span><div id="fw-toggle" class="wlan-toggle" onclick="toggleFreeWifi()" title="Toggle the one-tap Free WiFi button on the captive portal"><div class="wlan-toggle-knob"></div></div></div>
+        <div class="card-body hs-body">
+            <div class="field-hint hs-intro">A <b>Free WiFi</b> button on the portal: each device gets a short free session, then has to wait.</div>
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><label for="fw-minutes">Free Session Length</label></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="fw-minutes" placeholder="10" min="1" max="1440"><span class="hs-u">min</span></div>
             </div>
-        </div>
-        <div class="card-body">
-            <div class="field-hint mb-3">Shows a <b>Free WiFi</b> button on the captive portal. A device that taps it gets a short free session with no coins or voucher, then has to wait out the cooldown before it can claim again. Limits are per device (MAC); a phone that rotates its MAC and clears its cookies can claim again, same as everything else here.</div>
-            <div class="row g-3">
-                <div class="col-sm-6">
-                    <label class="form-label" for="fw-minutes">Free Session Length <span class="field-hint d-inline">(minutes)</span></label>
-                    <input type="number" class="form-control" id="fw-minutes" placeholder="10" min="1" max="1440">
-                    <div class="field-hint">How much internet one tap gives (1&ndash;1440).</div>
-                </div>
-                <div class="col-sm-6">
-                    <label class="form-label" for="fw-cooldown">Wait Before Claiming Again</label>
-                    <select class="form-select" id="fw-cooldown">
-                        <option value="0">Once per device (never again)</option>
-                        <option value="60">1 hour</option>
-                        <option value="180">3 hours</option>
-                        <option value="360">6 hours</option>
-                        <option value="720">12 hours</option>
-                        <option value="1440">24 hours</option>
-                        <option value="4320">3 days</option>
-                        <option value="10080">7 days</option>
-                    </select>
-                    <div class="field-hint">Counted from the moment of the claim. Can't be shorter than the session itself.</div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="fw-cooldown">Wait Before Claiming Again</label><div class="field-hint">Counted from the claim</div></div>
+                <div class="hs-c"><select class="form-select hs-s" id="fw-cooldown"><option value="0">Once per device</option><option value="60">1 hour</option><option value="180">3 hours</option><option value="360">6 hours</option><option value="720">12 hours</option><option value="1440">24 hours</option><option value="4320">3 days</option><option value="10080">7 days</option></select></div>
             </div>
-            <div class="row g-3 mt-0">
-                <div class="col-sm-6">
-                    <label class="form-label" for="fw-expiry-mode">Free Time Expiry</label>
-                    <select class="form-select" id="fw-expiry-mode" onchange="updateFreeWifiExpiryUI()">
-                        <option value="none">Never expires</option>
-                        <option value="custom">Set time</option>
-                        <option value="claim">Same as claimed time</option>
-                    </select>
-                    <div class="field-hint" id="fw-expiry-hint"></div>
-                </div>
-                <div class="col-sm-6" id="fw-expiry-custom-wrap" style="display:none;">
-                    <label class="form-label">Expires After <span class="field-hint d-inline">(counted from the claim)</span></label>
-                    <div class="d-flex align-items-center gap-2">
-                        <input type="number" class="form-control" id="fw-exp-d" placeholder="0" min="0" style="max-width:90px;"><span>d</span>
-                        <input type="number" class="form-control" id="fw-exp-h" placeholder="0" min="0" max="23" style="max-width:90px;"><span>h</span>
-                        <input type="number" class="form-control" id="fw-exp-m" placeholder="0" min="0" max="59" style="max-width:90px;"><span>m</span>
-                    </div>
-                    <div class="field-hint">Same idea as a WiFi Rate's <b>Valid</b> field. Up to 365 days.</div>
-                </div>
+            <div class="hs-row">
+                <div class="hs-l"><label for="fw-expiry-mode">Free Time Expiry</label><div class="field-hint" id="fw-expiry-hint"></div></div>
+                <div class="hs-c"><select class="form-select hs-s" id="fw-expiry-mode" onchange="updateFreeWifiExpiryUI()"><option value="none">Never expires</option><option value="custom">Set time</option><option value="claim">Same as claimed time</option></select></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <!-- Require internet -->
-            <div class="d-flex align-items-start justify-content-between gap-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Require Internet</div>
-                    <div class="field-hint">Refuse a claim while the router has no WAN access, so a customer doesn't use up their free session (and start their wait) during an outage. Turn off only if the status above stays Offline even though browsing works.</div>
-                </div>
-                <div class="d-flex align-items-center gap-2 flex-shrink-0">
-                    <span id="fwi-badge" class="at-badge on">On</span>
-                    <div id="fwi-toggle" class="wlan-toggle on" onclick="toggleFreeWifiInternet()" title="Require internet to claim Free WiFi">
-                        <div class="wlan-toggle-knob"></div>
-                    </div>
-                </div>
+            <div class="hs-row" id="fw-expiry-custom-wrap" style="display:none;">
+                <div class="hs-l"><div class="hs-t">Expires After</div><div class="field-hint">Counted from the claim, up to 365 days</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n3" id="fw-exp-d" placeholder="0" min="0" aria-label="Days"><span class="hs-u3">d</span><input type="number" class="form-control hs-n3" id="fw-exp-h" placeholder="0" min="0" max="23" aria-label="Hours"><span class="hs-u3">h</span><input type="number" class="form-control hs-n3" id="fw-exp-m" placeholder="0" min="0" max="59" aria-label="Minutes"><span class="hs-u3">m</span></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex align-items-start justify-content-between gap-3">
-                <div style="min-width:0;">
-                    <div style="font-weight:500;">Claims Recorded</div>
-                    <div class="field-hint"><span id="fw-claims">0</span> device(s) are currently waiting out their cooldown (or used their one claim). Resetting lets every device claim again; sessions already running aren't affected.</div>
-                </div>
-                <button class="btn btn-outline-danger flex-shrink-0" onclick="resetFreeWifiClaims()">Reset Claims</button>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Require Internet</div><div class="field-hint">No claims while the router is offline</div></div>
+                <div class="hs-c"><div id="fwi-toggle" class="wlan-toggle on" onclick="toggleFreeWifiInternet()" title="Require internet to claim Free WiFi"><div class="wlan-toggle-knob"></div></div></div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2 flex-wrap">
-                <button class="btn btn-primary" onclick="saveFreeWifi()">Save Free WiFi Settings</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Claims Recorded</div><div class="field-hint"><span id="fw-claims">0</span> device(s) are waiting</div></div>
+                <div class="hs-c"><button class="btn btn-sm btn-outline-danger" onclick="resetFreeWifiClaims()" title="Let every device claim again">Reset Claims</button></div>
             </div>
+            </div>
+            <div class="hs-save"><button class="btn btn-primary" onclick="saveFreeWifi()">Save</button><button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button></div>
         </div>
     </div>
 
@@ -667,8 +419,8 @@ function saveRates(){
 function setEqualShareUI(on){
     var tog=document.getElementById('es-toggle');
     var hint=document.getElementById('pur-hint');
-    if(on){ tog.classList.add('on'); hint.textContent='Ignored while Equal Sharing is enabled'; }
-    else  { tog.classList.remove('on'); hint.textContent='Minimum bandwidth each active client can claim'; }
+    if(on){ tog.classList.add('on'); hint.textContent='Not used with Equal Sharing'; }
+    else  { tog.classList.remove('on'); hint.textContent='Guaranteed for each customer'; }
 }
 function toggleEqualShareUI(){
     var tog=document.getElementById('es-toggle');
@@ -684,11 +436,11 @@ function setQdiscStatusUI(active, note){
     var st=document.getElementById('qdisc-status');
     if(!active){
         st.className='field-hint';
-        st.textContent='Active: not reported yet (hotspot stopped, or no QoS rebuild since boot)';
+        st.textContent='In use: not known yet';
         return;
     }
     st.className='field-hint'+(note?' qdisc-warn':'');
-    st.textContent='Active: '+(active==='none'?'none (plain FIFO)':active)+(note?' — '+note:'');
+    st.textContent='In use: '+(active==='none'?'none (plain FIFO)':active)+(note?' — '+note:'');
 }
 function setQdiscUI(want, active, note, setSelect){
     if(setSelect){
@@ -779,9 +531,8 @@ function toggleReloadAfterSuccessUI(){
 /* ── Anti-tethering toggle ── */
 function setAntiTetherUI(on){
     var tog=document.getElementById('at-toggle');
-    var badge=document.getElementById('at-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleAntiTether(){
     var tog=document.getElementById('at-toggle');
@@ -798,9 +549,8 @@ function toggleAntiTether(){
 /* ── LAN isolation toggle ── */
 function setLanIsolateUI(on){
     var tog=document.getElementById('li-toggle');
-    var badge=document.getElementById('li-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleLanIsolate(){
     var tog=document.getElementById('li-toggle');
@@ -817,9 +567,8 @@ function toggleLanIsolate(){
 /* ── MAC randomization fix toggle ── */
 function setMacFixUI(on){
     var tog=document.getElementById('mf-toggle');
-    var badge=document.getElementById('mf-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleMacFix(){
     var tog=document.getElementById('mf-toggle');
@@ -836,9 +585,8 @@ function toggleMacFix(){
 /* ── Hotspot client isolation toggle ── */
 function setHotspotIsolateUI(on){
     var tog=document.getElementById('hi-toggle');
-    var badge=document.getElementById('hi-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleHotspotIsolate(){
     var tog=document.getElementById('hi-toggle');
@@ -855,9 +603,8 @@ function toggleHotspotIsolate(){
 /* ── Pause active users on boot toggle ── */
 function setPauseOnBootUI(on){
     var tog=document.getElementById('pob-toggle');
-    var badge=document.getElementById('pob-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function togglePauseOnBoot(){
     var tog=document.getElementById('pob-toggle');
@@ -872,7 +619,7 @@ function togglePauseOnBoot(){
 }
 
 /* ── Voucher toggle ── */
-function setVoucherToggleUI(on){ var tog=document.getElementById('voucher-toggle'); var lbl=document.getElementById('voucher-toggle-label'); if(on){tog.classList.add('on');lbl.textContent='Voucher: On';}else{tog.classList.remove('on');lbl.textContent='Voucher: Off';} }
+function setVoucherToggleUI(on){ var tog=document.getElementById('voucher-toggle'); if(on){tog.classList.add('on');}else{tog.classList.remove('on');} }
 function toggleVoucher(){
     var tog=document.getElementById('voucher-toggle'); tog.classList.add('busy');
     var newState=tog.classList.contains('on')?0:1;
@@ -884,7 +631,7 @@ function toggleVoucher(){
 }
 
 /* ── Coin toggle ── */
-function setCoinToggleUI(on){ var tog=document.getElementById('coin-toggle'); var lbl=document.getElementById('coin-toggle-label'); if(on){tog.classList.add('on');lbl.textContent='Coin: On';}else{tog.classList.remove('on');lbl.textContent='Coin: Off';} }
+function setCoinToggleUI(on){ var tog=document.getElementById('coin-toggle'); if(on){tog.classList.add('on');}else{tog.classList.remove('on');} }
 function toggleCoin(){
     var tog=document.getElementById('coin-toggle'); tog.classList.add('busy');
     var newState=tog.classList.contains('on')?0:1;
@@ -898,9 +645,8 @@ function toggleCoin(){
 /* ── Coin anti-troll suspension toggle ── */
 function setCoinStrikeUI(on){
     var tog=document.getElementById('cs-toggle');
-    var badge=document.getElementById('cs-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleCoinStrike(){
     var tog=document.getElementById('cs-toggle');
@@ -917,9 +663,8 @@ function toggleCoinStrike(){
 /* ── Insert Coin queue toggle ── */
 function setCoinQueueUI(on){
     var tog=document.getElementById('cq-toggle');
-    var badge=document.getElementById('cq-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleCoinQueue(){
     var tog=document.getElementById('cq-toggle');
@@ -949,9 +694,8 @@ function saveCoin(){
 /* ── Voucher suspension toggle ── */
 function setVoucherStrikeUI(on){
     var tog=document.getElementById('vs-toggle');
-    var badge=document.getElementById('vs-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleVoucherStrike(){
     var tog=document.getElementById('vs-toggle');
@@ -986,9 +730,8 @@ function setInetStatusUI(up){
 /* ── Disable Insert Coin when no internet ── */
 function setCoinInternetUI(on){
     var tog=document.getElementById('ci-toggle');
-    var badge=document.getElementById('ci-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleCoinInternet(){
     var tog=document.getElementById('ci-toggle');
@@ -1005,9 +748,8 @@ function toggleCoinInternet(){
 /* ── Disable Voucher Conversion when no internet ── */
 function setVoucherInternetUI(on){
     var tog=document.getElementById('vi-toggle');
-    var badge=document.getElementById('vi-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function toggleVoucherInternet(){
     var tog=document.getElementById('vi-toggle');
@@ -1024,14 +766,14 @@ function toggleVoucherInternet(){
 /* ── Shared fetch helper ── */
 /* ── Free WiFi ── */
 function setFreeWifiToggleUI(on){
-    var tog=document.getElementById('fw-toggle'); var lbl=document.getElementById('fw-toggle-label');
-    if(on){ tog.classList.add('on'); lbl.textContent='Free WiFi: On'; }
-    else  { tog.classList.remove('on'); lbl.textContent='Free WiFi: Off'; }
+    var tog=document.getElementById('fw-toggle');
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function setFreeWifiInternetUI(on){
-    var tog=document.getElementById('fwi-toggle'); var badge=document.getElementById('fwi-badge');
-    if(on){ tog.classList.add('on'); badge.textContent='On'; badge.className='at-badge on'; }
-    else  { tog.classList.remove('on'); badge.textContent='Off'; badge.className='at-badge off'; }
+    var tog=document.getElementById('fwi-toggle');
+    if(on){ tog.classList.add('on'); }
+    else  { tog.classList.remove('on'); }
 }
 function setFreeWifiCooldownUI(mins){
     var sel=document.getElementById('fw-cooldown'); var v=String(mins==null||mins===''?'1440':mins);
@@ -1054,9 +796,9 @@ function updateFreeWifiExpiryUI(){
     var m=document.getElementById('fw-expiry-mode').value;
     document.getElementById('fw-expiry-custom-wrap').style.display=(m==='custom')?'':'none';
     var hints={
-        none:'Free time never expires \u2014 a paused free session can be resumed any time.',
-        custom:'Unused free time is forfeited if the device is paused and does not resume within the time set here after claiming. A repeat claim stacks the new window onto an unexpired one, like a rate\u2019s Valid field.',
-        claim:'Unused free time expires after the same length as the free session itself (e.g. a 10 minute session must be used within 10 minutes of claiming).'
+        none:'A paused free session can be resumed any time',
+        custom:'Unused free time is lost after the time set here',
+        claim:'10 free minutes must be used within 10 minutes'
     };
     document.getElementById('fw-expiry-hint').textContent=hints[m]||'';
 }

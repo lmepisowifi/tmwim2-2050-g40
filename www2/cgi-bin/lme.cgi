@@ -1240,6 +1240,14 @@ EOF_OMCI_FIELDS
         exit 0
     fi
 
+    # --- action=sysinfo: what the router is made of (System > System Information) ---
+    if qs_has "action=sysinfo"; then
+        printf "Status: 200 OK\r\n"
+        printf "Content-Type: application/json\r\n\r\n"
+        busybox sh /lmepisowifi/www2/sh/sysinfo.sh 2>/dev/null
+        exit 0
+    fi
+
     # --- action=dynamic: live system stats (date, uptime, load, RAM) ---
     if qs_has "action=dynamic"; then
         # Polled every 5s by the dashboard, so only date, uptime, free and df are executed;

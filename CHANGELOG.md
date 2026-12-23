@@ -86,6 +86,8 @@
   - Connect has a list for the security, because a scan shows WPA3 networks as WPA2 too. WPA2 networks with TKIP are joined with TKIP.
   - Names that begin or end with a blank can be joined, and no name can disturb the list.
   - "Connect Manually" works while the main WiFi is off and the repeater is on. One failed load no longer locks the page. Stop and Refresh in quick order no longer start two scans at once.
+- **System > System Information.** The chip, the CPU with its revision, the cores and the clock, RAM, flash with bad blocks and wear, the WiFi chips, and the build time of the firmware and of the kernel. What a router does not report is left out. Copy puts it all in one text without serial numbers and MAC addresses, for when you ask for help.
+- **Hotspot > Controls is much shorter.** Every setting is one line with a short hint, in two columns on a computer. Nothing was removed.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
