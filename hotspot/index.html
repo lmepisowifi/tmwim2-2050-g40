@@ -664,6 +664,12 @@
     /* one line, "Convert to Time · 12h", so these buttons are as high as "Not now" */
     .convert-sub { font-size: 0.92em; line-height: 1; font-weight: 400; text-transform: none; letter-spacing: 0; opacity: 0.85; }
     .convert-sub:not(:empty)::before { content: "\00a0\00b7 "; }
+    /* how many of the coins to convert */
+    .coin-use { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 4px; font-size: 0.92em; color: var(--text-secondary); }
+    .coin-use[hidden] { display: none; }
+    .coin-use .btn { flex: none; width: 44px !important; min-width: 0; min-height: 44px; margin: 0; padding: 0 !important; font-size: 20px; line-height: 1; }
+    .coin-use input { flex: none; width: 76px !important; min-height: 44px; margin: 0; text-align: center; font-size: 16px !important; font-weight: 700; -moz-appearance: textfield; appearance: textfield; }
+    .coin-use input::-webkit-inner-spin-button, .coin-use input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     .coin-preview.gone { display: none; }    /* nothing to say in the choose view: no empty line under the amount */
     .coin-row-tap { cursor: pointer; }
     .coin-row-tap:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
@@ -1294,6 +1300,12 @@
       </div>
 
       <div class="coin-choose" id="coin-choose" hidden>
+        <div class="coin-use" id="coin-use" hidden>
+          <label for="coin-use-amt">Use <span class="lme-cur">&#8369;</span></label>
+          <button type="button" class="btn btn-outline-secondary" id="coin-use-less" onclick="stepUse(-1)" aria-label="One less">&minus;</button>
+          <input type="number" class="form-control" id="coin-use-amt" inputmode="numeric" min="1" step="1" oninput="setUse(this.value)" onblur="showUse()">
+          <button type="button" class="btn btn-outline-secondary" id="coin-use-more" onclick="stepUse(1)" aria-label="One more">+</button>
+        </div>
         <button class="btn btn-primary" id="btn-convert-time" onclick="askConvert('time')"><span class="convert-lbl">Convert to Time</span><span class="convert-sub" id="convert-time-sub"></span></button>
         <button class="btn btn-primary" id="btn-convert-data" onclick="askConvert('data')"><span class="convert-lbl">Convert to Data</span><span class="convert-sub" id="convert-data-sub"></span></button>
         <button class="btn btn-outline-secondary" id="btn-coin-notnow" onclick="closeChoose()">Not now</button>
@@ -2987,7 +2999,8 @@ function coinAddedText(m, b) {
    list, an exchange sort on the pesos with a strict ">" (it does not keep list
    order among equal pesos, spec 5.1.1 rule 3), then c = floor(rem / peso) per token.
    The server is the contract: do not "improve" the sort here. */
-function greedyTotal(ratesStr, amount, isData) {
+function greedyTotal(ratesStr, amount, isData) { return greedyCalc(ratesStr, amount, isData).total; }
+function greedyCalc(ratesStr, amount, isData) {     // total, and the pesos that are left over
   var num = function(s) { var n = parseFloat(s); return isNaN(n) ? 0 : n; };
   var P = [], V = [], n, i, j, t;
   (ratesStr || '').trim().split(/\s+/).filter(Boolean).forEach(function(tok) {
@@ -3011,7 +3024,7 @@ function greedyTotal(ratesStr, amount, isData) {
     var c = Math.floor(rem / P[i]);
     if (c > 0) { total += c * b; rem -= c * P[i]; }
   }
-  return total;
+  return { total: total, left: rem };
 }
 
 function smallestPeso(ratesStr) {
@@ -3037,11 +3050,39 @@ function withConfig(cb) {
     .catch(function() { });
 }
 
-/* The choose view's two convert buttons from the two previews (4.4.3 item 3). */
-function renderChoose(amount, pm, pb) {
-  _chooseState = { amount: amount, pm: pm, pb: pb };
-  var c = _cfg || {};
+/* The choose view's two convert buttons from the two previews (4.4.3 item 3). use: how many of the pesos to convert, all of them at first. */
+function renderChoose(amount, pm, pb, use) {
+  if (!(use >= 1 && use <= amount)) use = amount;
+  _chooseState = { amount: amount, pm: pm, pb: pb, use: use, apm: pm, apb: pb };
   document.getElementById('coin-amount').textContent = amount;
+  if (!_cfg && amount > 1) withConfig(function() { if (_chooseOpen && _chooseState && !_convertBusy) renderUse(); });
+  showUse();
+}
+function showUse() { if (_chooseState) { document.getElementById('coin-use-amt').value = _chooseState.use || ''; renderUse(); } }
+function stepUse(n) {
+  if (!_chooseState || _convertBusy) return;
+  _chooseState.use = Math.min(Math.max((_chooseState.use || 0) + n, 1), _chooseState.amount);
+  showUse();
+}
+function setUse(v) {      // while typing: the field is left as it is, and an amount that can't be used switches the buttons off
+  if (!_chooseState || _convertBusy) return;
+  var n = /^\d+$/.test(v) ? parseInt(v, 10) : 0;
+  if (n > _chooseState.amount) { n = _chooseState.amount; document.getElementById('coin-use-amt').value = n; }
+  _chooseState.use = n;
+  renderUse();
+}
+function renderUse() {
+  var st = _chooseState, c = _cfg || {}, all = st.use === st.amount;
+  var g = function(id) { return document.getElementById(id); };
+  g('coin-use').hidden = !_cfg || st.amount < 2;
+  g('coin-use-amt').max = st.amount;
+  g('coin-use-amt').disabled = false;
+  g('coin-use-less').disabled = st.use <= 1;
+  g('coin-use-more').disabled = all;
+  // all of them: the server's own numbers; a part: the page's preview (convert computes it again)
+  st.pm = all ? st.apm : greedyTotal(c.rates, st.use, false);
+  st.pb = all ? st.apb : greedyTotal(c.data_rates, st.use, true);
+  var pm = st.pm, pb = st.pb;
   [['time', pm, fmtMinutesLong(pm), c.rates], ['data', pb, fmtBytes(pb), c.data_rates]].forEach(function(k) {
     var btn = document.getElementById('btn-convert-' + k[0]);
     btn.querySelector('.convert-lbl').textContent = 'Convert to ' + (k[0] === 'time' ? 'Time' : 'Data');
@@ -3155,7 +3196,10 @@ function askConvert(to) {
   var what = (to === 'data') ? fmtBytes(_chooseState.pb) + ' of data' : fmtMinutesLong(_chooseState.pm) + ' of time';
   _confirmTo = to;
   g('coin-modal-title').textContent = '· Are you sure?';
-  g('coin-modal-sub').textContent = 'Convert your coins to ' + what + "? This can't be undone.";
+  var c = _cfg || {}, st = _chooseState;
+  var left = st.amount - st.use + (_cfg ? greedyCalc(to === 'data' ? c.data_rates : c.rates, st.use, to === 'data').left : 0);
+  g('coin-modal-sub').textContent = 'Convert ' + LME_CUR + (st.amount - left) + ' to ' + what + '? ' +
+    (left > 0 ? LME_CUR + left + ' stays in your coins. ' : '') + "This can't be undone.";
   yes.textContent = 'Yes, convert to ' + (to === 'data' ? 'Data' : 'Time');
   yes.disabled = true;
   g('coin-choose').hidden = true;
@@ -3181,35 +3225,38 @@ function confirmConvert() {
 
 /* 4.4.5: turn the banked coins into a balance. */
 function doConvert(to) {
-  if (_convertBusy) return;
+  if (_convertBusy || !_chooseState) return;
   _convertBusy = true;
+  ['coin-use-less', 'coin-use-more', 'coin-use-amt'].forEach(function(id) { document.getElementById(id).disabled = true; });
   var bt = document.getElementById('btn-convert-time');
   var bd = document.getElementById('btn-convert-data');
   bt.disabled = true;
   bd.disabled = true;
   (to === 'data' ? bd : bt).querySelector('.convert-lbl').textContent = 'Converting.';
-  fetch('/cgi-bin/coin.sh?action=convert&to=' + to, { cache: 'no-store' })
+  fetch('/cgi-bin/coin.sh?action=convert&to=' + to + (_chooseState.use < _chooseState.amount ? '&amount=' + _chooseState.use : ''), { cache: 'no-store' })
     .then(function(r) { return r.json(); })
     .then(function(d) { _convertBusy = false; onConvertReply(to, d); })
     .catch(function() {
       _convertBusy = false;
-      if (_chooseState) renderChoose(_chooseState.amount, _chooseState.pm, _chooseState.pb);
+      againChoose();
       toastr.error('Connection error.');
     });
 }
 
+function againChoose() { if (_chooseState) renderChoose(_chooseState.amount, _chooseState.apm, _chooseState.apb, _chooseState.use); }
 function onConvertReply(to, d) {
-  var again = function() { if (_chooseState) renderChoose(_chooseState.amount, _chooseState.pm, _chooseState.pb); };
+  var again = againChoose;
   if (!d.ok) {
     var msgs = {
       no_coins:      'No coins to convert.',
+      not_enough:    'You have fewer coins than that now.',
       below_minimum: 'Not enough coins for ' + (to === 'data' ? 'data' : 'time') + ' yet.',
       type_disabled: 'That option is not available.',
       busy:          'Please try again.',
       no_mac:        "Can't detect your device MAC."
     };
     toastr.error(msgs[d.error] || "Couldn't convert. Please try again.");
-    if (d.error === 'no_coins') closeChoose(); else again();
+    if (d.error === 'no_coins' || d.error === 'not_enough') closeChoose(); else again();
     return;
   }
   var Tm  = (to === 'data') ? 'Data' : 'Time';

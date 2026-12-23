@@ -49,6 +49,18 @@
             white-space:pre-wrap; max-height:240px; overflow:auto; display:none; margin-top:12px; }
         .notes-box { font-size:12.5px; color:var(--text-secondary); border-left:3px solid var(--accent-color,#0d6efd);
             padding:6px 10px; margin-top:8px; display:none; }
+        #changelog { font-size:13px; line-height:1.5; max-height:420px; overflow:auto; color:var(--text-secondary); overflow-wrap:anywhere; }
+        #changelog ul { margin:0; padding-left:18px; }
+        #changelog li { margin:0 0 8px; }
+        #changelog li > ul { margin-top:6px; }
+        #changelog p { margin:0 0 8px; }
+        #changelog b { color:var(--text-primary); font-weight:600; }
+        #changelog code { font-size:12px; color:inherit; background:var(--bg-surface-hover); border-radius:4px; padding:0 4px; }
+        #changelog h6 { font-size:13px; font-weight:700; color:var(--text-primary); margin:12px 0 6px; }
+        #changelog details { border-top:1px solid var(--border-color); }
+        #changelog details:first-child { border-top:0; }
+        #changelog summary { padding:8px 0; font-weight:700; font-size:14px; color:var(--text-primary); cursor:pointer; }
+        #changelog details:first-child summary { padding-top:0; }
     </style>
 </head>
 <body>
@@ -131,7 +143,7 @@
                         <button class="btn btn-sm btn-secondary" onclick="loadChangelog()">Refresh</button>
                     </div>
                     <div class="card-body">
-                        <div id="changelog" style="font-family:monospace;font-size:12.5px;white-space:pre-wrap;max-height:320px;overflow:auto;color:var(--text-secondary)">Loading…</div>
+                        <div id="changelog">Loading…</div>
                     </div>
                 </div>
 
@@ -315,12 +327,48 @@
         .then(function(){ t.classList.remove('disabled-ui'); });
     }
 
+    // The few parts of Markdown that CHANGELOG.md uses. Everything is escaped first, so the file cannot bring its own HTML; links only to https.
+    function mdInline(t) {
+        var code = [];
+        t = t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+            .replace(/`([^`]+)`/g, function(m, c){ code.push(c); return '\u0001' + (code.length - 1) + '\u0001'; })
+            .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+            .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+        return t.replace(/\u0001(\d+)\u0001/g, function(m, i){ return '<code>' + code[i] + '</code>'; });
+    }
+    function mdRender(text) {
+        var out = [], depth = 0, open = false, item = [], para = [];
+        function endPara(){ if (item.length) { out.push(mdInline(item.join(' '))); item = []; } if (para.length) { out.push('<p>' + mdInline(para.join(' ')) + '</p>'); para = []; } }
+        function lists(n){ while (depth > n) { out.push('</li></ul>'); depth--; } }
+        String(text).replace(/\r/g,'').replace(/\u0001/g,'').split('\n').forEach(function(line){
+            var m;
+            if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
+                endPara(); lists(0);
+                if (m[1].length === 1) return;                 // the title, the card has one
+                if (m[1].length === 2) {                       // a version: the newest is open
+                    out.push((open ? '</details>' : '') + '<details' + (open ? '' : ' open') + '><summary>' + (/^unreleased$/i.test(m[2].trim()) ? 'Latest changes' : mdInline(m[2])) + '</summary>');
+                    open = true;
+                } else out.push('<h6>' + mdInline(m[2]) + '</h6>');
+            } else if ((m = /^(\s*)[-*]\s+(.*)$/.exec(line))) {
+                endPara();
+                var want = Math.min(Math.floor(m[1].replace(/\t/g,'    ').length / 2) + 1, depth + 1);
+                if (want > depth) { out.push('<ul>'); depth++; }
+                else { lists(want); out.push('</li>'); }
+                out.push('<li>'); item.push(m[2]);
+            } else if (!line.trim()) endPara();
+            else if (item.length && /^\s/.test(line)) item.push(line.trim());      // the next line of the same point
+            else { if (depth) { endPara(); lists(0); } para.push(line.trim()); }
+        });
+        endPara(); lists(0);
+        return out.join('') + (open ? '</details>' : '');
+    }
+
     function loadChangelog() {
         var el = document.getElementById('changelog');
         el.textContent = 'Loading…';
         fetch('/cgi-bin/ota.cgi?action=changelog', { cache:'no-store' })
             .then(function(r){ return r.text(); })
-            .then(function(t){ el.textContent = (t && t.trim()) ? t : 'No changelog available.'; })
+            .then(function(t){ if (t && t.trim()) el.innerHTML = mdRender(t); else el.textContent = 'No changelog available.'; })
             .catch(function(){ el.textContent = 'Could not load changelog.'; });
     }
 

@@ -596,7 +596,8 @@ if [ "$ACTION" = "config" ]; then
 fi
 
 # ── convert (spec 2.2, 8.2 rule 5): banked pesos -> a time or data balance ───────────────────────────────────────
-# GET ?action=convert&to=time|data. Placed BEFORE the coin_enabled gate below: the pesos are the customer's already, so it works with the acceptor
+# GET ?action=convert&to=time|data[&amount=PESOS]. Without amount, or from an older page, all banked pesos are used; with it only that many, and the
+# rest stays in the bank (bad_amount: not a whole number of 1 or more; not_enough: more than the bank has). Placed BEFORE the coin_enabled gate below: the pesos are the customer's already, so it works with the acceptor
 # off (A-16). Errors: bad_type, type_disabled, no_coins, below_minimum, busy (a lock wait ran out), no_mac; try_again when nothing could be credited
 # for another reason (not in the spec's list: its caller can simply tap again). Revenue is NOT recorded here, it was at insertion (8.3 rule 8).
 
@@ -699,12 +700,19 @@ if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
         data) [ "$DATA_ON" = 1 ] || _err "type_disabled" ;;
         *)    _err "bad_type" ;;
     esac
+    get_qs "amount"; _CV_AMT=$_QS
+    case "$_CV_AMT" in
+        '') case "&$QUERY_STRING&" in *"&amount="*) _err "bad_amount" ;; esac ;;
+        *[!0-9]*|0*|???????*) _err "bad_amount" ;;
+    esac
     _lock_bounded "${COIN_CONVERT_POLLS:-50}" || _err "busy"
     _bank_get "$CLIENT_MAC"; BANKED=$_BANK      # read inside the lock: two quick taps cannot spend the same coins twice
     [ "$BANKED" -gt 0 ] || _err "no_coins"
+    _CV_AMT=${_CV_AMT:-$BANKED}
+    [ "$_CV_AMT" -le "$BANKED" ] || _err "not_enough"
     if [ "$_CV_TO" = time ]; then _CV_RATES=$COIN_RATES; else _CV_RATES=$DATA_RATES; fi
-    set -- $(_greedy "$_CV_TO" "$_CV_RATES" "$BANKED")
-    _CV_TOTAL=${1:-0}; _CV_LEFT=${2:-$BANKED}; _CV_EXP=${3:-0}; _CV_VAL=${4:-0}
+    set -- $(_greedy "$_CV_TO" "$_CV_RATES" "$_CV_AMT")
+    _CV_TOTAL=${1:-0}; _CV_LEFT=$(( BANKED - _CV_AMT + ${2:-$_CV_AMT} )); _CV_EXP=${3:-0}; _CV_VAL=${4:-0}
     case "$_CV_TOTAL" in 0|'') _err "below_minimum" ;; esac
 
     # What is the customer doing, and what do they hold? (GOAL.md 2, D-8)

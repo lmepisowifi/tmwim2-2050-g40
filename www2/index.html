@@ -126,55 +126,24 @@
         .hsp-running-badge.on  { background: rgba(76,175,80,.15);  color: var(--lme-ok, #81c784); }
         .hsp-running-badge.off { background: var(--lme-tint-2, rgba(255,255,255,.06)); color: var(--text-secondary); }
         .hsp-running-badge .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
-        /* Each card is injected wrapped in a .dash-card-slot div, which would
-           otherwise sit between .row#dash-grid and the .col-* element and break
-           Bootstrap's flex grid (cards render at raw %-widths, stacked and
-           unevenly sized on desktop). display:contents removes the wrapper from
-           the layout box tree so the inner .col-* becomes the row's direct flex
-           child again, restoring the 2-up, equal-height grid. */
-        .dash-card-slot { display: contents; }
-
         /* The warnings above the cards: as wide as the cards, with the same gap (style.css sets the margin of .alert with !important) */
         .dash-alert { margin: 0 0 1rem !important; }
         @media (max-width: 991.98px) { .dash-alert { margin: 0 0.5rem 1rem !important; } }
-        /* Dashboard cards have very different heights (e.g. short "LAN Ports" vs
-           tall "System"). A wrapping 2-column flex/grid makes every row as tall as
-           its tallest card, so a short card leaves a big empty gap beneath it.
-           A CSS multi-column (masonry) flow instead lets the next card rise up to
-           fill that gap. display:contents on the slot means the inner .col-* are
-           the actual column items. */
-        .dash-card-slot > [class*="col-"] {
-            width: 100%;
-            max-width: 100%;
-            padding: 0;
-            margin: 0 0 var(--bs-gutter-y, 1rem);
-            break-inside: avoid;
-        }
-        /* Mobile: Bootstrap's .row > * gutter padding lands on .dash-card-slot
-           (display:contents, no box) and never reaches the inner .col-*.
-           The row's -8px negative margins eat into container's 12px padding
-           leaving only 4px each side — cards hug the screen edge.
-           Fix: zero the row negative margins and add explicit column padding
-           so cards sit ~20px from viewport on mobile. */
-        @media (max-width: 991.98px) {
-            #dash-grid { margin: 0; }    /* also the top: the negative one put the first card over the lower edge of a warning */
-            .dash-card-slot > [class*="col-"] { padding-left: 0.5rem; padding-right: 0.5rem; }
-        }
+        /* The cards. buildGrid() makes blocks of two columns (.dash-cols) with the full-width cards (Hotspot) between them, and
+           balanceGrid() puts every card into the shorter column, in the saved order. The last card of the shorter column grows,
+           so both columns end at the same height. A card that gets taller later (an opened LAN port) stays in its column.
+           On phones and tablets the columns are taken out of the layout (display:contents) and the cards follow the saved order. */
+        #dash-grid { margin: 0; }
+        .dash-card-slot { margin-bottom: 1rem; min-width: 0; }
+        .dash-card-slot > [class*="col-"] { width: 100%; max-width: 100%; padding: 0; margin: 0; height: 100%; }
+        .dash-cols { display: flex; flex-direction: column; }
+        .dash-col { display: contents; }
+        @media (max-width: 991.98px) { #dash-grid { padding: 0 0.5rem; } }
         @media (min-width: 992px) {
-            #dash-grid {
-                display: block;                        /* override Bootstrap row flex */
-                margin: 0;                             /* drop Bootstrap .row negative margins */
-                column-count: 2;
-                column-gap: var(--bs-gutter-x, 1rem);
-            }
-            .dash-card-slot > [class*="col-"] {
-                padding: 0;                            /* no double-gutter in column-count layout */
-            }
-            /* Full-width cards (col-12 with no lg split, e.g. Hotspot / WAN)
-               span both columns instead of squeezing into one. */
-            .dash-card-slot > .col-12:not([class*="col-lg-"]) {
-                column-span: all;
-            }
+            .dash-cols { flex-direction: row; gap: 1rem; align-items: stretch; }
+            .dash-col { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; }
+            .dash-col > .dash-card-slot { order: 0 !important; }
+            .dash-cols:not(.measure) > .dash-col > .dash-card-slot:last-child { flex: 1 0 auto; }
         }
     </style>
 </head>
@@ -204,7 +173,7 @@
                 <a href="/hotspot-nodemcus.html" class="btn btn-sm btn-warning">Change PSK</a>
             </div>
         </div>
-        <div class="row g-3" id="dash-grid">
+        <div id="dash-grid">
             <!-- Cards injected by JS in layout order -->
         </div>
     </div>
@@ -324,7 +293,7 @@
         ].join(''),
 
         wan: [
-            '<div class="col-12"><div class="card">',
+            '<div class="col-12 col-lg-6"><div class="card h-100">',
             '<div class="card-header">WAN Profile Status</div>',
             '<div class="card-body" id="wan-profiles-body">',
             '<div class="wan-card"><div class="wc-info"><div>'+sk('90px')+'</div><div>'+sk('130px')+'</div><div>'+sk('110px')+'</div><div>'+sk('80px')+'</div><div>'+sk('80px')+'</div></div><div class="wc-side">'+sk('64px')+'</div></div>',
@@ -376,7 +345,8 @@
         var layout = _layout || _defaultLayout();
         var grid = document.getElementById('dash-grid');
         grid.innerHTML = '';
-        layout.forEach(function(entry){
+        var cols = null;            // the block of two columns that is being filled
+        layout.forEach(function(entry, n){
             if (!entry.visible) return;
             if (entry.id === 'hotspot' && !_hotspotInstalled) return;  // module uninstalled
             var html = CARD_HTML[entry.id];
@@ -384,10 +354,36 @@
             var wrap = document.createElement('div');
             wrap.className = 'dash-card-slot';
             wrap.setAttribute('data-card', entry.id);
+            wrap.style.order = n;                          // the order on a phone
             wrap.innerHTML = html;
-            grid.appendChild(wrap);
+            if (html.indexOf('col-lg-6') < 0) { grid.appendChild(wrap); cols = null; return; }      // full width
+            if (!cols) {
+                cols = document.createElement('div');
+                cols.className = 'dash-cols';
+                cols.innerHTML = '<div class="dash-col"></div><div class="dash-col"></div>';
+                grid.appendChild(cols);
+            }
+            cols.firstChild.appendChild(wrap);
+        });
+        balanceGrid();
+    }
+
+    // Every card, in the saved order, goes into the column that is shorter so far.
+    function balanceGrid() {
+        if (!window.matchMedia('(min-width: 992px)').matches) return;
+        document.querySelectorAll('.dash-cols').forEach(function(c){
+            var cards = [].slice.call(c.querySelectorAll('.dash-card-slot')).sort(function(a, b){ return a.style.order - b.style.order; });
+            c.classList.add('measure');
+            var h = cards.map(function(x){ return x.offsetHeight + 16; }), sum = [0, 0];
+            c.classList.remove('measure');
+            cards.forEach(function(x, i){
+                var k = sum[1] < sum[0] ? 1 : 0;
+                sum[k] += h[i];
+                c.children[k].appendChild(x);
+            });
         });
     }
+    window.matchMedia('(min-width: 992px)').addListener(balanceGrid);
 
     // ── Data fetchers ─────────────────────────────────────────────────────────
     // Warn when the admin password is still the factory default (server compares
@@ -916,6 +912,7 @@ if(d.disk_avail_mb !== undefined){
             });
     }
 
+    var _wanCount = 1;
     function fetchWanProfiles() {
         fetch('/cgi-bin/lme.cgi?action=wan_profile_status')
             .then(function(r){return r.json();})
@@ -937,6 +934,7 @@ if(d.disk_avail_mb !== undefined){
                     html+='</div><div class="wc-side"><span class="wc-pill '+bc+'">'+lbl+'</span></div></div>';
                 });
                 body.innerHTML=html;
+                if (_wanCount !== arr.length) { _wanCount = arr.length; if (arr.length > 1) balanceGrid(); }      // much taller than the one it was planned with
             })
             .catch(function(){
                 var body=document.getElementById('wan-profiles-body');
