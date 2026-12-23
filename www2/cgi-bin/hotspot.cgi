@@ -301,7 +301,7 @@ _users_file_commit() {
     # this tells the runtime self-heal that an empty USERS_FILE right now
     # is expected (e.g. an admin just removed the last/only user), not a
     # sign of corruption to restore from backup.
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 _fmt_secs() {
@@ -694,23 +694,44 @@ cfg_val_ok() {
     esac
 }
 
+# One writer at a time for the settings files. Two saves at once (a double tap, two admin pages) shared one temp file: the live
+# settings could end up with a single line, or one of the two saves was lost. Same rule for a dead holder as _lock.
+_cfg_lock() {
+    local i=0 p
+    while ! mkdir /tmp/hotspot_cfg.lock 2>/dev/null; do
+        if [ $((i % 10)) -eq 9 ]; then
+            p=""; read -r p 2>/dev/null < /tmp/hotspot_cfg.lock/pid
+            if [ "$i" -ge 100 ] || [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then rm -f /tmp/hotspot_cfg.lock/pid; rmdir /tmp/hotspot_cfg.lock 2>/dev/null; fi
+        fi
+        $BB sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    read -r p i < /proc/self/stat
+    { echo "$p" > /tmp/hotspot_cfg.lock/pid; } 2>/dev/null
+}
+_cfg_unlock() { rm -f /tmp/hotspot_cfg.lock/pid 2>/dev/null; rmdir /tmp/hotspot_cfg.lock 2>/dev/null; }
+
 # Safely rewrite a var in lmehspt.sh
 set_lmehspt_var() {
     local var="$1" val="$2"
     local esc
     env_val_safe "$val" || return 1
     esc=$(printf '%s' "$val" | $BB sed 's/[\/&]/\\&/g')
+    _cfg_lock
     $BB sed -i "s|^${var}=.*|${var}=\"${esc}\"|" "$LMEHSPT"
+    _cfg_unlock
 }
 
 # Write / update a key in coin_config.env (runtime hot-reload)
 save_coin_env_var() {
     local var="$1" val="$2"
     env_val_safe "$val" || return 1
+    _cfg_lock
     touch "$COIN_CONFIG"
     $BB grep -v "^${var}=" "$COIN_CONFIG" > /tmp/coin_cfg_upd.tmp 2>/dev/null
     echo "${var}=\"${val}\"" >> /tmp/coin_cfg_upd.tmp
     $BB mv /tmp/coin_cfg_upd.tmp "$COIN_CONFIG"
+    _cfg_unlock
 }
 
 load_coin_env() { [ -f "$COIN_CONFIG" ] && . "$COIN_CONFIG"; }
@@ -723,11 +744,13 @@ set_globals_var() {
     local esc
     env_val_safe "$val" || return 1
     esc=$(printf '%s' "$val" | $BB sed 's/[\\/&]/\\&/g')
+    _cfg_lock
     if $BB grep -q "^${var}=" "$GLOBALS_ENV" 2>/dev/null; then
         $BB sed -i "s|^${var}=.*|${var}=\"${esc}\"|" "$GLOBALS_ENV"
     else
         printf '%s="%s"\n' "$var" "$val" >> "$GLOBALS_ENV"
     fi
+    _cfg_unlock
 }
 
 # Is the hotspot watchdog currently alive?
@@ -977,7 +1000,8 @@ if qs_has "action=config_get"; then
     FWXM="${FREE_WIFI_EXPIRY_MINUTES:-$(read_lmehspt_var FREE_WIFI_EXPIRY_MINUTES)}"
     case "$FWXM" in ""|*[!0-9]*) FWXM=60 ;; esac
     FW_CLAIMS=0
-    [ -f "$FREE_CLAIM_FILE" ] && FW_CLAIMS=$($BB grep -c '.' "$FREE_CLAIM_FILE" 2>/dev/null)
+    # Only the devices that still wait: old rows stay in the file until the next claim. A cooldown of 0 = once per device: all of them.
+    [ -f "$FREE_CLAIM_FILE" ] && FW_CLAIMS=$($BB awk -v cd="${FWC:-1440}" -v now="$(date +%s)" 'NF && (cd + 0 == 0 || now - $2 < cd * 60) { n++ } END { print n + 0 }' "$FREE_CLAIM_FILE" 2>/dev/null)
     case "$FW_CLAIMS" in ''|*[!0-9]*) FW_CLAIMS=0 ;; esac
 
     HSP_RUNNING="false"; hotspot_running && HSP_RUNNING="true"
@@ -1560,6 +1584,7 @@ if qs_has "action=add_time"; then
     DATA_RUN=0; _AT_DAF="${DATA_ACTIVE_FILE:-/tmp/data_active.txt}"
 
     _lock
+    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     [ -f "$_AT_DAF" ] && $BB grep -q "^$MAC " "$_AT_DAF" 2>/dev/null && DATA_RUN=1
     # Active session -> update RAM and Flash
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
@@ -1679,6 +1704,7 @@ if qs_has "action=create_session"; then
         _unlock; err_json "session_exists"
     fi
     if [ "$SES_MODE" = "time" ]; then
+        $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
         if [ -f "$USERS_FILE" ] && $BB grep -q "^$MAC paused " "$USERS_FILE"; then
             _unlock; err_json "session_exists"
         fi
@@ -1842,6 +1868,7 @@ if qs_has "action=remove_time"; then
     FOUND=0
 
     _lock
+    $BB grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     # Active session — update RAM session file
     if [ -f "$SESSION_DATA" ] && $BB grep -q "^$MAC " "$SESSION_DATA"; then
         $BB awk -v m="$MAC" -v deduct="$SUB" -v up="$UPTIME" -v minr="$MIN_REM" '

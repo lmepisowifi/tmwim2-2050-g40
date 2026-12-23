@@ -527,8 +527,10 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
 toastr.options = {positionClass:'toast-bottom-right',timeOut:3000,progressBar:true,closeButton:true};
-function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
-function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
+// The screen is shown by the class; it goes away by itself after a minute, so that a lost answer cannot block the page for good
+var _ovTimer;
+function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').classList.add('visible'); clearTimeout(_ovTimer); _ovTimer=setTimeout(hideOverlay,60000); }
+function hideOverlay(){ clearTimeout(_ovTimer); document.getElementById('overlay').classList.remove('visible'); }
 
 /* ── Hotspot power toggle ── */
 async function toggleHotspot(){
@@ -745,7 +747,7 @@ function toggleAutoResumeUI(){
 
 /* ── Auto-switch time/data: saved AT ONCE (its own action), like the MAC-fix toggle ──
    The switch only changes on the server's answer, so a refusal leaves it as it was and shows the error.
-   The busy flag has a safety release: postForm reports a network failure but never calls back. */
+   The busy flag has a safety release, for a request that never gets any answer. */
 function setAutoSwitchUI(on){
     var tog=document.getElementById('as-toggle');
     if(on) tog.classList.add('on'); else tog.classList.remove('on');
@@ -1131,8 +1133,8 @@ async function resetFreeWifiClaims(){
 
 function postForm(action,body,cb){
     fetch('/cgi-bin/hotspot.cgi?action='+action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
-    .then(function(r){return r.json();}).then(cb)
-    .catch(function(e){toastr.error('Network error');console.error(e);});
+    .then(function(r){return r.json();}).then(cb,function(){cb({ok:false,error:'no answer from the router'});})   // cb always runs: it releases the switch or the screen
+    .catch(function(e){console.error(e);});
 }
 
 window.addEventListener('DOMContentLoaded', loadConfig);

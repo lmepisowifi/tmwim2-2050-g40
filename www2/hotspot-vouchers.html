@@ -165,8 +165,10 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <script src="/js/toastr.min.js?v=1.0.0"></script>
 <script>
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
-function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
-function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
+// The screen is shown by the class; it goes away by itself after a minute, so that a lost answer cannot block the page for good
+var _ovTimer;
+function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').classList.add('visible'); clearTimeout(_ovTimer); _ovTimer=setTimeout(hideOverlay,60000); }
+function hideOverlay(){ clearTimeout(_ovTimer); document.getElementById('overlay').classList.remove('visible'); }
 
 /* One byte-text rule for the portal, the admin pages and the Telegram text (spec 4.1.3, D-7): decimal
    units, always rounded DOWN. */

@@ -528,6 +528,25 @@ rv_reconcile_mac() {
     _rv_migrate_file "$RV_FROZEN_FILE" "$1" "$2"
 }
 
+# users_orphan_to_paused MAC: a users.txt row that says "active" while the MAC has no session is what a power cut leaves behind with
+# PAUSE_ON_BOOT=0, until the 5-minute sync turns it into "paused". In those minutes the portal said "disconnected", and a coin, a voucher or a
+# free claim replaced the row: the paid time was gone. This does for one MAC what the sync does. The CALLER holds _lock and has checked that
+# there is no session row. Returns 0 when the row was changed. One grep when there is nothing to do.
+users_orphan_to_paused() {
+    local f="${USERS_FILE:-/lmepisowifi/hotspot_data/users.txt}" row rc=0
+    row=$($BB grep "^$1 active " "$f" 2>/dev/null | $BB head -n 1)
+    [ -n "$row" ] || return 1
+    set -- "$1" $row
+    [ "${4:-0}" -gt 0 ] 2>/dev/null || return 1
+    $BB grep -v "^$1 " "$f" > "${f}.tmp" 2>/dev/null || rc=$?
+    if [ "$rc" -gt 1 ]; then rm -f "${f}.tmp" 2>/dev/null; return 1; fi
+    echo "$1 paused ${row#* active }" >> "${f}.tmp"
+    $BB mv "${f}.tmp" "$f" || return 1
+    $BB chmod 600 "$f" 2>/dev/null
+    sync
+    return 0
+}
+
 # Call on the same periodic cadence as lmehspt.sh's sync_to_persistent_db()
 # (same 5-minute main-loop tick, inside the same _lock). Gives every
 # currently-LIVE expiring bucket a persistent shadow copy in RV_FROZEN_FILE

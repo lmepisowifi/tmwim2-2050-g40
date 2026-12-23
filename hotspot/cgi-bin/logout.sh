@@ -127,7 +127,7 @@ _users_file_commit() {
     # (and, combined with the unconditional stage+commit above, can't
     # leave a stale "active" line behind either).
     sync
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 CLIENT_IP="$REMOTE_ADDR"

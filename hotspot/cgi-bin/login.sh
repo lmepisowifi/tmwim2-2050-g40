@@ -286,7 +286,7 @@ _users_file_commit() {
     # moments after a resume/voucher/coin-stack grant can't silently roll
     # this request back.
     sync
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 # Same guard as _users_file_stage_excl above, but for VOUCHER_FILE. A
@@ -388,6 +388,9 @@ RESUME=$(
     | $BB cut -d '=' -f 2- \
     | $BB tr -dc '0-9'
 )
+# Only resume=1 is a resume. Any other value counts as "not sent": the code below tests RESUME for "1" in one place and for
+# "empty" in another, and a resume=0 between the two got the firewall opened for a session that had no end.
+[ "$RESUME" = "1" ] || RESUME=""
 
 FREE=$(
     $BB echo "$POST_DATA" \
@@ -405,6 +408,7 @@ fi
 # --- Proceed with Core Logic ---
 _lock
 EXISTING=$($BB grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | $BB head -1)
+[ -n "$EXISTING" ] || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
 PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
 _lg_data_prep
 
@@ -882,6 +886,9 @@ if [ -z "$RESUME" ]; then
     fi
 fi
 
+# Never open the firewall for a session without an end: the watchdog could not close it again.
+case "$NEW_EXPIRY" in ''|*[!0-9]*) echo '{"ok":false,"error":"try_again"}'; exit 0 ;; esac
+
 $BB grep -v "^$CLIENT_MAC " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
 $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
 
@@ -916,16 +923,14 @@ if [ -n "$VOUCHER" ] && [ "${V_VMIN:-0}" -gt 0 ] && command -v rv_grant >/dev/nu
 fi
 
 if [ "$NEED_FW_RULES" = "true" ]; then
-    if [ "$DATA_ANY" = 1 ]; then
-        # iptables -I does not de-duplicate and a pause removes one copy (A-27): check first
-        # A whitelisted device has the whitelist's own copy. The session needs one more, or its end takes the whitelist's.
-        _wl=0; data_is_whitelisted "$CLIENT_MAC" && _wl=1
-        { [ "$_wl" = 0 ] && iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null; } || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
-        { [ "$_wl" = 0 ] && iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null; } || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
-    else
-        iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
-        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
-    fi
+    # iptables -I does not de-duplicate, and the end of a session removes one copy: check first. The rules can still be there when the old
+    # session has ended but the watchdog has not removed it yet; a second pair would stay open after the new session ends.
+    # A whitelisted device has the whitelist's own copy. The session needs one more, or its end takes the whitelist's; with an old
+    # session row (EXISTING) that extra copy is there already.
+    _wl=0
+    [ -z "$EXISTING" ] && command -v data_is_whitelisted >/dev/null 2>&1 && data_is_whitelisted "$CLIENT_MAC" && _wl=1
+    { [ "$_wl" = 0 ] && iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null; } || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+    { [ "$_wl" = 0 ] && iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null; } || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
 fi
 
 # A time session is running now (a voucher, a resume, a free claim): if the MAC also holds a data balance, time is the mode it last ran.

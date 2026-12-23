@@ -35,6 +35,14 @@
 - **Hotspot > NodeMCUs has the layout of the Sessions page:** one block per coin slot, with every action under the "..." button, so nothing is off-screen on a phone. Each unit shows its firmware version and CPU frequency, or "Not answering". Move up and Move down replace dragging, which did not work on phones. The long text about picking by interface is two sentences now.
 - **Internet Rates: the fields line up.** The price is next to the time, with "Valid" in the same columns below it (all on one line on a computer), so about twice as many rates fit on a phone. Shorter texts.
 - **The loading spinner is the one of a Linux terminal,** `/ - \ |`, on every admin page. The customer portal keeps its own.
+- **Free WiFi and vouchers: no more internet without an end.** A hand-made request (`resume=0`) opened the firewall for a session that nothing closed, and a claim or voucher in the very second a session ended left a second firewall rule behind. Restart the hotspot (the update does it) to close what is still open.
+- **Sessions are safe when a claim and the watchdog write at the same time.** Both used one temporary file, which could drop every other customer's session; the watchdog's lock could also be taken away while it was working.
+- **Two saves at once no longer damage the live settings** (a double tap on Save could stop the coin slot until a restart), and a setting saved while the hotspot is starting is kept.
+- **The "Saving" screen appears on the Hotspot pages,** so a second tap does nothing. After a lost connection the page says so, and no switch stays stuck.
+- **Pause on boot switched off: paid time is safe after a power cut.** In the first five minutes a coin, a voucher or a free claim replaced the customer's time; now it is added to it.
+- **A phone that changes its MAC:** a time limit moves only with the time it belongs to, paused time on the new MAC is added to the running session (it was lost), and going back to the old MAC gives no second free session.
+- **Used-up time no longer comes back after a restart** when that customer was the last one in the list.
+- **Portal:** "available again in ..." counts down, and shows no wrong time before the router has set its clock. **Free WiFi page:** "Claims Recorded" counts only the devices that still wait.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

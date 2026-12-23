@@ -218,6 +218,8 @@ if [ "${FREE_WIFI_ENABLED:-0}" = "1" ] && command -v fw_wait >/dev/null 2>&1; th
     [ "$_FMIN" -ge 1 ] || _FMIN=10
     _FVALID=$(fw_validity_mins)
     FREE_JSON=",\"free_minutes\":$_FMIN,\"free_wait\":${FW_WAIT:-0},\"free_valid\":${_FVALID:-0}"
+    # before the clock is set, a wait is the full cooldown and not what is left: the portal must not show it as a time
+    [ "${FW_WAIT:-0}" -le 0 ] || fw_clock_ok || FREE_JSON="$FREE_JSON,\"free_clock\":false"
 fi
 
 # -- CONNECTION DETECTION (Run for everyone regardless of session) --
@@ -296,7 +298,16 @@ if [ -n "$SESSION" ]; then
 fi
 
 # Find paused entry in the unified users.txt master file
-PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
+# One grep for both kinds: "active" without a session is a paused row that the 5-minute sync has not seen yet (users_orphan_to_paused)
+PAUSED=$($BB grep -E "^$CLIENT_MAC (paused|active) " "$USERS_FILE" 2>/dev/null | $BB head -1)
+case "$PAUSED" in
+    *" active "*)
+        if [ -z "$SESSION" ] && command -v users_orphan_to_paused >/dev/null 2>&1 && users_orphan_to_paused "$CLIENT_MAC"; then
+            PAUSED=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1)
+        else
+            PAUSED=""
+        fi ;;
+esac
 if [ -n "$PAUSED" ]; then
     # Format: MAC STATUS REMAINING TOTAL FMT
     REMAINING=$($BB echo "$PAUSED" | $BB awk '{print $3}')

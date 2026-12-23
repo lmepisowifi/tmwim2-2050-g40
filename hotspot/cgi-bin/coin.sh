@@ -117,7 +117,7 @@ _users_file_commit() {
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after a coin grant can't silently roll this request back.
     sync
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 _fmt_secs() {
     # Guard against blank or empty variables
@@ -660,6 +660,7 @@ if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
     read -r _cvu _cvx < /proc/uptime; _CV_NOW=${_cvu%%.*}
     _CV_RT=0; _CV_RD=0; _CV_BT=0; _CV_BD=0
     $BB grep -q "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null && _CV_RT=1
+    [ "$_CV_RT" = 1 ] || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
     [ -s "$DATA_ACTIVE_FILE" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null && _CV_RD=1
     _cvp=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1 | $BB awk '{print $3+0}')
     case "${_cvp:-0}" in 0) ;; *) _CV_BT=1 ;; esac

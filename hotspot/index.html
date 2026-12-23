@@ -2342,6 +2342,7 @@ function renderPausedView(d, f, selM) {
 ──────────────────────────────────────────────────────────────── */
 var _freeBusy = false;
 var _freeRecheckID = null;
+var _freeTickID = null;
 
 function fmtFreeLen(mins) {
   mins = Math.max(1, parseInt(mins, 10) || 0);
@@ -2368,6 +2369,7 @@ function updateFreeUI(d) {
   var hint = document.getElementById('free-hint');
   if (!btn || !hint) return false;
   if (_freeRecheckID) { clearTimeout(_freeRecheckID); _freeRecheckID = null; }
+  if (_freeTickID) { clearInterval(_freeTickID); _freeTickID = null; }
   btn.style.display  = 'none';
   hint.style.display = 'none';
   var mins = parseInt(d.free_minutes, 10);
@@ -2390,10 +2392,16 @@ function updateFreeUI(d) {
   if (wait < 0) {
     hint.textContent = 'Free WiFi has already been used on this device.';
   } else {
-    hint.textContent = 'Free WiFi is available again in ' + fmtFreeWait(wait) + '.';
-    // Re-check when the wait is over so the button comes back by itself.
-    // Capped: setTimeout overflows past ~24 days.
-    _freeRecheckID = setTimeout(checkStatus, Math.min(wait + 2, 2000000) * 1000);
+    // The text counts down by itself. The router is asked again when the wait is over, so that the button comes back, and at least
+    // every 5 minutes; every minute while its clock is not set yet (free_clock), because the wait it reports is not the real one then.
+    var until = Date.now() + wait * 1000, known = d.free_clock !== false;
+    var tick = function() {
+      hint.textContent = known ? 'Free WiFi is available again in ' + fmtFreeWait(Math.max(60, Math.round((until - Date.now()) / 1000))) + '.'
+                               : 'The router is still setting its clock. Free WiFi will be back shortly.';
+    };
+    tick();
+    if (known) _freeTickID = setInterval(tick, 15000);
+    _freeRecheckID = setTimeout(checkStatus, (known ? Math.min(wait + 2, 300) : 60) * 1000);
   }
   hint.style.display = 'block';
   return false;

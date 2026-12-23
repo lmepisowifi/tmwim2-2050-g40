@@ -184,8 +184,10 @@
 <script>
 toastr.options = { positionClass:'toast-bottom-right', timeOut:3000, progressBar:true, closeButton:true };
 var _origPort = '';
-function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').style.display='flex'; }
-function hideOverlay(){ document.getElementById('overlay').style.display='none'; }
+// The screen is shown by the class; it goes away by itself after a minute, so that a lost answer cannot block the page for good
+var _ovTimer;
+function showOverlay(m){ document.getElementById('overlay-text').textContent=m||''; document.getElementById('overlay').classList.add('visible'); clearTimeout(_ovTimer); _ovTimer=setTimeout(hideOverlay,60000); }
+function hideOverlay(){ clearTimeout(_ovTimer); document.getElementById('overlay').classList.remove('visible'); }
 
 var _data = {};
 var _selected = [];  // list of interface names currently selected in the UI

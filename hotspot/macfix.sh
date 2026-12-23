@@ -374,7 +374,7 @@ _mf_reconcile_row() {
                 # "MAC LAST_CLAIM_EPOCH CLAIM_COUNT" - on collision keep the
                 # MOST RECENT claim time (the stricter cooldown wins, so
                 # merging two MACs can never shorten anyone's wait) and
-                # sum the counts.
+                # the larger count (both rows stay, so a sum would grow with every move).
                 local o_ts n_ts o_cnt n_cnt
                 o_ts=$($BB echo "$old_row" | $BB awk '{print $2}')
                 n_ts=$($BB echo "$new_row" | $BB awk '{print $2}')
@@ -385,10 +385,14 @@ _mf_reconcile_row() {
                 case "$o_cnt" in ''|*[!0-9]*) o_cnt=0 ;; esac
                 case "$n_cnt" in ''|*[!0-9]*) n_cnt=0 ;; esac
                 [ "$o_ts" -gt "$n_ts" ] && n_ts=$o_ts
-                printf '%s %d %d\n' "$new" "$n_ts" "$(( o_cnt + n_cnt ))" >> "${file}.tmp"
+                [ "$o_cnt" -gt "$n_cnt" ] && n_cnt=$o_cnt
+                printf '%s %d %d\n' "$new" "$n_ts" "$n_cnt" >> "${file}.tmp"
                 ;;
         esac
     fi
+
+    # A free claim is COPIED: the old MAC keeps its wait too, or going back to it (without the cookie) gives a second free session.
+    [ "$kind" = "free" ] && printf '%s\n' "$old_row" >> "${file}.tmp"
 
     $BB mv "${file}.tmp" "$file"
     # $file is always SESSION_FILE/USERS_FILE/MACFIX_BANK_FILE/MACFIX_FREE_FILE - every one of
@@ -419,6 +423,38 @@ _mf_data_flag() {   # $1 = old, $2 = new, $3 = why
 #                 old MAC has a data balance (paused or running) and the new one runs time (D-41)
 #   refuse_all    the old MAC runs TIME and the new one runs DATA: moving the time session would leave the new MAC in SESSION_FILE and
 #                 DATA_ACTIVE_FILE at once (I-2, A-30), so the session and users moves are skipped too
+# The old MAC's RUNNING session has just moved to a MAC that has PAUSED time of its own: add that time to the session. Left alone, the
+# next sync_to_persistent_db would drop the paused row (the MAC has a session) and keep the old MAC's row as a second, paused copy of the
+# running time. $1 = old, $2 = new. Call inside _lock, after the session row was moved and the users.txt merge was refused.
+_mf_fold_paused() {
+    local row ses rem tot now exp stot rc=0
+    row=$($BB grep "^$2 paused " "$USERS_FILE" 2>/dev/null | $BB head -n 1)
+    ses=$($BB grep "^$2 " "$SESSION_FILE" 2>/dev/null | $BB head -n 1)
+    [ -n "$row" ] && [ -n "$ses" ] || return 1
+    rem=$(printf '%s' "$row" | $BB awk '{print $3 + 0}'); tot=$(printf '%s' "$row" | $BB awk '{print $4 + 0}')
+    [ "$tot" -ge "$rem" ] || tot=$rem
+    exp=$(printf '%s' "$ses" | $BB awk '{print $2 + 0}'); stot=$(printf '%s' "$ses" | $BB awk '{print $3 + 0}')
+    now=$(_mf_now)
+    [ "$exp" -gt "$now" ] || return 1
+    # users.txt first: when it cannot be read or written, nothing has changed yet
+    $BB grep -v -e "^$1 " -e "^$2 " "$USERS_FILE" > "${USERS_FILE}.tmp" 2>/dev/null || rc=$?
+    if [ "$rc" -gt 1 ]; then rm -f "${USERS_FILE}.tmp" 2>/dev/null; return 1; fi
+    # the part of the paused time whose "Valid" limit has passed is gone, as with a resume
+    RV_FORFEITED=0
+    command -v rv_apply_resume >/dev/null 2>&1 && rv_apply_resume "$2" "$now"
+    rem=$(( rem - ${RV_FORFEITED:-0} )); tot=$(( tot - ${RV_FORFEITED:-0} ))
+    [ "$rem" -gt 0 ] || { rem=0; tot=0; }
+    exp=$(( exp + rem )); stot=$(( stot + tot ))
+    printf '%s active %d %d %s\n' "$2" "$(( exp - now ))" "$stot" "$(_mf_fmt_secs "$(( exp - now ))")" >> "${USERS_FILE}.tmp"
+    $BB mv "${USERS_FILE}.tmp" "$USERS_FILE" || return 1
+    $BB chmod 600 "$USERS_FILE" 2>/dev/null
+    $BB grep -v "^$2 " "$SESSION_FILE" > "${SESSION_FILE}.tmp" 2>/dev/null
+    printf '%s %d %d\n' "$2" "$exp" "$stot" >> "${SESSION_FILE}.tmp"
+    $BB mv "${SESSION_FILE}.tmp" "$SESSION_FILE"
+    $BB chmod 600 "$SESSION_FILE" 2>/dev/null
+    return 0
+}
+
 _mf_data_check() {   # $1 = old, $2 = new
     MF_DATA_VERDICT=ok
     _mf_data_loaded || return 0
@@ -599,8 +635,10 @@ mf_reconcile() {
     _lock
 
     if [ -n "$PREV_MAC" ] && [ "$PREV_MAC" != "$CLIENT_MAC" ]; then
+        _mf_time_moved=0
         _mf_data_check "$PREV_MAC" "$CLIENT_MAC"      # data-based rates: MF_DATA_VERDICT (always "ok" when no data is in play)
         if [ "$MF_DATA_VERDICT" != "refuse_all" ] && _mf_reconcile_row "$SESSION_FILE" "$PREV_MAC" "$CLIENT_MAC" session; then
+            _mf_time_moved=1
             iptables -t nat -D HOTSPOT -m mac --mac-source "$PREV_MAC" -j RETURN 2>/dev/null
             iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$PREV_MAC" -j ACCEPT 2>/dev/null
             iptables -t nat -D HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
@@ -608,10 +646,15 @@ mf_reconcile() {
             iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
             iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
         fi
-        [ "$MF_DATA_VERDICT" = "refuse_all" ] || _mf_reconcile_row "$USERS_FILE" "$PREV_MAC" "$CLIENT_MAC" users
+        if [ "$MF_DATA_VERDICT" != "refuse_all" ]; then
+            if _mf_reconcile_row "$USERS_FILE" "$PREV_MAC" "$CLIENT_MAC" users; then _mf_time_moved=1
+            elif [ "$_mf_time_moved" = 1 ]; then _mf_fold_paused "$PREV_MAC" "$CLIENT_MAC"; fi
+        fi
         _mf_reconcile_row "$MACFIX_BANK_FILE" "$PREV_MAC" "$CLIENT_MAC" bank
         _mf_reconcile_row "$MACFIX_FREE_FILE" "$PREV_MAC" "$CLIENT_MAC" free
-        command -v rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
+        # The "Valid" limit belongs to the time: it moves only when the time did. Moved alone, it put the deadline of the old MAC's paused
+        # (free) time on the new MAC's paid time.
+        [ "$_mf_time_moved" = 1 ] && command -v rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
         [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
         _mf_log_migration "applied" "$MF_FP_ID" "$PREV_MAC" "$CLIENT_MAC"
     fi

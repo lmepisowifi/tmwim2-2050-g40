@@ -423,6 +423,8 @@ _hs_stage_excl_paused() {
 _hs_commit() {
     bb mv "${USERS_FILE}.tmp" "$USERS_FILE"
     sync
+    # "empty on purpose", as in the other scripts (lmehspt.sh, restore_users_file_from_backup)
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 # Normalize a user-typed MAC (any case, with or without colons) into
@@ -817,6 +819,7 @@ cmd_add_time() {
     UPTIME=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null); [ -n "$UPTIME" ] || UPTIME=0
 
     _hs_lock
+    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     if [ -f "$SESSION_DATA" ] && bb grep -q "^$MAC " "$SESSION_DATA"; then
         bb awk -v m="$MAC" -v add="$ADD" -v up="$UPTIME" '
             $1==m {
@@ -920,6 +923,7 @@ cmd_remove_time() {
     UPTIME=$(bb awk '{print int($1)}' /proc/uptime 2>/dev/null); [ -n "$UPTIME" ] || UPTIME=0
 
     _hs_lock
+    bb grep -q "^$MAC " "$SESSION_DATA" 2>/dev/null || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$MAC"
     if [ -f "$SESSION_DATA" ] && bb grep -q "^$MAC " "$SESSION_DATA"; then
         bb awk -v m="$MAC" -v deduct="$SUB" -v up="$UPTIME" -v minr="$MIN_REM" '
             $1==m {

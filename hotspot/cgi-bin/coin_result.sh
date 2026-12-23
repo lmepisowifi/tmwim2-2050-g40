@@ -248,7 +248,7 @@ _users_file_commit() {
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after a coin grant can't silently roll this request back.
     sync
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 _fmt_secs() {
@@ -531,6 +531,7 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
 
     SECS=$(( MINUTES * 60 ))
     EXISTING=$(grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | head -1)
+    [ -n "$EXISTING" ] || ! command -v users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
     PAUSED=$(grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | head -1)
     # A customer who is running DATA keeps running data: a time purchase is balance-only (A-19, D-8). Only reachable when a data session exists.
     BALANCE_ONLY=0

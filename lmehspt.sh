@@ -388,12 +388,13 @@ _lock() {
         $BB sleep 0.1 2>/dev/null || sleep 0.1 2>/dev/null || sleep 1
         i=$((i + 1))
     done
-    $BB echo $$ > /tmp/hotspot_session.lock/pid 2>/dev/null
+    # The REAL PID, not $$: the watchdog is a background subshell, where $$ is the script that started it and has ended long ago, so a
+    # waiter saw a "dead" holder and took the lock from the running watchdog after 1 s.
+    read -r _LPID _LREST < /proc/self/stat
+    { echo "${_LPID:-$$}" > /tmp/hotspot_session.lock/pid; } 2>/dev/null
 }
 # _lock_try N: _lock with a bound. Gives up (return 1) after N polls of 0.1 s and NEVER steals, so a holder that is merely slow keeps its lock.
-# It records the caller's REAL PID (builtin read of /proc/self/stat): _lock records $$, which inside a ( ... ) & subshell is the PID of the script
-# that started it and is dead once that script has exited, so a second waiter's "holder is dead" test would take the lock from a live holder
-# after 1 s. The metering loop (a background subshell) is the only caller (spec 3.3, 3.4 step 1, D-35; O3-1 leaves _lock itself alone).
+# It records the caller's real PID, as _lock does. The metering loop (a background subshell) is the only caller (spec 3.3, 3.4 step 1, D-35).
 _lock_try() {
     local _lti=0 _ltp _ltx
     while ! mkdir /tmp/hotspot_session.lock 2>/dev/null; do
@@ -464,7 +465,7 @@ _users_file_commit() {
     # on its very next ~1s tick. /tmp is tmpfs, so this costs no flash
     # writes and is naturally cleared on reboot (when we DO want the
     # boot-time restore to run its normal crash-recovery logic).
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 # Pure-removal convenience wrapper for callers with no replacement line to
 # append (e.g. the expiry watchdog below, which just drops the mac
@@ -549,7 +550,7 @@ sync_to_persistent_db() {
         done < "$USERS_FILE"
     fi
     $BB mv "$USERS_TMP" "$USERS_FILE"
-    if [ -s "$USERS_FILE" ]; then rm -f /tmp/hotspot_users_empty_expected 2>/dev/null; else : > /tmp/hotspot_users_empty_expected 2>/dev/null; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
 }
 
 # ── users.txt / income.env crash-safety: 2-generation backup + validated restore ──
@@ -644,7 +645,9 @@ restore_users_file_from_backup()  {
     # Without this check, this function - called every ~1s - would restore
     # that stale snapshot right back, making an already-expired user's time
     # appear to come back.
-    [ -e /tmp/hotspot_users_empty_expected ] && [ ! -s "$USERS_FILE" ] && return 0
+    # The marker is next to users.txt, so it also counts after a reboot: used-up time does not come back then either. A commit that leaves
+    # somebody in the file removes it. (/tmp: the marker of the version before, right after an update.)
+    if [ ! -s "$USERS_FILE" ]; then { [ -e /lmepisowifi/hotspot_data/.users_empty ] || [ -e /tmp/hotspot_users_empty_expected ]; } && return 0; fi
     _restore_from_backup "users.txt"   "$USERS_FILE"  "$USERS_BACKUP_A"  "$USERS_BACKUP_B"  "$USERS_BACKUP_GEN"  _restore_users_candidate
 }
 restore_income_file_from_backup() { _restore_from_backup "income.env"  "$INCOME_FILE" "$INCOME_BACKUP_A" "$INCOME_BACKUP_B" "$INCOME_BACKUP_GEN" _restore_income_candidate; }
@@ -3242,8 +3245,26 @@ coin_state_tidy() {
     done
 }
 
+# One writer at a time for the settings files. Two saves at once (a double tap, two admin pages) shared one temp file: the live
+# settings could end up with a single line, or one of the two saves was lost. Same rule for a dead holder as _lock.
+_cfg_lock() {
+    local i=0 p
+    while ! mkdir /tmp/hotspot_cfg.lock 2>/dev/null; do
+        if [ $((i % 10)) -eq 9 ]; then
+            p=""; read -r p 2>/dev/null < /tmp/hotspot_cfg.lock/pid
+            if [ "$i" -ge 100 ] || [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; then rm -f /tmp/hotspot_cfg.lock/pid; rmdir /tmp/hotspot_cfg.lock 2>/dev/null; fi
+        fi
+        $BB sleep 0.1 2>/dev/null || sleep 1
+        i=$((i + 1))
+    done
+    read -r p i < /proc/self/stat
+    { echo "$p" > /tmp/hotspot_cfg.lock/pid; } 2>/dev/null
+}
+_cfg_unlock() { rm -f /tmp/hotspot_cfg.lock/pid 2>/dev/null; rmdir /tmp/hotspot_cfg.lock 2>/dev/null; }
+
 write_coin_config() {
     coin_state_tidy
+    _cfg_lock
     rm -f /tmp/coin_strikes.txt /tmp/coin_queue.txt /tmp/coin_queue_*.txt 2>/dev/null
     # Always write coin_config.env regardless of COIN_ENABLED so hotspot.cgi
     # can read and update all vars at runtime without restarting the script.
@@ -3352,6 +3373,7 @@ write_coin_config() {
         printf 'DATA_ACTIVE_FILE="%s"\n'   "$DATA_ACTIVE_FILE"
         printf 'DATA_LOCK="%s"\n'          "$DATA_LOCK"
     } > /tmp/coin_config.env.tmp && $BB mv /tmp/coin_config.env.tmp /tmp/coin_config.env    # atomic (O7-3, 8.1 row 12): a reader never sees it half-written
+    _cfg_unlock
     if [ "$COIN_ENABLED" = "1" ]; then
         touch /tmp/coin_enabled
     else
@@ -3812,7 +3834,14 @@ setup_whitelist
 start_dhcp
 WAN_INT=$(resolve_wan_int)
 setup_qos
-write_coin_config
+# This script read the settings when it started, up to some minutes ago (it waits for the WiFi). Read them again, or a setting saved on the
+# admin page since then is undone in the live copy. In a subshell: the network above was made with the old values, and the
+# watchdog must still see a changed portal address as a change.
+(
+    [ -f /lmepisowifi/globals.env ] && . /lmepisowifi/globals.env
+    [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+    write_coin_config
+)
 # Data-based rates: sessions that were running when the hotspot stopped come back with their rules (restore_fw_sessions above) and now their
 # classes; every counter restarted at 0, so re-base all of them, then end the hold that cleanup_old_hotspot started (spec 3.7, part 7 R1).
 if [ "$DATA_LIB_OK" = "1" ]; then
@@ -4029,10 +4058,10 @@ fi
         if [ -f "$SESSION_FILE" ]; then
             NOW=$($BB awk '{print int($1)}' /proc/uptime)
             _SES_TMP="${SESSION_FILE}.tmp"
-            > "$_SES_TMP"
             _expired_this_tick=0
-            
+
             _lock
+            > "$_SES_TMP"      # under the lock: login.sh and the coin scripts use the same file, and emptying it while one of them writes lost every session
             while read -r mac expiry total; do
                 if [ -n "$mac" ] && [ -n "$expiry" ]; then
                     if [ "$NOW" -gt "$expiry" ]; then
