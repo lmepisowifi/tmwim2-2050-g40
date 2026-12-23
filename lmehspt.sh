@@ -171,8 +171,8 @@ ANTITETHER_HL_KO="/lmepisowifi/iptables/xt_HL.ko"
 ANTITETHER_TTL_KO="/lmepisowifi/iptables/xt_hl.ko"
 QOS_QDISC_STATUS="/tmp/hotspot_qdisc_status"
 QOS_QDISC_EFFECTIVE=""
-# Off by default: existing deployments keep today's fixed PER_USER_RATE
-# guarantee unless the admin opts in via www2. When on, each online
+# New installations have it on (defaults.env); this value counts only without
+# that file, and existing deployments keep what they have. When on, each online
 # session's guaranteed HTB "rate" is recomputed as GLOBAL_RATE divided by
 # however many sessions are currently online (PER_USER_RATE is ignored),
 # while "ceil" always stays pinned to GLOBAL_RATE — so HTB's normal
