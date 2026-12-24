@@ -19,46 +19,136 @@
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
-        .upload-zone {
-            border: 2px dashed var(--border-color); border-radius: 8px; padding: 18px;
-            text-align: center; cursor: pointer;
-            transition: border-color .2s, background .2s; position: relative;
+        .field-hint { font-size:12px; color:var(--text-secondary); margin-top:3px; }
+        .field-hint code, .po-more code { font-size:12px; }
+        /* ── Tabs: what most people change is on the first one ── */
+        .po-tabs { display:flex; margin-bottom:14px; border-bottom:1px solid var(--border-color); }
+        .po-tab {
+            flex:1 1 auto; min-height:42px; margin:0; padding:0 6px; background:none; border:0; border-bottom:3px solid transparent; border-radius:0;
+            color:var(--text-secondary); font:inherit; font-size:13.5px; font-weight:700; cursor:pointer; transition:color .15s, border-color .15s;
         }
-        .upload-zone:hover, .upload-zone.drag { border-color: var(--lme-border-strong, #888); background: var(--bg-surface-hover); }
-        .upload-zone input[type=file] { position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%; }
-        .field-hint { font-size:11.5px; color:var(--text-secondary); margin-top:3px; }
-        /* Carousel slot rows */
-        .promo-slot {
-            display:flex; align-items:center; gap:12px; padding:10px 0;
-            border-bottom: 1px solid var(--border-color);
-            flex-wrap: wrap;
+        .po-tab:hover { color:var(--text-primary); }
+        .po-tab[aria-selected="true"] { color:var(--text-primary); border-bottom-color:var(--accent-color); }
+        .po-tab:focus-visible { outline:2px solid var(--accent-color); outline-offset:-3px; }
+        .po-tab.is-dirty::after { content:""; display:inline-block; width:7px; height:7px; margin-left:6px; border-radius:50%; background:var(--lme-warn, #fbbf24); vertical-align:middle; }
+        .po-panel[hidden] { display:none; }
+        /* ── Settings left, the preview right. Below 992 px the preview is under them and opens with "Show" ── */
+        .po-grid { display:grid; grid-template-columns:minmax(0,7fr) minmax(0,5fr); gap:0 16px; align-items:start; }
+        .po-grid .card { margin-bottom:14px; }
+        .po-side .card { position:sticky; top:60px; }
+        .po-side { height:100%; }
+        #css-frame { display:block; width:100%; height:clamp(420px, calc(100vh - 250px), 640px); border:0; }
+        .po-prev-bar { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; justify-content:space-between; }
+        .po-prev-bar .btn { padding:5px 7px !important; font-size:12px !important; }
+        #prev-toggle { display:none; margin-right:-14px; border-color:transparent; }
+        /* Put away, not display:none: the portal in the frame checks itself every two seconds and would report every button as gone */
+        .po-grid[data-tab="own"] { grid-template-columns:minmax(0,1fr); }
+        .po-grid[data-tab="own"]:not(.is-checking) .po-side { height:0; overflow:hidden; visibility:hidden; }
+        @media (max-width:991.98px) {
+            .po-grid { grid-template-columns:minmax(0,1fr); }
+            .po-side { height:auto; }
+            .po-side .card { position:static; }
+            #css-frame { height:520px; }
+            #prev-toggle { display:inline-flex; align-items:center; min-height:36px; }
+            .po-grid:not(.prev-open):not(.is-checking) .po-prev-body { height:0; padding:0 !important; overflow:hidden; visibility:hidden; }
         }
-        .promo-slot:last-child { border-bottom: none; }
-        .promo-thumb {
-            width:64px; height:44px; object-fit:cover; border-radius:5px;
-            border:1px solid var(--border-color); background:var(--bg-input);
-            flex-shrink:0; display:block; cursor:zoom-in;
+        /* ── One setting per line, as on Hotspot > Controls ── */
+        .hs-body { padding:2px 16px 12px !important; }
+        .hs-row { display:flex; align-items:center; justify-content:space-between; gap:6px 12px; min-height:50px; padding:6px 0; border-bottom:1px solid var(--border-color); min-width:0; }
+        .hs-l { min-width:0; flex:1 1 auto; overflow-wrap:break-word; }
+        .hs-t, .hs-l label { font-size:14px; font-weight:600; margin:0; line-height:1.3; color:var(--text-primary); }
+        .hs-row .field-hint { margin-top:1px; line-height:1.35; }
+        .hs-intro { padding:8px 0 4px; margin:0; line-height:1.4; }
+        .hs-c { flex:none; display:flex; align-items:center; gap:6px; }
+        .hs-save { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+        .hs-c .form-control { width:270px; }
+        .hs-c .po-cur { width:76px; }
+        #r-footer { height:50px !important; padding:6px 10px !important; line-height:1.35; resize:vertical; }
+        .po-x { width:34px; padding-left:0 !important; padding-right:0 !important; font-size:16px !important; line-height:1.2 !important; }
+        .po-warn { font-size:12px; color:var(--lme-warn, #fbbf24); overflow-wrap:anywhere; }
+        .po-warn:empty { display:none; }
+        .po-on { color:var(--lme-ok, #4ade80); }
+        /* The small print: one line until it is opened */
+        .po-more > summary { width:fit-content; padding:8px 0 0; font-size:12.5px; color:var(--text-secondary); cursor:pointer; }
+        .po-more > summary:focus-visible { outline:2px solid var(--accent-color); outline-offset:2px; }
+        .po-more .field-hint { line-height:1.55; }
+        .po-box { margin-top:8px; border:1px solid #f59e0b; background:rgba(245,158,11,.08); border-radius:8px; padding:8px 12px; font-size:12.5px; }
+        .po-box.is-bad { border-color:var(--lme-danger, #ef4444); background:rgba(239,68,68,.08); }
+        /* Logo, label and title as they stand at the top of the portal; changes while typing */
+        .po-head { display:flex; align-items:center; gap:12px; min-width:0; }
+        .po-head img { flex:none; height:40px; width:auto; max-width:90px; object-fit:contain; border-radius:6px; }
+        .po-head > div { min-width:0; }
+        .po-brand { font-size:12px; line-height:1.25; text-transform:uppercase; letter-spacing:.1em; color:var(--text-secondary); overflow-wrap:anywhere; }
+        .po-title { font-size:16px; font-weight:700; line-height:1.25; color:var(--text-primary); overflow-wrap:anywhere; }
+        #logo-zone.drag { background:var(--bg-surface-hover); outline:2px dashed var(--lme-border-strong, #888); outline-offset:2px; }
+        /* ── Carousel slides: five small tiles, each with its buttons ── */
+        #promo-list { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px 8px; padding-top:10px; }
+        .promo-slot { min-width:0; }
+        .promo-thumb, .promo-thumb-empty {
+            display:block; width:100%; height:56px; padding:0; border-radius:6px; border:1px solid var(--border-color); background:var(--bg-input);
         }
-        .promo-thumb-empty {
-            width:64px; height:44px; border-radius:5px;
-            border:1px dashed var(--border-color); background:var(--bg-input);
-            display:flex; align-items:center; justify-content:center;
-            flex-shrink:0; color:var(--text-secondary); font-size:18px;
+        .promo-thumb { object-fit:cover; cursor:zoom-in; }
+        .promo-thumb-empty { border-style:dashed; color:var(--text-secondary); font-size:20px; line-height:1; cursor:pointer; }
+        .promo-thumb-empty:hover { border-color:var(--lme-border-strong, #888); color:var(--text-primary); }
+        .promo-thumb:focus-visible, .promo-thumb-empty:focus-visible { outline:2px solid var(--accent-color); outline-offset:2px; }
+        .promo-label { font-size:12px; font-weight:600; margin:3px 0; line-height:1.3; }
+        .promo-actions { display:flex; flex-wrap:wrap; gap:4px; }
+        .promo-actions .btn { font-size:12px !important; padding:6px 0 !important; }
+        .promo-actions .btn:not(.po-x) { flex:1 1 0; min-width:0; }
+        .promo-actions .po-x { flex:none; width:30px; font-size:16px !important; padding:2px 0 !important; }
+        .promo-actions .btn-primary { flex:1 0 100% !important; }
+        @media (max-width:575.98px) { #promo-list { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+        /* ── Theme picker ── */
+        .theme-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:8px; }
+        .theme-opt {
+            display:flex; flex-direction:column; gap:6px; text-align:left; padding:8px;
+            background:var(--bg-input); border:2px solid var(--border-color); border-radius:8px;
+            color:var(--text-primary); cursor:pointer; font:inherit; min-width:0;
+            transition:border-color .15s, background .15s;
         }
-        .promo-info { flex:1 1 140px; min-width:120px; overflow:hidden; }
-        .promo-label { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .promo-status-active { font-size:11px; color:var(--lme-ok, #4ade80); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .promo-status-empty  { font-size:11px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .promo-actions { display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap; }
-        /* Portal preview */
-        .portal-prev-wrap { background:#0f0f11; border-radius:12px; padding:20px; display:flex; justify-content:center; }
-        .portal-prev-card { width:100%; max-width:360px; background:#18181c; border:1px solid #2e2e33; border-radius:12px; overflow:hidden; }
-        .portal-prev-header { background:#222227; border-bottom:1px solid #2e2e33; padding:12px 18px; display:flex; align-items:center; gap:10px; }
-        .portal-prev-logo { height:32px; width:auto; border-radius:6px; }
-        .portal-prev-brand { font-size:10px; text-transform:uppercase; letter-spacing:.12em; color:#a1a1aa; line-height:1.2; }
-        .portal-prev-title { font-size:13px; font-weight:700; color:#f4f4f5; line-height:1.2; }
-        .portal-prev-carousel { border-top:1px solid #2e2e33; overflow:hidden; position:relative; display:none; }
-        .portal-prev-carousel img { width:100%; display:block; max-height:90px; object-fit:cover; cursor:zoom-in; }
+        .theme-opt:hover { border-color:var(--lme-border-strong, #888); }
+        .theme-opt:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; }
+        .theme-opt[aria-checked="true"] { border-color:#3b82f6; background:var(--bg-surface-hover); }
+        .theme-sw { display:flex; height:16px; border-radius:4px; overflow:hidden; border:1px solid rgba(128,128,128,.35); background:var(--bg-surface-hover); }
+        .theme-sw i { flex:1; display:block; }
+        .theme-name { font-size:13px; font-weight:600; display:flex; align-items:center; gap:2px 6px; flex-wrap:wrap; line-height:1.3; }
+        .theme-live {
+            font-size:12px; font-weight:600; color:var(--lme-ok, #4ade80);
+            border:1px solid rgba(74,222,128,.5); border-radius:999px; padding:0 6px; line-height:16px;
+        }
+        /* The real file inputs: the buttons open them */
+        .slot-file-input { display:none; }
+        /* ── Custom CSS ── */
+        #css-editor {
+            height:300px !important; min-height:160px; padding:10px 12px !important; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important; font-size:12.5px !important; line-height:1.45; tab-size:2;
+            white-space:pre; overflow:auto; resize:vertical;
+        }
+        .css-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:6px 0 8px; }
+        .css-bar .form-select { width:180px; }
+        /* ── The files of the own page ── */
+        .own-row { display:flex; align-items:center; gap:10px; padding:5px 0; border-bottom:1px solid var(--border-color); }
+        .own-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:13.5px; font-weight:600; line-height:1.3; }
+        .own-row .field-hint { flex:none; margin:0; }
+        /* The switch in a card's header: the clear border makes the part to tap 36 px high */
+        .po-switch { display:flex; align-items:center; gap:8px; margin:0; padding:0; min-height:36px; }
+        .po-switch input.form-check-input { float:none; margin:0; width:42px; height:36px; border:solid transparent; border-width:7px 0; border-radius:11px/18px; background-clip:padding-box; cursor:pointer; }
+        .po-switch input.form-check-input:not(:checked) { background-color:var(--lme-toggle-off, #555); --bs-form-switch-bg:url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='-4 -4 8 8'%3e%3ccircle r='3' fill='%23fff'/%3e%3c/svg%3e"); }
+        .po-switch label { font-size:12.5px; line-height:36px; cursor:pointer; }
+        /* Phones: everything to tap is at least 36 px high, fields have the whole line */
+        @media (max-width:767.98px) {
+            .po-body .btn, .po-body .form-select, .po-body .hs-c .form-control:not(textarea) { min-height:36px; height:auto; }
+            .po-body a.btn, .po-body .btn { display:inline-flex; align-items:center; justify-content:center; }
+            .po-body .btn[hidden], .po-body .btn[style*="none"] { display:none; }
+            .po-more > summary { padding:9px 0; }
+            .po-x, .promo-actions .po-x { width:36px; }
+            .promo-actions .po-x { width:32px; }
+            .hs-row { flex-wrap:wrap; }
+            .hs-c { flex-wrap:wrap; }
+            .hs-row.is-line { flex-wrap:nowrap; }
+            .hs-row.is-line .form-control:not(.po-cur) { width:168px; }
+            .hs-row.is-wide .hs-l, .hs-row.is-wide .hs-c, .hs-row.is-wide .form-control { flex:1 1 100%; width:100%; }
+            .hs-row .hs-c.is-many { flex:1 1 100%; }
+        }
         /* Click-to-view image modal — same look as the portal's own slide pop-up (hotspot/index.html) */
         .img-modal-overlay {
             display:flex; visibility:hidden; opacity:0; pointer-events:none;
@@ -86,61 +176,6 @@
             cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,.3); z-index:2001;
         }
         .img-modal-close:hover { color:var(--accent-color); }
-        .portal-prev-body { padding:14px; }
-        .portal-prev-field { height:28px; background:#1d1d22; border:1px solid #2e2e33; border-radius:6px; margin-bottom:7px; }
-        .portal-prev-btn { height:32px; background:#fff; border-radius:6px; width:100%; margin-bottom:7px; }
-        .portal-prev-btn.outline { background:transparent; border:1px solid #2e2e33; }
-        /* Theme picker */
-        .theme-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px; }
-        .theme-opt {
-            display:flex; flex-direction:column; gap:8px; text-align:left; padding:10px;
-            background:var(--bg-input); border:2px solid var(--border-color); border-radius:10px;
-            color:var(--text-primary); cursor:pointer; font:inherit; min-width:0;
-            transition:border-color .15s, background .15s;
-        }
-        .theme-opt:hover { border-color:var(--lme-border-strong, #888); }
-        .theme-opt:focus-visible { outline:2px solid #3b82f6; outline-offset:2px; }
-        .theme-opt[aria-checked="true"] { border-color:#3b82f6; background:var(--bg-surface-hover); }
-        .theme-sw { display:flex; height:34px; border-radius:6px; overflow:hidden; border:1px solid rgba(128,128,128,.35); background:var(--bg-surface-hover); }
-        .theme-sw i { flex:1; display:block; }
-        .theme-name { font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap; line-height:1.3; }
-        .theme-live {
-            font-size:10px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--lme-ok, #4ade80);
-            border:1px solid rgba(74,222,128,.5); border-radius:999px; padding:0 6px; line-height:16px;
-        }
-        /* Hidden real file inputs for each slot */
-        .slot-file-input { display:none; }
-        /* Pending upload indicator */
-        .promo-pending {
-            font-size:11px; color:var(--lme-warn, #fbbf24); margin-top:2px; display:none;
-            white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-        }
-        /* Audio slots */
-        .audio-slot {
-            display:flex; align-items:center; gap:12px; padding:12px 0;
-            border-bottom: 1px solid var(--border-color);
-            flex-wrap: wrap;
-        }
-        .audio-slot:last-child { border-bottom: none; }
-        .audio-icon {
-            width:44px; height:44px; border-radius:8px; flex-shrink:0;
-            background:var(--bg-input); border:1px solid var(--border-color);
-            display:flex; align-items:center; justify-content:center;
-            color:var(--text-secondary);
-        }
-        .audio-icon.has-file { border-color:#3b82f6; color:var(--lme-info, #60a5fa); }
-        /* min-width keeps the info column from collapsing toward 0 and wrapping
-           the filename one character per line when the action buttons grow */
-        .audio-info { flex:1 1 160px; min-width:140px; overflow:hidden; }
-        .audio-label { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .audio-status-active { font-size:11px; color:var(--lme-ok, #4ade80); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .audio-status-empty  { font-size:11px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .audio-pending {
-            font-size:11px; color:var(--lme-warn, #fbbf24); margin-top:2px; display:none;
-            white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-        }
-        .audio-actions { display:flex; gap:6px; flex-shrink:0; flex-wrap:wrap; }
-        .audio-file-input { display:none; }
         /* Sound library modal (#soundModal) — list rows */
         .sound-item {
             display:flex; align-items:center; gap:10px; padding:8px 0;
@@ -149,21 +184,12 @@
         .sound-item:first-child { border-top:none; }
         .sound-info { flex:1 1 auto; min-width:0; }
         .sound-name { font-size:13px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-        .sound-desc { font-size:11px; color:var(--text-secondary); overflow-wrap:anywhere; }
-        .sound-play { min-width:76px; flex-shrink:0; }   /* Play -> Stop must not resize the row */
+        .sound-desc { font-size:12px; color:var(--text-secondary); overflow-wrap:anywhere; }
+        .sound-play { min-width:80px; flex-shrink:0; }   /* Play -> Stop must not resize the row */
         .sound-use  { min-width:84px; flex-shrink:0; text-align:center; }
         .sound-active { font-size:12px; color:var(--lme-ok, #4ade80); white-space:nowrap; }
         .sound-msg  { font-size:12px; color:var(--text-secondary); padding:6px 0; }
-        .sound-foot { font-size:11px; color:var(--text-secondary); margin-top:4px; padding-top:8px; border-top:1px solid var(--border-color); }
-        /* On narrow screens drop the action buttons onto their own full-width
-           row so the Confirm/Upload button never runs off the edge */
-        @media (max-width: 480px) {
-            .audio-actions, .promo-actions { width:100%; }
-            .audio-actions .btn, .promo-actions .btn { flex:1 1 auto; }
-        }
-        .own-row { display:flex; align-items:center; gap:10px; padding:6px 0; border-bottom:1px solid var(--border-color); }
-        .own-name { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; font-size:13.5px; font-weight:600; }
-        .own-row .field-hint { flex:none; }
+        .sound-foot { font-size:12px; color:var(--text-secondary); margin-top:4px; padding-top:8px; border-top:1px solid var(--border-color); }
     </style>
 </head>
 <body>
@@ -173,190 +199,111 @@
    dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
 if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
-<div class="container mt-4" style="max-width:980px;">
-<div id="own-note" style="display:none;border:1px solid var(--border-color);border-left:3px solid #f59e0b;border-radius:8px;background:var(--bg-surface);padding:10px 14px;margin-bottom:14px;font-size:13px;">
-    Customers get <a href="#own-card">your own page</a>. The settings below only change the built-in page, and what your page takes from them.
+<div class="container mt-4 po-body" style="max-width:980px;">
+<div id="own-note" style="display:none;border:1px solid var(--border-color);border-left:3px solid #f59e0b;border-radius:8px;background:var(--bg-surface);padding:8px 14px;margin-bottom:10px;font-size:13px;">
+    Customers get <a href="#own">your own page</a>. The other tabs only change the built-in page, and what your page takes from them.
+    <script>if (window.lmeUser) document.querySelector('#own-note a').removeAttribute('href');   // that tab is the admin's</script>
 </div>
-<div class="row g-3">
 
-<!-- LEFT column -->
-<div class="col-lg-7">
+<div class="po-tabs" id="po-tabs" role="tablist" aria-label="Portal settings">
+    <button type="button" class="po-tab" id="tab-look" data-tab="look" role="tab" aria-controls="panel-look" aria-selected="true">Look &amp; Sound</button>
+    <button type="button" class="po-tab" id="tab-css" data-tab="css" role="tab" aria-controls="panel-css" aria-selected="false" tabindex="-1">Custom CSS</button>
+    <button type="button" class="po-tab" id="tab-own" data-tab="own" role="tab" aria-controls="panel-own" aria-selected="false" tabindex="-1">Your Own Page</button>
+    <script>if (window.lmeUser) document.getElementById('tab-own').hidden = true;</script>
+</div>
 
-    <!-- Branding text -->
-    <div class="card mb-3">
+<div class="po-grid" id="po-grid" data-tab="look">
+<div class="po-main">
+
+<!-- ═══════════════ Look & Sound ═══════════════ -->
+<div class="po-panel" id="panel-look" role="tabpanel" aria-labelledby="tab-look">
+
+    <!-- Branding -->
+    <div class="card">
         <div class="card-header">Branding</div>
-        <div class="card-body">
-            <div class="row g-3">
-                <div class="col-sm-7">
-                    <label class="form-label">Portal Title</label>
-                    <input type="text" class="form-control" id="r-title" maxlength="64"
-                           placeholder="lmepisowifi" oninput="syncPreview()">
-                    <div class="field-hint">Main heading in the card header</div>
+        <div class="card-body hs-body">
+            <div class="hs-row" id="logo-zone">
+                <div class="hs-l po-head">
+                    <img id="prev-logo" src="/img/logo.png?v=1.0.0" alt="Logo">
+                    <div>
+                        <div id="prev-brand" class="po-brand">beta</div>
+                        <div id="prev-title" class="po-title">lmepisowifi</div>
+                        <div class="po-warn" id="logo-pending"></div>
+                    </div>
                 </div>
-                <div class="col-sm-5">
-                    <label class="form-label">Brand Label</label>
-                    <input type="text" class="form-control" id="r-brand" maxlength="32"
-                           placeholder="beta" oninput="syncPreview()">
-                    <div class="field-hint">Tiny label above the title</div>
-                </div>
-                <div class="col-12">
-                    <label class="form-label">Footer Text</label>
-                    <textarea class="form-control" id="r-footer" maxlength="200" rows="2"
-                              placeholder="Your device is identified by MAC address. Vouchers are single-use."
-                              style="resize:vertical;font-size:13px;"></textarea>
-                    <div class="field-hint">Shown below the login form · max 200 chars · leave blank to hide</div>
-                </div>
-                <div class="col-sm-4">
-                    <label class="form-label">Currency Symbol</label>
-                    <input type="text" class="form-control" id="r-currency" maxlength="4"
-                           placeholder="₱" autocomplete="off" spellcheck="false">
-                    <div class="field-hint">Shown before every amount (portal, admin pages, Telegram) · up to 4 characters · blank = ₱</div>
+                <div class="hs-c">
+                    <input type="file" class="slot-file-input" id="logo-file" accept="image/png,image/jpeg,image/x-icon,image/gif,image/webp" onchange="previewLogo()">
+                    <button class="btn btn-primary" id="logo-upload-btn" onclick="uploadLogo()" style="display:none;" disabled>Upload Logo</button>
+                    <button class="btn btn-outline-secondary" onclick="document.getElementById('logo-file').click()" title="PNG, ICO, JPG, GIF or WebP, best 32×32 or 64×64. Also the icon of the browser tab.">Change logo</button>
+                    <button class="btn btn-outline-secondary" onclick="resetLogo()" title="Back to the default logo">Reset</button>
                 </div>
             </div>
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex gap-2">
+            <div class="hs-row is-line">
+                <div class="hs-l"><label for="r-title">Portal Title</label><div class="field-hint">Main heading</div></div>
+                <div class="hs-c"><input type="text" class="form-control" id="r-title" maxlength="64" placeholder="lmepisowifi" oninput="syncPreview()"></div>
+            </div>
+            <div class="hs-row is-line">
+                <div class="hs-l"><label for="r-brand">Brand Label</label><div class="field-hint">Tiny label above the title</div></div>
+                <div class="hs-c"><input type="text" class="form-control" id="r-brand" maxlength="32" placeholder="beta" oninput="syncPreview()"></div>
+            </div>
+            <div class="hs-row is-wide">
+                <div class="hs-l"><label for="r-footer">Footer Text</label><div class="field-hint">Below the login form, blank to hide</div></div>
+                <div class="hs-c"><textarea class="form-control" id="r-footer" maxlength="200" rows="2"
+                    placeholder="Your device is identified by MAC address. Vouchers are single-use."></textarea></div>
+            </div>
+            <div class="hs-row is-line">
+                <div class="hs-l"><label for="r-currency">Currency Symbol</label><div class="field-hint">On the portal, the admin pages and Telegram, blank = ₱</div></div>
+                <div class="hs-c"><input type="text" class="form-control po-cur" id="r-currency" maxlength="4" placeholder="₱" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="hs-save">
                 <button class="btn btn-primary" onclick="saveBranding()">Save Branding</button>
-                <button class="btn btn-outline-secondary" onclick="loadConfig()">Discard</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Logo / Icon -->
-    <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between">
-            <span>Logo / Icon</span>
-            <small class="text-muted" style="font-size:11px;">Card header &amp; browser tab favicon</small>
-        </div>
-        <div class="card-body">
-            <div class="d-flex align-items-start gap-3 flex-wrap">
-                <div>
-                    <div class="form-label mb-2">Current</div>
-                    <img id="cur-logo-img" src="" alt=""
-                         style="height:46px;width:auto;border-radius:6px;border:1px solid var(--border-color);background:var(--bg-input);padding:4px;">
-                    <div class="field-hint mt-1" id="cur-logo-path" style="font-size:10px;"></div>
-                </div>
-                <div class="flex-grow-1">
-                    <label class="form-label">Upload New Logo</label>
-                    <div class="upload-zone" id="logo-zone">
-                        <input type="file" id="logo-file" accept="image/png,image/jpeg,image/x-icon,image/gif,image/webp"
-                               onchange="previewLogo()">
-                        <div id="logo-zone-text">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor"
-                                 stroke-width="2" viewBox="0 0 24 24" style="color:var(--text-secondary);margin-bottom:5px;">
-                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                                <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
-                            </svg>
-                            <div style="font-size:12px;">Click or drag</div>
-                            <div class="field-hint">PNG / ICO / JPG · recommended 32×32 or 64×64</div>
-                        </div>
-                        <img id="logo-preview" src="" alt="" style="max-height:60px;max-width:100%;display:none;margin-top:8px;border-radius:4px;">
-                    </div>
-                    <div class="d-flex gap-2 mt-2">
-                        <button class="btn btn-primary btn-sm" id="logo-upload-btn" onclick="uploadLogo()" disabled>Upload Logo</button>
-                        <button class="btn btn-outline-secondary btn-sm" onclick="resetLogo()">Reset to Default</button>
-                    </div>
-                </div>
+                <button class="btn btn-outline-secondary" onclick="discardBranding()">Discard</button>
             </div>
         </div>
     </div>
 
     <!-- Carousel Slides -->
-    <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between">
-            <span>Carousel Slides</span>
-            <small class="text-muted" style="font-size:11px;">Shown between header &amp; login form · auto-rotates</small>
-        </div>
-        <div class="card-body py-2">
-            <div id="promo-list">
-                <!-- slots rendered by JS -->
-            </div>
-            <div class="field-hint mt-2">
-                Slides appear in order (1→5). Only uploaded slots are shown. The portal auto-detects which files exist — no save needed after upload.
-            </div>
+    <div class="card">
+        <div class="card-header">Carousel Slides</div>
+        <div class="card-body hs-body">
+            <div id="promo-list"><!-- tiles rendered by JS --></div>
+            <div class="field-hint mt-2">Shown in this order above the login form. A picture is live as soon as it is uploaded.</div>
         </div>
     </div>
 
     <!-- Portal Audio -->
-    <div class="card mb-3">
-        <div class="card-header d-flex align-items-center justify-content-between">
-            <span>Portal Audio</span>
-            <small class="text-muted" style="font-size:11px;">MP3 · OGG · WAV</small>
-        </div>
-        <div class="card-body py-2">
-            <div id="audio-list">
-                <!-- Rendered by JS -->
-            </div>
-            <div class="field-hint mt-2">
-                Background music loops automatically when the portal loads.
-                Coin sound plays each time a coin is detected by the slot.
-                Both are silenced instantly with the speaker icon on the portal.
-                <b>Library</b> opens the sounds published in the project repository for that slot
-                &mdash; press &#9654; Play to preview one, then <b>Use</b> to install it.
-            </div>
-        </div>
-    </div>
-
-</div><!-- /left col -->
-
-<!-- RIGHT column — live preview -->
-<div class="col-lg-5">
-    <div class="card" style="position:sticky;top:76px;">
-        <div class="card-header">Live Preview</div>
-        <div class="card-body p-2">
-            <div class="portal-prev-wrap">
-                <div class="portal-prev-card">
-                    <div class="portal-prev-header">
-                        <img id="prev-logo" class="portal-prev-logo" src="/img/logo.png?v=1.0.0" alt="">
-                        <div>
-                            <div id="prev-brand" class="portal-prev-brand">beta</div>
-                            <div id="prev-title" class="portal-prev-title">lmepisowifi</div>
-                        </div>
-                    </div>
-                    <div id="prev-carousel" class="portal-prev-carousel">
-                        <img id="prev-carousel-img" src="" alt="">
-                    </div>
-                    <div class="portal-prev-body">
-                        <div class="portal-prev-field"></div>
-                        <div class="portal-prev-field"></div>
-                        <div class="portal-prev-btn"></div>
-                        <div class="portal-prev-btn outline"></div>
-                    </div>
+    <div class="card">
+        <div class="card-header">Portal Audio</div>
+        <div class="card-body hs-body">
+            <div id="audio-list"><!-- rows rendered by JS --></div>
+            <details class="po-more">
+                <summary>About sounds</summary>
+                <div class="field-hint">
+                    Files can be MP3, OGG or WAV. Customers can silence all sounds with the speaker icon on the portal.
+                    <b>Library</b> opens the sounds published in the project repository for that slot
+                    &mdash; press &#9654; Play to preview one, then <b>Use</b> to install it.
                 </div>
-            </div>
-            <div class="field-hint mt-2 text-center">Updates live as you type or upload slides.</div>
+            </details>
         </div>
     </div>
-</div>
 
-</div><!-- /row -->
-
-<!-- ═══════════════ Theme + Custom CSS (share one live preview) ═══════════════ -->
-<div class="row g-3 mt-1" id="css-section">
-
-<div class="col-lg-7">
-    <!-- Theme -->
-    <div class="card mb-3" id="theme-card">
-        <div class="card-header d-flex align-items-center justify-content-between">
-            <span>Theme</span>
-            <small class="text-muted" style="font-size:11px;">Overall look of the customer portal</small>
-        </div>
-        <div class="card-body">
-            <div class="field-hint mb-2" style="font-size:12px;">
-                Pick a ready-made look, similar to other hotspot systems. Click a theme to see it in the preview, then
-                <b>Use this theme</b> to put it on the portal. Coin, voucher and login work exactly the same in every theme.
-            </div>
+    <!-- Theme: last, so that on a phone the preview comes right after it -->
+    <div class="card" id="theme-card">
+        <div class="card-header">Theme</div>
+        <div class="card-body hs-body">
+            <div class="field-hint hs-intro mb-1">Click a theme to see it in the preview. It goes live with <b>Use this theme</b>.</div>
             <div id="theme-grid" class="theme-grid" role="radiogroup" aria-label="Portal theme">
                 <div class="field-hint">Loading themes&hellip;</div>
             </div>
-            <div id="theme-desc" class="field-hint mt-2" style="font-size:12px;min-height:2.6em;"></div>
-            <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+            <div id="theme-desc" class="field-hint mt-2"></div>
+            <div class="hs-save align-items-center" id="theme-act" hidden>
                 <button class="btn btn-primary" id="theme-apply" disabled>Use this theme</button>
                 <button class="btn btn-outline-secondary" id="theme-cancel" disabled>Cancel</button>
-                <span id="theme-status" class="field-hint" style="margin:0;"></span>
+                <span id="theme-status" class="field-hint" style="margin:0;" role="status"></span>
             </div>
-            <details class="mt-3">
-                <summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">About themes</summary>
-                <div class="field-hint mt-2" style="font-size:12px;line-height:1.55;">
+            <details class="po-more">
+                <summary>About themes</summary>
+                <div class="field-hint">
                     <b>Your content stays.</b> Title, brand, logo, carousel slides, audio and the footer text are used by every theme.<br>
                     <b>Custom CSS goes on top.</b> It loads after the theme, so colour variables work as usual. If a rule of yours has no effect
                     on a theme, put <code>html body</code> in front of the selector, e.g. <code>html body .btn { &hellip; }</code>.<br>
@@ -371,26 +318,22 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
             </details>
         </div>
     </div>
+</div>
 
-    <!-- Custom CSS -->
-    <div class="card mb-3">
+<!-- ═══════════════ Custom CSS ═══════════════ -->
+<div class="po-panel" id="panel-css" role="tabpanel" aria-labelledby="tab-css" hidden>
+    <div class="card" id="css-section">
         <div class="card-header d-flex align-items-center justify-content-between">
             <span>Custom CSS</span>
-            <div class="form-check form-switch m-0 d-flex align-items-center gap-2">
-                <input class="form-check-input m-0" type="checkbox" role="switch" id="css-enabled" disabled>
-                <label class="form-check-label" for="css-enabled" style="font-size:12px;">Use on portal</label>
+            <div class="po-switch form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="css-enabled" disabled>
+                <label for="css-enabled">Use on portal</label>
             </div>
         </div>
-        <div class="card-body">
-            <div class="field-hint mb-2" style="font-size:12px;">
-                Restyle the portal with your own CSS. It is added <b>after</b> the built-in styles, so it can only ever
-                affect the look &mdash; it can't touch coin, voucher or login logic. Mistakes are caught for you:
-                invalid CSS (an unclosed <code>{</code>, an <code>@import</code> or outside <code>url()</code>) is refused,
-                and if your styles ever hide the voucher box, Insert Coin or a pop-up button, customers' phones
-                automatically fall back to the stock look. This admin page is never styled by it.
-            </div>
-            <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
-                <select id="css-snip" class="form-select form-select-sm" style="width:auto;max-width:100%;">
+        <div class="card-body hs-body">
+            <div class="field-hint hs-intro">Restyle the portal with your own CSS. It can only change the look, never coins, vouchers or logins.</div>
+            <div class="css-bar">
+                <select id="css-snip" class="form-select" aria-label="Insert an example">
                     <option value="">Insert an example&hellip;</option>
                     <option value="colors">Brand colour (dark + light)</option>
                     <option value="round">Rounded card &amp; pill buttons</option>
@@ -401,14 +344,21 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <span id="css-status" class="field-hint" style="margin:0;"></span>
                 <span id="css-count" class="field-hint ms-auto" style="margin:0;"></span>
             </div>
-            <textarea id="css-editor" class="form-control" rows="16" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"
-                      style="height:auto !important;min-height:280px;padding:10px 12px !important;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;line-height:1.45;tab-size:2;white-space:pre;overflow:auto;resize:vertical;"
+            <textarea id="css-editor" class="form-control" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-label="Your CSS"
                       placeholder="/* Example: make the connect button pink */&#10;:root {&#10;  --btn-primary-bg: #ff0066;&#10;  --btn-primary-border: #ff0066;&#10;  --btn-primary-color: #ffffff;&#10;}"></textarea>
-            <div id="css-errors" style="display:none;margin-top:8px;border:1px solid var(--lme-danger, #ef4444);background:rgba(239,68,68,.08);border-radius:8px;padding:8px 12px;font-size:12.5px;"></div>
-
-            <details class="mt-2">
-                <summary style="cursor:pointer;font-size:12.5px;color:var(--text-secondary);">Tips &amp; colour variables</summary>
-                <div class="field-hint mt-2" style="font-size:12px;line-height:1.55;">
+            <div id="css-errors" class="po-box is-bad" style="display:none;"></div>
+            <div class="hs-save">
+                <button class="btn btn-primary" id="css-save" disabled>Save CSS</button>
+                <button class="btn btn-outline-secondary" id="css-discard" disabled>Discard changes</button>
+                <button class="btn btn-outline-secondary" id="css-undo" disabled>Undo last save</button>
+                <button class="btn btn-outline-danger ms-auto" id="css-reset" disabled>Reset to stock</button>
+            </div>
+            <details class="po-more">
+                <summary>Tips &amp; colour variables</summary>
+                <div class="field-hint">
+                    <b>Mistakes are caught for you.</b> Invalid CSS (an unclosed <code>{</code>, an <code>@import</code> or outside
+                    <code>url()</code>) is refused, and if your styles ever hide the voucher box, Insert Coin or a pop-up button,
+                    customers' phones automatically fall back to the stock look. This admin page is never styled by it.<br>
                     <b>If a change has no effect, add <code>!important</code>.</b> Many built-in rules (card background and
                     radius, button shape and padding&hellip;) use it, e.g. <code>border-radius: 24px !important;</code>.
                     Colour variables never need it.<br>
@@ -424,89 +374,88 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                     <code>--btn-danger-*</code> Pause &middot; <code>--btn-done-*</code> Done &middot;
                     <code>--coin-sym-color</code> / <code>--coin-val-color</code> coin amount.<br>
                     <b>Images:</b> only the portal's own files work &mdash; <code>url(/img/promo1.png)</code>,
-                    <code>url(/img/portal_logo.png)</code> (upload them in the sections above) or an inline
+                    <code>url(/img/portal_logo.png)</code> (upload them on the Look &amp; Sound tab) or an inline
                     <code>data:image/...</code>. Fonts and anything on the internet are blocked on purpose: customers
                     aren't online yet, so an external file would stall the portal.<br>
                     <b>Locked yourself out on your phone?</b> Open the portal address with <code>?nocss=1</code> on the end
                     to see the stock look, then fix the CSS here. A browser tab that already switched your CSS off keeps the stock look until it is closed and reopened.
                 </div>
             </details>
-
-            <hr class="my-3" style="border-color:var(--border-color);">
-            <div class="d-flex flex-wrap gap-2">
-                <button class="btn btn-primary" id="css-save" disabled>Save CSS</button>
-                <button class="btn btn-outline-secondary" id="css-discard" disabled>Discard changes</button>
-                <button class="btn btn-outline-secondary" id="css-undo" disabled>Undo last save</button>
-                <button class="btn btn-outline-danger ms-auto" id="css-reset" disabled>Reset to stock</button>
-            </div>
         </div>
     </div>
 </div>
 
-<div class="col-lg-5">
-    <div class="card" style="position:sticky;top:76px;">
+<!-- ═══════════════ The operator's own portal page ═══════════════ -->
+<div class="po-panel" id="panel-own" role="tabpanel" aria-labelledby="tab-own" hidden>
+    <div class="card" id="own-card">
+        <script>if (window.lmeUser) document.getElementById('own-card').style.display = 'none';</script>
         <div class="card-header d-flex align-items-center justify-content-between">
-            <span>Portal preview</span>
-            <a href="#" id="css-open-portal" target="_blank" rel="noopener" style="font-size:12px;">Open portal &#8599;</a>
+            <span>Your Own Page</span>
+            <div class="po-switch form-switch">
+                <input class="form-check-input" type="checkbox" role="switch" id="own-on" disabled>
+                <label for="own-on">Use on portal</label>
+            </div>
         </div>
-        <div class="card-body p-2">
-            <div class="d-flex flex-wrap gap-1 mb-2 justify-content-between">
-                <div class="btn-group btn-group-sm" role="group" id="css-states">
+        <div class="card-body hs-body">
+            <div class="field-hint hs-intro">Replace the whole portal with your own HTML page.
+                <a href="https://lmepisowifi.github.io/docs.html#hs-ownpage" target="_blank" rel="noopener">How to make your page</a></div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Get a page to start from</div><div class="field-hint">Change it, then upload it</div></div>
+                <div class="hs-c">
+                    <a class="btn btn-outline-secondary" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=portal" download="portal.html" title="Download standard page">Standard page</a>
+                    <a class="btn btn-outline-secondary" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=simple" download="simple-portal.html" title="Download simple page">Simple page</a>
+                </div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Your files</div><div class="field-hint" id="own-space"></div></div>
+                <div class="hs-c">
+                    <a class="btn btn-outline-secondary" id="own-open" href="#" target="_blank" rel="noopener" hidden>Open my page &#8599;</a>
+                    <button class="btn btn-primary" id="own-pick" disabled>Upload files</button>
+                </div>
+            </div>
+            <div id="own-list"></div>
+            <div id="own-warn" class="po-box" style="display:none;"></div>
+            <input type="file" id="own-file" multiple hidden accept=".html,.htm,.css,.js,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.ico,.woff,.woff2,.ttf,.mp3,.ogg,.wav">
+        </div>
+    </div>
+</div>
+</div><!-- /po-main -->
+
+<!-- ═══════════════ The real portal, for the theme and the CSS ═══════════════ -->
+<div class="po-side">
+    <div class="card">
+        <div class="card-header d-flex align-items-center justify-content-between gap-3">
+            <span class="me-auto">Portal preview</span>
+            <a href="#" id="css-open-portal" target="_blank" rel="noopener" style="font-size:12.5px;">Open portal &#8599;</a>
+            <button type="button" class="btn btn-outline-secondary" id="prev-toggle" aria-expanded="false" aria-controls="prev-body">Show &#9662;</button>
+        </div>
+        <div class="card-body p-2 po-prev-body" id="prev-body">
+            <div class="po-prev-bar">
+                <div class="btn-group" role="group" id="css-states" aria-label="Screen">
                     <button type="button" class="btn btn-outline-secondary active" data-state="login">Login</button>
                     <button type="button" class="btn btn-outline-secondary" data-state="status">Connected</button>
                     <button type="button" class="btn btn-outline-secondary" data-state="rates">Rates</button>
                     <button type="button" class="btn btn-outline-secondary" data-state="coin">Coin</button>
                 </div>
-                <div class="btn-group btn-group-sm" role="group" id="css-themes">
+                <div class="btn-group" role="group" id="css-themes" aria-label="Dark or light">
                     <button type="button" class="btn btn-outline-secondary active" data-theme="dark">Dark</button>
                     <button type="button" class="btn btn-outline-secondary" data-theme="light">Light</button>
                 </div>
             </div>
             <div style="position:relative;border:1px solid var(--border-color);border-radius:10px;overflow:hidden;background:#0f0f11;">
-                <iframe id="css-frame" title="Portal preview" style="display:block;width:100%;height:640px;border:0;" sandbox="allow-scripts allow-same-origin"></iframe>
+                <iframe id="css-frame" title="Portal preview" sandbox="allow-scripts allow-same-origin"></iframe>
                 <div id="css-frame-msg" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;font-size:12.5px;color:#a1a1aa;background:#0f0f11;">Loading preview&hellip;</div>
             </div>
-            <div id="css-guard" style="display:none;margin-top:8px;border:1px solid #f59e0b;background:rgba(245,158,11,.08);border-radius:8px;padding:8px 12px;font-size:12.5px;"></div>
-            <div class="d-flex align-items-center gap-2 mt-2">
-                <button class="btn btn-outline-secondary btn-sm" id="css-audit" disabled>Check all screens</button>
+            <div id="css-guard" class="po-box" style="display:none;"></div>
+            <div class="d-flex align-items-center flex-wrap gap-2 mt-2">
+                <button class="btn btn-outline-secondary" id="css-audit" disabled>Check all screens</button>
                 <span id="css-audit-res" class="field-hint" style="margin:0;"></span>
-            </div>
-            <div class="field-hint mt-2">
-                This is the real portal. Clicks that would change anything (log in, pause, start a coin session) are disabled here.
+                <span class="field-hint" style="margin:0;flex:1 1 150px;">The real portal, but nothing you click here changes anything.</span>
             </div>
         </div>
     </div>
 </div>
-
-</div><!-- /css-section -->
-
-<!-- ═══════════════ The operator's own portal page ═══════════════ -->
-<div class="card mb-3" id="own-card">
-    <script>if (window.lmeUser) document.getElementById('own-card').style.display = 'none';</script>
-    <div class="card-header d-flex align-items-center justify-content-between">
-        <span>Your Own Page</span>
-        <div class="form-check form-switch m-0 d-flex align-items-center gap-2">
-            <input class="form-check-input m-0" type="checkbox" role="switch" id="own-on" disabled>
-            <label class="form-check-label" for="own-on" style="font-size:12px;">Use on portal</label>
-        </div>
-    </div>
-    <div class="card-body">
-        <div class="field-hint mb-3" style="font-size:12.5px;">Replace the whole portal with your own HTML page. Start from one of these two, change it, and upload it.
-            <a href="https://lmepisowifi.github.io/docs.html#hs-ownpage" target="_blank" rel="noopener">How to make your page</a></div>
-        <div class="d-flex flex-wrap gap-2 mb-3">
-            <a class="btn btn-outline-secondary btn-sm" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=portal" download="portal.html">Download standard page</a>
-            <a class="btn btn-outline-secondary btn-sm" href="/cgi-bin/hotspot.cgi?action=own_get&amp;std=simple" download="simple-portal.html">Download simple page</a>
-        </div>
-        <div id="own-list" class="mb-2"></div>
-        <div id="own-warn" style="display:none;margin:8px 0;border:1px solid #f59e0b;background:rgba(245,158,11,.08);border-radius:8px;padding:8px 12px;font-size:12.5px;"></div>
-        <div class="d-flex flex-wrap gap-2 align-items-center">
-            <button class="btn btn-primary btn-sm" id="own-pick" disabled>Upload files</button>
-            <a class="btn btn-outline-secondary btn-sm" id="own-open" href="#" target="_blank" rel="noopener" hidden>Open my page &#8599;</a>
-            <span class="field-hint" id="own-space" style="margin:0;"></span>
-        </div>
-        <input type="file" id="own-file" multiple hidden accept=".html,.htm,.css,.js,.json,.png,.jpg,.jpeg,.gif,.webp,.svg,.ico,.woff,.woff2,.ttf,.mp3,.ogg,.wav">
-    </div>
-</div>
+</div><!-- /po-grid -->
 </div><!-- /container -->
 
 <!-- Hidden file inputs for each promo slot -->
@@ -517,9 +466,9 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 <input type="file" class="slot-file-input" id="file-promo5" accept="image/png,image/jpeg,image/gif,image/webp" onchange="onPromoFileChosen('promo5')">
 
 <!-- Hidden audio file inputs -->
-<input type="file" class="audio-file-input" id="file-bg_music"   accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('bg_music')">
-<input type="file" class="audio-file-input" id="file-coin_sound" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('coin_sound')">
-<input type="file" class="audio-file-input" id="file-insert_bg_music" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('insert_bg_music')">
+<input type="file" class="slot-file-input" id="file-bg_music"   accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('bg_music')">
+<input type="file" class="slot-file-input" id="file-coin_sound" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('coin_sound')">
+<input type="file" class="slot-file-input" id="file-insert_bg_music" accept="audio/mpeg,audio/ogg,audio/wav,.mp3,.ogg,.wav" onchange="onAudioFileChosen('insert_bg_music')">
 
 <!-- Sound library: one modal shared by the three audio slots (filled by JS) -->
 <div class="modal fade" id="soundModal" tabindex="-1" aria-labelledby="sound-modal-title" aria-hidden="true">
@@ -586,7 +535,7 @@ var extMap = {'image/jpeg':'jpg','image/jpg':'jpg','image/png':'png',
               'image/x-icon':'ico','image/vnd.microsoft.icon':'ico',
               'image/gif':'gif','image/webp':'webp'};
 
-/* ── Build promo slot rows ── */
+/* ── Build the five slide tiles ── */
 function buildPromoSlots(promoPaths) {
     // Build a map slotId → existing path
     var slotMap = {};
@@ -598,74 +547,44 @@ function buildPromoSlots(promoPaths) {
 
     var container = document.getElementById('promo-list');
     container.innerHTML = '';
-    var preview1 = null;
 
     for (var n = 1; n <= 5; n++) {
         var slotId = 'promo'+n;
         var existing = slotMap[slotId] || null;
         _promos[slotId] = existing;
 
-        var row = document.createElement('div');
-        row.className = 'promo-slot';
-        row.id = 'slot-row-'+slotId;
-
-        if (existing) {
-            var fn2 = filenameFromPath(existing);
-            var thumbSrc = imgProxy(fn2);
-            if (!preview1) preview1 = thumbSrc;
-            row.innerHTML =
-                '<img class="promo-thumb" id="slot-thumb-'+slotId+'" src="'+thumbSrc+'" alt="Slide '+n+'">'
-                + '<div class="promo-info">'
-                +   '<div class="promo-label">Slide '+n+'</div>'
-                +   '<div class="promo-status-active" id="slot-status-'+slotId+'">● Active</div>'
-                +   '<div class="promo-pending" id="slot-pending-'+slotId+'"></div>'
-                + '</div>'
-                + '<div class="promo-actions">'
-                +   '<button class="btn btn-outline-secondary btn-sm" onclick="triggerPromoFile(\''+slotId+'\')">Replace</button>'
-                +   '<button class="btn btn-outline-danger btn-sm" id="slot-clear-btn-'+slotId+'" onclick="clearPromo(\''+slotId+'\')">Remove</button>'
-                +   '<button class="btn btn-primary btn-sm" id="slot-upload-btn-'+slotId+'" onclick="uploadPromo(\''+slotId+'\')" style="display:none;">Upload</button>'
-                + '</div>';
-        } else {
-            row.innerHTML =
-                '<div class="promo-thumb-empty" id="slot-thumb-'+slotId+'">+</div>'
-                + '<div class="promo-info">'
-                +   '<div class="promo-label">Slide '+n+'</div>'
-                +   '<div class="promo-status-empty" id="slot-status-'+slotId+'">○ Empty</div>'
-                +   '<div class="promo-pending" id="slot-pending-'+slotId+'"></div>'
-                + '</div>'
-                + '<div class="promo-actions">'
-                +   '<button class="btn btn-outline-secondary btn-sm" onclick="triggerPromoFile(\''+slotId+'\')">Upload</button>'
-                +   '<button class="btn btn-primary btn-sm" id="slot-upload-btn-'+slotId+'" onclick="uploadPromo(\''+slotId+'\')" style="display:none;">Confirm</button>'
-                + '</div>';
-        }
-        container.appendChild(row);
-    }
-
-    // Update preview carousel
-    if (preview1) {
-        document.getElementById('prev-carousel-img').src = preview1;
-        document.getElementById('prev-carousel').style.display = 'block';
-    } else {
-        document.getElementById('prev-carousel').style.display = 'none';
+        var tile = document.createElement('div');
+        tile.className = 'promo-slot';
+        tile.id = 'slot-row-'+slotId;
+        tile.innerHTML =
+            (existing
+                ? '<img class="promo-thumb" id="slot-thumb-'+slotId+'" src="'+imgProxy(filenameFromPath(existing))+'" alt="Slide '+n+', show it large" role="button" tabindex="0">'
+                : '<button type="button" class="promo-thumb-empty" id="slot-thumb-'+slotId+'" onclick="triggerPromoFile(\''+slotId+'\')" aria-label="Add slide '+n+'">+</button>')
+            + '<div class="promo-label">Slide '+n+'</div>'
+            + '<div class="promo-actions">'
+            +   '<button class="btn btn-primary" id="slot-upload-btn-'+slotId+'" onclick="uploadPromo(\''+slotId+'\')" style="display:none;">Upload</button>'
+            +   '<button class="btn btn-outline-secondary" id="slot-pick-btn-'+slotId+'" onclick="triggerPromoFile(\''+slotId+'\')" aria-label="'+(existing ? 'Replace' : 'Add')+' slide '+n+'">'+(existing ? 'Replace' : 'Add')+'</button>'
+            +   (existing ? '<button class="btn btn-outline-danger po-x" id="slot-clear-btn-'+slotId+'" onclick="clearPromo(\''+slotId+'\')" title="Remove" aria-label="Remove slide '+n+'">&times;</button>' : '')
+            + '</div>'
+            + '<div class="po-warn" id="slot-pending-'+slotId+'"></div>';
+        container.appendChild(tile);
+        if (document.getElementById('file-'+slotId).files[0]) onPromoFileChosen(slotId);   // chosen, but not uploaded yet
     }
 }
 
-/* ── Load config ── */
-function loadConfig() {
+/* ── Load config ── keepText: after an upload, what is typed but not saved stays */
+function loadConfig(keepText) {
     fetch('/cgi-bin/hotspot.cgi?action=portal_get', { cache:'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.ok) return;
-            document.getElementById('r-title').value = d.title || '';
-            document.getElementById('r-brand').value = d.brand || '';
-            document.getElementById('r-footer').value = d.footer !== undefined ? d.footer : '';
-            document.getElementById('r-currency').value = (d.currency && d.currency !== '₱') ? d.currency : '';
-
-            var logoPath = d.logo || '/img/favicon.ico';
-            document.getElementById('cur-logo-path').textContent = logoPath;
-            var logoFile = filenameFromPath(logoPath);
-            document.getElementById('cur-logo-img').src = imgProxy(logoFile === 'favicon.ico' ? 'favicon.ico' : logoFile);
-            document.getElementById('prev-logo').src   = imgProxy(logoFile === 'favicon.ico' ? 'favicon.ico' : logoFile);
+            if (!keepText) {
+                document.getElementById('r-title').value = d.title || '';
+                document.getElementById('r-brand').value = d.brand || '';
+                document.getElementById('r-footer').value = d.footer !== undefined ? d.footer : '';
+                document.getElementById('r-currency').value = (d.currency && d.currency !== '₱') ? d.currency : '';
+            }
+            showLogo(d.logo || '/img/favicon.ico');
 
             buildPromoSlots(d.promos || []);
             buildAudioSlots(d.bg_music || '', d.coin_sound || '', d.insert_bg_music || '');
@@ -674,8 +593,9 @@ function loadConfig() {
         })
         .catch(function() { toastr.error('Failed to load portal config.'); });
 }
+function discardBranding() { dropLogoPick(); loadConfig(); }
 
-/* ── Preview sync ── */
+/* ── The line with logo, label and title follows what is typed ── */
 function syncPreview() {
     document.getElementById('prev-title').textContent = document.getElementById('r-title').value.trim() || 'lmepisowifi';
     document.getElementById('prev-brand').textContent = document.getElementById('r-brand').value.trim() || 'beta';
@@ -694,6 +614,7 @@ function saveBranding() {
     }).then(function(r){return r.json();}).then(function(d){
         if (d.ok) {
             toastr.success('Branding saved.');
+            reloadPreview();
             try { sessionStorage.setItem('lme_cur', d.currency || '₱'); } catch (e) {}
         }
         else if (d.error === 'bad_currency') toastr.error('The currency symbol cannot contain spaces or any of these: " \' \\ ` < > & | ; % * + =');
@@ -702,7 +623,22 @@ function saveBranding() {
     }).catch(function(){toastr.error('Network error.');});
 }
 
-/* ── Logo ── */
+/* ── Logo ── a chosen file shows at once and waits for "Upload Logo" */
+var _logoSrc = '';         // the logo in use, for going back to it
+function showLogo(path) {
+    _logoSrc = imgProxy(filenameFromPath(path));
+    var img = document.getElementById('prev-logo');
+    img.title = path;      // the address that custom CSS can use
+    if (!_pendingLogo) img.src = _logoSrc;
+}
+function dropLogoPick() {
+    _pendingLogo = null;
+    document.getElementById('logo-file').value = '';
+    document.getElementById('logo-pending').textContent = '';
+    var btn = document.getElementById('logo-upload-btn');
+    btn.disabled = true; btn.style.display = 'none';
+    if (_logoSrc) document.getElementById('prev-logo').src = _logoSrc;
+}
 function previewLogo() {
     var input = document.getElementById('logo-file');
     if (!input.files||!input.files[0]) return;
@@ -712,12 +648,10 @@ function previewLogo() {
     _pendingLogo = file;
     var reader = new FileReader();
     reader.onload = function(e) {
-        var src = e.target.result;
-        document.getElementById('logo-preview').src = src;
-        document.getElementById('logo-preview').style.display = 'block';
-        document.getElementById('logo-zone-text').style.display = 'none';
-        document.getElementById('logo-upload-btn').disabled = false;
-        document.getElementById('prev-logo').src = src;
+        var btn = document.getElementById('logo-upload-btn');
+        btn.disabled = false; btn.style.display = '';
+        document.getElementById('logo-pending').textContent = '⚠ Not yet uploaded';
+        document.getElementById('prev-logo').src = e.target.result;
     };
     reader.readAsDataURL(file);
 }
@@ -737,12 +671,9 @@ function uploadLogo() {
             btn.textContent = 'Upload Logo';
             if (d.ok) {
                 toastr.success('Logo uploaded — '+d.path);
-                _pendingLogo = null;
-                document.getElementById('logo-file').value = '';
-                document.getElementById('cur-logo-path').textContent = d.path;
-                var fn = filenameFromPath(d.path);
-                document.getElementById('cur-logo-img').src = imgProxy(fn);
-                document.getElementById('prev-logo').src    = imgProxy(fn);
+                dropLogoPick();
+                showLogo(d.path);
+                reloadPreview();
                 fetchDiskSpace();
             } else {
                 btn.disabled=false;
@@ -765,15 +696,10 @@ async function resetLogo() {
     }).then(function(r){return r.json();}).then(function(d){
         if (d.ok) {
             toastr.success('Logo reset to default.');
-            document.getElementById('cur-logo-path').textContent = '/img/favicon.ico';
-            var src = imgProxy('favicon.ico');
-            document.getElementById('cur-logo-img').src = src;
-            document.getElementById('prev-logo').src    = src;
-            document.getElementById('logo-preview').style.display = 'none';
-            document.getElementById('logo-zone-text').style.display = 'block';
-            document.getElementById('logo-upload-btn').disabled = true;
-            _pendingLogo = null;
-        }
+            dropLogoPick();
+            showLogo('/img/favicon.ico');
+            reloadPreview();
+        } else toastr.error('Reset failed.');
     }).catch(function(){toastr.error('Reset failed.');});
 }
 
@@ -801,18 +727,15 @@ function onPromoFileChosen(slotId) {
             // was empty placeholder — replace with img
             var img = document.createElement('img');
             img.className = 'promo-thumb'; img.id = 'slot-thumb-'+slotId;
-            img.src = src; img.alt = '';
+            img.src = src; img.alt = 'New picture, show it large'; img.tabIndex = 0; img.setAttribute('role', 'button');
             thumb.parentNode.replaceChild(img, thumb);
         }
-        if (pendEl) { pendEl.textContent = '⚠ Not yet uploaded'; pendEl.style.display='block'; }
+        if (pendEl) pendEl.textContent = '⚠ Not uploaded';
+        var pick = document.getElementById('slot-pick-btn-'+slotId);
+        if (pick.textContent === 'Add') pick.textContent = 'Change';
         // Show confirm button
         var upBtn = document.getElementById('slot-upload-btn-'+slotId);
-        if (upBtn) { upBtn.style.display='inline-block'; upBtn.disabled=false; }
-        // Update preview carousel with first slot that has an image
-        if (slotId === 'promo1' || document.getElementById('prev-carousel').style.display === 'none') {
-            document.getElementById('prev-carousel-img').src = src;
-            document.getElementById('prev-carousel').style.display = 'block';
-        }
+        if (upBtn) { upBtn.style.display=''; upBtn.disabled=false; upBtn.textContent='Upload'; }
     };
     reader.readAsDataURL(file);
 }
@@ -838,24 +761,23 @@ function uploadPromo(slotId) {
                 input.value = '';
                 _promos[slotId] = d.path;
                 var pendEl = document.getElementById('slot-pending-'+slotId);
-                if (pendEl) pendEl.style.display='none';
-                var statEl = document.getElementById('slot-status-'+slotId);
-                if (statEl) { statEl.className='promo-status-active'; statEl.textContent='● Active'; }
+                if (pendEl) pendEl.textContent = '';
                 // Ensure clear button is visible
                 var clearBtn = document.getElementById('slot-clear-btn-'+slotId);
                 if (!clearBtn) {
                     // Refresh the whole slot list to get clean state
-                    loadConfig();
+                    loadConfig(true);
                 }
+                reloadPreview();
                 fetchDiskSpace();
             } else {
-                btn.disabled=false; btn.textContent='Confirm';
+                btn.disabled=false; btn.textContent='Upload';
                 var _promoErr = d.error === 'insufficient_space' ? 'Not enough storage space on device.' : 'Upload failed: '+(d.error||'?');
                 toastr.error(_promoErr);
                 fetchDiskSpace();
             }
         }).catch(function(){
-            btn.disabled=false; btn.textContent='Confirm';
+            btn.disabled=false; btn.textContent='Upload';
             toastr.error('Network error.');
         });
     };
@@ -865,7 +787,7 @@ function uploadPromo(slotId) {
 async function clearPromo(slotId) {
     if (!(await lmeConfirm('Remove Slide '+slotId.replace('promo','')+' from the portal?', {title:'Remove slide', okText:'Remove', danger:true}))) return;
     var clearBtn = document.getElementById('slot-clear-btn-'+slotId);
-    if (clearBtn) { clearBtn.disabled=true; clearBtn.textContent='Removing…'; }
+    if (clearBtn) { clearBtn.disabled=true; }
     fetch('/cgi-bin/hotspot.cgi?action=portal_clear_promo', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},
         body:'promo_slot='+slotId
@@ -873,27 +795,32 @@ async function clearPromo(slotId) {
         if (d.ok) {
             toastr.success('Slide removed.');
             _promos[slotId] = null;
+            document.getElementById('file-'+slotId).value = '';
             buildPromoSlots(Object.values(_promos).filter(Boolean));
-        }
-    }).catch(function(){toastr.error('Failed to remove slide.');});
+            reloadPreview();
+        } else throw 0;
+    }).catch(function(){ if (clearBtn) clearBtn.disabled=false; toastr.error('Failed to remove slide.'); });
 }
 
-/* ── Drag-over on logo zone ── */
+/* ── A picture dropped on the logo line is the same as "Change logo" ── */
 var lz = document.getElementById('logo-zone');
-if (lz) {
-    lz.addEventListener('dragover', function(e){e.preventDefault();lz.classList.add('drag');});
-    lz.addEventListener('dragleave',function(){lz.classList.remove('drag');});
-    lz.addEventListener('drop',     function(e){e.preventDefault();lz.classList.remove('drag');});
-}
+lz.addEventListener('dragover', function(e){e.preventDefault();lz.classList.add('drag');});
+lz.addEventListener('dragleave',function(){lz.classList.remove('drag');});
+lz.addEventListener('drop',     function(e){
+    e.preventDefault(); lz.classList.remove('drag');
+    if (!e.dataTransfer.files.length) return;
+    document.getElementById('logo-file').files = e.dataTransfer.files;
+    previewLogo();
+});
 
 /* ── Audio slot state ── */
 var _audioFiles = { bg_music: null, coin_sound: null, insert_bg_music: null };
 var _audioPending = { bg_music: null, coin_sound: null, insert_bg_music: null };
 
 var AUDIO_SLOT_META = {
-    bg_music:   { label: 'Background Music', hint: 'Loops automatically when the portal opens' },
-    coin_sound: { label: 'Coin Count Sound', hint: 'Plays each time a coin registers on the slot' },
-    insert_bg_music: { label: 'Insert Coin Music', hint: 'Loops only while the insert coin window is open' }
+    bg_music:   { label: 'Background Music', hint: 'Loops while the portal is open' },
+    coin_sound: { label: 'Coin Count Sound', hint: 'Plays each time a coin is counted' },
+    insert_bg_music: { label: 'Insert Coin Music', hint: 'Loops while the insert coin window is open' }
 };
 
 function audioProxy(filename) {
@@ -915,45 +842,37 @@ function buildAudioSlots(bgMusicPath, coinSoundPath, insertBgMusicPath) {
     ['bg_music', 'coin_sound', 'insert_bg_music'].forEach(function(slot) {
         var existing = _audioFiles[slot];
         var meta = AUDIO_SLOT_META[slot];
+        // a button: its name for screen readers has the slot in it, the three rows look the same otherwise
+        function btn(text, cls, call, id) {
+            return '<button class="btn btn-outline-' + cls + '"' + (id ? ' id="' + id + '"' : '') + ' onclick="' + call + '(\'' + slot + '\')" aria-label="' + (text === '&times;' ? 'Remove' : text) + ': ' + meta.label + '"'
+                + (text === '&times;' ? ' title="Remove">' : '>') + text + '</button>';
+        }
 
         var row = document.createElement('div');
-        row.className = 'audio-slot';
+        row.className = 'hs-row';
         row.id = 'audio-row-' + slot;
-
-        var iconSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>';
-
-        if (existing) {
-            var fn = existing.split('/').pop();
-            row.innerHTML =
-                '<div class="audio-icon has-file">' + iconSvg + '</div>'
-                + '<div class="audio-info">'
-                +   '<div class="audio-label">' + meta.label + '</div>'
-                +   '<div class="audio-status-active" id="audio-status-' + slot + '">● Active &mdash; ' + fn + '</div>'
-                +   '<div class="audio-pending" id="audio-pending-' + slot + '"></div>'
-                + '</div>'
-                + '<div class="audio-actions">'
-                +   '<button class="btn btn-sm btn-outline-secondary" id="audio-play-btn-' + slot + '" onclick="previewAudio(\'' + slot + '\')">▶ Play</button>'
-                +   '<button class="btn btn-sm btn-outline-secondary" onclick="triggerAudioFile(\'' + slot + '\')">Replace</button>'
-                +   '<button class="btn btn-sm btn-outline-secondary" onclick="openSoundPicker(\'' + slot + '\')">Library</button>'
-                +   '<button class="btn btn-sm btn-outline-danger" onclick="clearAudio(\'' + slot + '\')">Remove</button>'
-                +   '<button class="btn btn-sm btn-primary" id="audio-upload-btn-' + slot + '" onclick="uploadAudio(\'' + slot + '\')" style="display:none;">Upload</button>'
-                + '</div>';
-        } else {
-            row.innerHTML =
-                '<div class="audio-icon">' + iconSvg + '</div>'
-                + '<div class="audio-info">'
-                +   '<div class="audio-label">' + meta.label + '</div>'
-                +   '<div class="audio-status-empty" id="audio-status-' + slot + '">○ No file &mdash; ' + meta.hint + '</div>'
-                +   '<div class="audio-pending" id="audio-pending-' + slot + '"></div>'
-                + '</div>'
-                + '<div class="audio-actions">'
-                +   '<button class="btn btn-sm btn-outline-secondary" onclick="triggerAudioFile(\'' + slot + '\')">Upload</button>'
-                +   '<button class="btn btn-sm btn-outline-secondary" onclick="openSoundPicker(\'' + slot + '\')">Library</button>'
-                +   '<button class="btn btn-sm btn-primary" id="audio-upload-btn-' + slot + '" onclick="uploadAudio(\'' + slot + '\')" style="display:none;">Confirm</button>'
-                + '</div>';
-        }
+        row.innerHTML =
+            '<div class="hs-l"' + (existing ? ' title="' + filenameFromPath(existing) + '"' : '') + '>'
+            +   '<div class="hs-t">' + meta.label + '</div>'
+            +   '<div class="field-hint">' + (existing ? '<span class="po-on">● Active</span>' : '○ No file') + ' &middot; ' + meta.hint + '</div>'
+            +   '<div class="po-warn" id="audio-pending-' + slot + '"></div>'
+            + '</div>'
+            + '<div class="hs-c is-many">'
+            +   '<button class="btn btn-primary" id="audio-upload-btn-' + slot + '" onclick="uploadAudio(\'' + slot + '\')" style="display:none;">Upload</button>'
+            +   (existing ? btn('▶ Play', 'secondary sound-play', 'previewAudio', 'audio-play-btn-' + slot) : '')
+            +   btn(existing ? 'Replace' : 'Add', 'secondary', 'triggerAudioFile', 'audio-pick-btn-' + slot)
+            +   btn('Library', 'secondary', 'openSoundPicker')
+            +   (existing ? btn('&times;', 'danger po-x', 'clearAudio') : '')
+            + '</div>';
         container.appendChild(row);
+        if (_audioPending[slot]) showAudioPick(slot);          // chosen, but not uploaded yet
     });
+}
+function showAudioPick(slot) {
+    document.getElementById('audio-pending-' + slot).textContent = '⚠ ' + _audioPending[slot].name + ' — not yet uploaded';
+    var upBtn = document.getElementById('audio-upload-btn-' + slot);
+    upBtn.style.display = ''; upBtn.disabled = false; upBtn.textContent = 'Upload';
+    if (!_audioFiles[slot]) document.getElementById('audio-pick-btn-' + slot).textContent = 'Change';
 }
 
 function triggerAudioFile(slot) {
@@ -967,19 +886,7 @@ function onAudioFileChosen(slot) {
     var _audioSpaceErr = checkDiskSpace(file.size);
     if (_audioSpaceErr) { toastr.error(_audioSpaceErr); input.value = ''; return; }
     _audioPending[slot] = file;
-
-    var pendEl = document.getElementById('audio-pending-' + slot);
-    if (pendEl) { pendEl.textContent = '⚠ ' + file.name + ' — not yet uploaded'; pendEl.style.display = 'block'; }
-
-    // Update icon to show file is pending
-    var row = document.getElementById('audio-row-' + slot);
-    if (row) {
-        var icon = row.querySelector('.audio-icon');
-        if (icon) icon.classList.add('has-file');
-    }
-
-    var upBtn = document.getElementById('audio-upload-btn-' + slot);
-    if (upBtn) { upBtn.style.display = 'inline-block'; upBtn.disabled = false; }
+    showAudioPick(slot);
 }
 
 function uploadAudio(slot) {
@@ -1009,13 +916,13 @@ function uploadAudio(slot) {
                 buildAudioSlots(_audioFiles.bg_music, _audioFiles.coin_sound, _audioFiles.insert_bg_music);
                 fetchDiskSpace();
             } else {
-                btn.disabled = false; btn.textContent = 'Confirm';
+                btn.disabled = false; btn.textContent = 'Upload';
                 var _audioErr = d.error === 'insufficient_space' ? 'Not enough storage space on device.' : 'Upload failed: ' + (d.error || '?');
                 toastr.error(_audioErr);
                 fetchDiskSpace();
             }
         }).catch(function(){
-            btn.disabled = false; btn.textContent = 'Confirm';
+            btn.disabled = false; btn.textContent = 'Upload';
             toastr.error('Network error.');
         });
     };
@@ -1032,9 +939,10 @@ async function clearAudio(slot) {
     }).then(function(r){ return r.json(); }).then(function(d){
         if (d.ok) {
             toastr.success(label + ' removed.');
-            _audioFiles[slot] = null;
+            _audioFiles[slot] = null; _audioPending[slot] = null;
+            document.getElementById('file-' + slot).value = '';
             buildAudioSlots(_audioFiles.bg_music, _audioFiles.coin_sound, _audioFiles.insert_bg_music);
-        }
+        } else throw 0;
     }).catch(function(){ toastr.error('Failed to remove audio.'); });
 }
 
@@ -1298,7 +1206,45 @@ function useLibrarySound(slot, id) {
     });
 }
 
+/* ── Tabs ── the address keeps the open one (#css, #own); the ids of the cards work too, for older links */
+var _tabOf = { css: 'css', 'css-section': 'css', own: 'own', 'own-card': 'own' };
+function showTab(name) {
+    if (name === 'own' && window.lmeUser) name = 'look';       // the own page is the admin's
+    ['look', 'css', 'own'].forEach(function(k) {
+        var on = k === name, tab = document.getElementById('tab-' + k);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+        document.getElementById('panel-' + k).hidden = !on;
+    });
+    document.getElementById('po-grid').setAttribute('data-tab', name);
+    if (name === 'css') showPreview(true);                     // on a phone it is put away at first
+}
+function pickTab(name) {
+    showTab(name);
+    try { history.replaceState(null, '', name === 'look' ? location.pathname + location.search : '#' + name); } catch (e) {}
+}
+function tabFromAddress() { showTab(_tabOf[location.hash.slice(1)] || 'look'); }
+document.getElementById('po-tabs').addEventListener('click', function(e) {
+    var b = e.target.closest('.po-tab'); if (b) pickTab(b.getAttribute('data-tab'));
+});
+document.getElementById('po-tabs').addEventListener('keydown', function(e) {
+    var to = { ArrowLeft: -1, ArrowRight: 1, Home: 'first', End: 'last' }[e.key]; if (!to) return;
+    var all = [].filter.call(this.querySelectorAll('.po-tab'), function(t) { return !t.hidden; }), i = all.indexOf(document.activeElement);
+    i = to === 'first' ? 0 : to === 'last' ? all.length - 1 : (i + to + all.length) % all.length;
+    e.preventDefault(); pickTab(all[i].getAttribute('data-tab')); all[i].focus();
+});
+window.addEventListener('hashchange', tabFromAddress);
+
+/* ── Below 992 px the preview opens with its button, with a theme and with the CSS tab ── */
+function showPreview(on) {
+    var b = document.getElementById('prev-toggle');
+    document.getElementById('po-grid').classList.toggle('prev-open', on);
+    b.textContent = on ? 'Hide ▴' : 'Show ▾'; b.setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+document.getElementById('prev-toggle').addEventListener('click', function() { showPreview(this.getAttribute('aria-expanded') !== 'true'); });
+
 /* ── Boot ── */
+tabFromAddress();
 loadConfig();
 </script>
 
@@ -1343,7 +1289,7 @@ loadConfig();
             '.view-subtitle { font-size: 14px !important; }\n' +
             '.btn { font-size: 15px !important; padding: 12px 18px !important; }\n',
         bg:
-            '/* Background image: upload one in the Carousel section above, then use its file name\n' +
+            '/* Background image: upload one under Carousel Slides, then use its file name\n' +
             '   (/img/promo1.png ... /img/promo5.png; the extension must match what you uploaded) */\n' +
             'html, body {\n  background-image: url(/img/promo1.png) !important;\n  background-size: cover !important;\n' +
             '  background-position: center !important;\n  background-attachment: fixed !important;\n}\n',
@@ -1393,6 +1339,8 @@ loadConfig();
         $('css-discard').disabled = !loaded || busy || !dirty();
         $('css-undo').disabled = !loaded || busy || !info.has_prev;
         $('css-reset').disabled = !loaded || busy || !info.has_css;
+        $('tab-css').classList.toggle('is-dirty', loaded && dirty());
+        $('tab-css').title = loaded && dirty() ? 'Unsaved changes' : '';
         setStatus();
     }
     function showErrors(list) {
@@ -1466,16 +1414,20 @@ loadConfig();
     }
     function runAudit(cb) {
         if (!pv.ready) { cb(null); return; }
+        // Put away (phone, or the tab of the own page): it has to show for the check.
+        var grid = $('po-grid'), away = getComputedStyle(frame).visibility === 'hidden';
+        grid.classList.add('is-checking');
         // A preview scrolled out of view is not rendered by the browser, which freezes the pop-ups'
         // fade-in and makes the check report them "invisible". Phones stack the preview below the
         // editor, so bring it on screen for the check and then put the page back where it was.
         var r = frame.getBoundingClientRect(), vh = window.innerHeight || document.documentElement.clientHeight,
-            y0 = window.pageYOffset, moved = false;
+            y0 = window.pageYOffset, moved = away;
         if (Math.min(r.bottom, vh) - Math.max(r.top, 0) < 60) {
             try { frame.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (e) { frame.scrollIntoView(true); }
             moved = true;
         }
         var done = function (bad) {
+            grid.classList.remove('is-checking');
             if (moved) { try { window.scrollTo({ top: y0, behavior: 'instant' }); } catch (e) { window.scrollTo(0, y0); } }
             cb(bad);
         };
@@ -1524,6 +1476,13 @@ loadConfig();
         });
     }
 
+    // Title, logo or slides were saved: the portal in the frame reads them when it loads. It reports back with lmeCssReady.
+    window.reloadPreview = function () {
+        if (!pv.ready || pv.auditCb) return;
+        pv.ready = false; $('css-audit').disabled = true;
+        frame.src = frame.src;
+    };
+
     /* ── Theme picker ── */
     var th = { list: [], cur: 'default', sel: 'default', loaded: false, busy: false };
     var HEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
@@ -1567,7 +1526,7 @@ loadConfig();
             if (cur.author) by.push('by ' + cur.author);
             if (cur.license) by.push(cur.license);
             if (by.length) {
-                var m = document.createElement('div'); m.style.opacity = '.75'; m.textContent = by.join(' · '); d.appendChild(m);
+                var m = document.createElement('span'); m.style.opacity = '.75'; m.textContent = ' (' + by.join(' · ') + ')'; d.appendChild(m);
             }
         }
         refreshTheme();
@@ -1576,14 +1535,14 @@ loadConfig();
         var changed = th.sel !== th.cur, st = $('theme-status');
         $('theme-apply').disabled = !th.loaded || th.busy || !changed;
         $('theme-cancel').disabled = !th.loaded || th.busy || !changed;
+        $('theme-act').hidden = !changed;
         if (!th.loaded) { st.textContent = ''; return; }
-        if (changed) { st.textContent = 'Previewing — not live yet'; st.style.color = 'var(--lme-warn, #fbbf24)'; }
-        else { st.textContent = 'Live on the portal'; st.style.color = 'var(--lme-ok, #4ade80)'; }
+        st.textContent = changed ? 'Previewing — not live yet' : ''; st.style.color = 'var(--lme-warn, #fbbf24)';
         openLink();
     }
     function pickTheme(id) {
         if (th.busy || !themeById(id) || id === th.sel) return;
-        th.sel = id; renderThemes();
+        th.sel = id; renderThemes(); showPreview(true);
         if (pv.ready) post({ cmd: 'portalTheme', id: id });
     }
     $('theme-grid').addEventListener('click', function (e) {
@@ -1700,7 +1659,7 @@ loadConfig();
         if (loaded && dirty()) { e.preventDefault(); e.returnValue = ''; }
     });
 
-/* ── Click a carousel slide (list thumbnail or live preview) to open it in the portal-style image modal ── */
+/* ── Click a carousel slide to open it in the portal-style image modal ── */
 (function () {
     var box = document.getElementById('img-modal-overlay');
     var big = document.getElementById('img-modal-src');
@@ -1716,8 +1675,8 @@ loadConfig();
         var t = e.target;
         if (t && t.classList && t.classList.contains('promo-thumb')) openImg(t.getAttribute('src'));
     });
-    document.getElementById('prev-carousel-img').addEventListener('click', function () {
-        openImg(this.getAttribute('src'));
+    document.getElementById('promo-list').addEventListener('keydown', function (e) {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('promo-thumb')) { e.preventDefault(); openImg(e.target.getAttribute('src')); }
     });
     box.addEventListener('click', function (e) {
         if (e.target === box || e.target.className === 'img-modal-content') closeImg();
@@ -1756,9 +1715,10 @@ loadConfig();
         S.files.sort(function (a, b) { return a.name === 'index.html' ? -1 : b.name === 'index.html' ? 1 : a.name < b.name ? -1 : 1; }).forEach(function (f) {
             var row = document.createElement('div'); row.className = 'own-row';
             var n = document.createElement('span'); n.className = 'own-name'; n.textContent = f.name === 'index.html' ? 'index.html (your page)' : f.name;
-            var s = document.createElement('span'); s.className = 'field-hint'; s.style.margin = 0; s.textContent = size(f.size);
+            var s = document.createElement('span'); s.className = 'field-hint'; s.textContent = size(f.size);
             var g = document.createElement('a'); g.className = 'btn btn-outline-secondary btn-sm'; g.textContent = 'Download'; g.href = '/cgi-bin/hotspot.cgi?action=own_get&name=' + encodeURIComponent(f.name); g.setAttribute('download', f.name);
             var x = document.createElement('button'); x.className = 'btn btn-outline-danger btn-sm'; x.textContent = 'Delete'; x.onclick = function () { del(f.name); };
+            g.setAttribute('aria-label', 'Download ' + f.name); x.setAttribute('aria-label', 'Delete ' + f.name);
             [n, s, g, x].forEach(function (e) { row.appendChild(e); }); box.appendChild(row);
         });
         $('own-on').checked = S.on; $('own-on').disabled = !has('index.html'); $('own-pick').disabled = false;
