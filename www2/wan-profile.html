@@ -75,6 +75,14 @@
                         <button type="button" class="btn btn-sm btn-primary" onclick="openCreate()">+ New profile</button>
                     </div>
                     <div class="card-body">
+                        <div id="dgw-row" class="mb-3" style="display:none">
+                            <label class="form-label" for="dgw-sel">Default route: WAN interface</label>
+                            <div class="d-flex gap-2" style="max-width:440px">
+                                <div class="flex-grow-1" style="min-width:0"><select class="form-select" id="dgw-sel" onchange="dgwPicked = true; dgwButton()"></select></div>
+                                <button type="button" class="btn btn-primary" id="dgw-save" onclick="saveDgw()" disabled>Apply</button>
+                            </div>
+                            <div class="field-hint mt-1">The router and its clients use this connection for the internet.</div>
+                        </div>
                         <div class="table-wrap">
                             <table class="table table-sm" id="wan-table">
                                 <thead>
@@ -363,6 +371,44 @@ function renderTable() {
     }).join('');
 }
 
+// ── Default route ── one list instead of a switch in each profile
+var dgwPicked = false;          // chosen but not applied yet: the refresh every 10 seconds leaves it alone
+function dgwNow() {
+    var p = profiles.filter(function (p) { return p.cmode !== 0 && p.dgw && p.enable; })[0];
+    return p ? String(p.index) : 'none';
+}
+function dgwButton() { E('dgw-save').disabled = E('dgw-sel').value === dgwNow(); }
+function renderDgw() {
+    var routed = profiles.filter(function (p) { return p.cmode !== 0; }), s = E('dgw-sel'), was = s.value;
+    show('dgw-row', routed.length > 0);
+    var h = '<option value="none">None</option>' + routed.map(function (p) {
+        var x = [p.name && p.name !== p.ifname ? p.name : '', p.enable ? p.live_ip : 'disabled'].filter(Boolean).join(', ');
+        var t = (p.ifname || p.name) + (x ? ' (' + x + ')' : '');
+        return '<option value="' + p.index + '"' + (p.enable ? '' : ' disabled') + '>' + esc(t) + '</option>';
+    }).join('');
+    if (s._h !== h) { s._h = h; s.innerHTML = h; }
+    s.value = dgwPicked ? was : dgwNow();
+    if (s.selectedIndex < 0) { dgwPicked = false; s.value = dgwNow(); }
+    dgwButton();
+}
+async function saveDgw() {
+    var s = E('dgw-sel'), v = s.value, p = profiles.filter(function (p) { return String(p.index) === v; })[0];
+    if (!(await lmeConfirm((p ? 'Use ' + displayName(p) + ' for the internet?' : 'Use no WAN profile for the internet?') +
+        ' The connections that change are reconnected, so the internet is down for some seconds. If you are connected from outside, you can lose the connection to this page.',
+        { title: 'Change the default route', okText: 'Change' }))) return;
+    showOv('Saving\u2026');
+    fetchJson('/cgi-bin/wan-profile.cgi?action=set_dgw', {
+        method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'idx=' + encodeURIComponent(v)
+    }).then(function (d) {
+        hideOv(); dgwPicked = false;
+        if (!d.ok) { toastr.error(d.detail || d.error || 'Save failed'); loadList(true); return; }
+        if (d.applied === 'live') { toastr.success('Default route saved \u2014 applying to the WAN'); waitApply(); return; }
+        if (d.applied === 'reboot') { toastr.success('Default route saved \u2014 reboot to apply'); E('reboot-banner').style.display = 'flex'; }
+        else toastr.success('Default route saved');
+        loadList(true);
+    }).catch(function () { hideOv(); toastr.error('Request failed'); });
+}
+
 function fetchJson(url, opts) {
     return fetch(url, opts).then(function (r) { return r.text(); }).then(function (t) {
         try { return JSON.parse(t); }
@@ -380,6 +426,7 @@ function loadList(quiet) {
             wanPort = (typeof d.wan_port === 'number') ? d.wan_port : -1;
             applyWanPort();
             renderTable();
+            renderDgw();
         })
         .catch(function () { if (!quiet) hideOv(); });
 }

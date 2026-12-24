@@ -20,6 +20,7 @@
 # POST ?action=save    → edit ONE existing profile, body: idx=<n>&<fields>
 # POST ?action=create  → add a new profile (+ nas0_N / pppN), body: cmode=&...
 # POST ?action=delete  → remove profile idx (+ tear down its interface)
+# POST ?action=set_dgw → idx=<n>|none: that profile carries the default route, no other one does
 # POST ?action=reboot  → sync + reboot (fallback when live-apply is unavailable)
 #
 # Member names below are the `mib get ATM_VC_TBL.<n>` descriptor names from
@@ -174,15 +175,17 @@ reassert_rules() {
     fi
 }
 
-# start_detached <idx> — run `wanapply start` + reassert_rules() in the background
+# start_detached <idx>... — run `wanapply start` for each + reassert_rules() in the background
 # and return at once (restartWAN() takes several seconds; httpd would otherwise
 # hold the request open). stdout/stderr must be closed or httpd waits for EOF.
 start_detached() {
     date +%s > "$APPLYING"
     (
-        echo "=== start idx=$1 $(date +%T)"
-        "$WANAPPLY" start "$1"
-        echo "=== wanapply start exit=$?"
+        for _sd in "$@"; do
+            echo "=== start idx=$_sd $(date +%T)"
+            "$WANAPPLY" start "$_sd"
+            echo "=== wanapply start exit=$?"
+        done
         reassert_rules
         rm -f "$APPLYING"
         echo "=== done $(date +%T)"
@@ -364,6 +367,7 @@ ACTION=
 echo "$QS" | $BB grep -q "action=save"   && ACTION=save
 echo "$QS" | $BB grep -q "action=create" && ACTION=create
 echo "$QS" | $BB grep -q "action=delete" && ACTION=delete
+echo "$QS" | $BB grep -q "action=set_dgw" && ACTION=set_dgw
 [ -z "$ACTION" ] && {
     printf 'Status: 400 Bad Request\r\nContent-Type: text/plain\r\n\r\nUnknown action'
     exit 0
@@ -619,7 +623,7 @@ if [ "$ACTION" = "create" ]; then
             if [ "$(fld "$_od" DefaultGW)" = "1" ] && [ "$(fld "$_od" ChannelStatus)" = "1" ] \
                && [ "$(fld "$_od" ChannelMode)" != "0" ]; then
                 _on=$(fld "$_od" WanName); [ -z "$_on" ] && _on="profile $_j"
-                err_json "dgw_conflict" "$_on already carries the default route — turn it off there first"
+                err_json "dgw_conflict" "$_on already carries the default route — choose another one in the Default route list above the profiles"
             fi
             _j=$((_j+1))
         done
@@ -754,6 +758,76 @@ if [ "$ACTION" = "create" ]; then
 fi
 
 # ================================================================
+# POST ?action=set_dgw  body: idx=<n>|none
+# The flag is per profile (DefaultGW), and only one may have it. Moving it by hand took two saves with no default route in between.
+# ================================================================
+if [ "$ACTION" = "set_dgw" ]; then
+    IDX=$(fget idx)
+    TOTAL=$(chain_total); case "$TOTAL" in ''|*[!0-9]*) TOTAL=0 ;; esac
+    if [ "$IDX" != none ]; then
+        is_uint "$IDX" 0 99 && [ "$IDX" -lt "$TOTAL" ] || err_json "bad_idx" "that profile does not exist any more"
+        IDX=$((IDX + 0)); _d=$(chain_dump "$IDX")
+        case "$(fld "$_d" ChannelMode)" in ''|0) err_json "bad_dgw" "a bridge cannot carry the default route" ;; esac
+        [ "$(fld "$_d" ChannelStatus)" = 1 ] || err_json "bad_dgw" "that profile is disabled — enable it first"
+    fi
+    CLR=""; LST=""; _j=0       # CLR: profiles that lose the flag, LST: the ones of them that are connected
+    while [ "$_j" -lt "$TOTAL" ]; do
+        _d=$(chain_dump "$_j")
+        if [ "$_j" != "$IDX" ] && [ "$(fld "$_d" DefaultGW)" = 1 ]; then
+            CLR="$CLR $_j"
+            [ "$(fld "$_d" ChannelStatus)" = 1 ] && [ "$(fld "$_d" ChannelMode)" != 0 ] && LST="$LST $_j"
+        fi
+        _j=$((_j + 1))
+    done
+    SET=""
+    if [ "$IDX" != none ] && [ "$(fld "$(chain_dump "$IDX")" DefaultGW)" != 1 ]; then SET=$IDX; LST="$LST $IDX"; fi    # last: its route is made last
+    [ -n "$CLR$SET" ] || ok_json "{\"ok\":true,\"changed\":0,\"applied\":\"none\",\"applying\":false,\"reboot_required\":false}"
+
+    BACKUP=false
+    if [ -f "$CFG" ]; then
+        _av=$($BB df -k /config 2>/dev/null | $BB awk 'NR==2 {print $4+0}')
+        _sz=$($BB wc -c < "$CFG" 2>/dev/null | $BB tr -d ' ')
+        [ $(( ${_av:-0} * 1024 - ${_sz:-0} )) -gt 1048576 ] && cp "$CFG" "$CFG.wanprofile.bak" 2>/dev/null && BACKUP=true
+    fi
+
+    # The connections go down with their old records, as in save
+    DOWN=""; LIVE=0
+    if helper_ready; then
+        LIVE=1
+        for _j in $LST; do
+            echo "=== stop idx=$_j $(date +%T)" >> "$APPLY_LOG"
+            "$WANAPPLY" stop "$_j" --expect-ifindex "$(fld "$(chain_dump "$_j")" ifIndex)" >> "$APPLY_LOG" 2>&1; _rc=$?
+            case "$_rc" in 2|3|4|5|6|75) ;; *) DOWN="$DOWN $_j" ;; esac
+            if [ "$_rc" != 0 ]; then
+                [ -z "$DOWN" ] || start_detached $DOWN
+                err_json "stop_failed" "could not stop a live connection (wanapply exit $_rc, see $APPLY_LOG); nothing was changed"
+            fi
+        done
+    fi
+    # The old ones first, so that never two have it
+    DONE=""; FAILED=""
+    for _p in $CLR ${SET:+s$SET}; do
+        case $_p in s*) _j=${_p#s}; _v=1 ;; *) _j=$_p; _v=0 ;; esac
+        OUT=$(mib set "$CHAIN.$_j.DefaultGW" "$_v" 2>&1)
+        if mib_refused $? "$_v"; then FAILED=$_j; break; fi
+        DONE="$DONE $_j:$((1 - _v))"
+    done
+    if [ -z "$FAILED" ]; then mib commit >/dev/null 2>&1 || FAILED=commit; fi
+    if [ -n "$FAILED" ]; then
+        for _p in $DONE; do mib set "$CHAIN.${_p%:*}.DefaultGW" "${_p#*:}" >/dev/null 2>&1; done
+        mib commit >/dev/null 2>&1
+        [ -z "$DOWN" ] || start_detached $DOWN
+        err_json "set_failed" "the router did not take the change; the default route is as it was"
+    fi
+    sync
+    if [ "$LIVE" = 1 ]; then
+        [ -z "$DOWN" ] || { start_detached $DOWN; ok_json "{\"ok\":true,\"changed\":1,\"backup\":$BACKUP,\"applied\":\"live\",\"applying\":true,\"reboot_required\":false}"; }
+        ok_json "{\"ok\":true,\"changed\":1,\"backup\":$BACKUP,\"applied\":\"none\",\"applying\":false,\"reboot_required\":false}"
+    fi
+    ok_json "{\"ok\":true,\"changed\":1,\"backup\":$BACKUP,\"applied\":\"reboot\",\"applying\":false,\"reboot_required\":true}"
+fi
+
+# ================================================================
 # POST ?action=save  (existing path continues below)
 # ================================================================
 
@@ -885,7 +959,7 @@ if [ -n "$V" ]; then
                 if [ "$(fld "$_od" DefaultGW)" = "1" ] && [ "$(fld "$_od" ChannelStatus)" = "1" ] \
                    && [ "$(fld "$_od" ChannelMode)" != "0" ]; then
                     _on=$(fld "$_od" WanName); [ -z "$_on" ] && _on="profile $_j"
-                    err_json "dgw_conflict" "$_on already carries the default route — turn it off there first"
+                    err_json "dgw_conflict" "$_on already carries the default route — choose another one in the Default route list above the profiles"
                 fi
             fi
             _j=$((_j + 1))
