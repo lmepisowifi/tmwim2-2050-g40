@@ -1044,6 +1044,8 @@ if qs_has "action=config_get"; then
     MRF_BOOL="true"; [ "${MRF:-1}" = "0" ] && MRF_BOOL="false"
     HI="${HOTSPOT_ISOLATE:-$(read_lmehspt_var HOTSPOT_ISOLATE)}"
     HI_BOOL="true"; [ "${HI:-1}" = "0" ] && HI_BOOL="false"
+    # Router Access: blocked unless globals.env says "0"
+    hs_acl() { if $BB grep -q "^HOTSPOT_BLOCK_$1=\"\{0,1\}0" "$GLOBALS_ENV" 2>/dev/null; then echo false; else echo true; fi; }
     POB="${PAUSE_ON_BOOT:-$(read_lmehspt_var PAUSE_ON_BOOT)}"
     POB_BOOL="true"; [ "${POB:-1}" = "0" ] && POB_BOOL="false"
     CRI="${COIN_REQUIRE_INTERNET:-$(read_lmehspt_var COIN_REQUIRE_INTERNET)}"
@@ -1110,6 +1112,9 @@ if qs_has "action=config_get"; then
 \"lan_isolate\":$LI_BOOL,
 \"mac_randomization_fix\":$MRF_BOOL,
 \"hotspot_isolate\":$HI_BOOL,
+\"block_telnet\":$(hs_acl TELNET),
+\"block_ssh\":$(hs_acl SSH),
+\"block_ftp\":$(hs_acl FTP),
 \"pause_on_boot\":$POB_BOOL,
 \"coin_require_internet\":$CRI_BOOL,
 \"voucher_require_internet\":$VRI_BOOL,
@@ -3519,6 +3524,35 @@ if qs_has "action=mac_fix_set"; then
             ;;
         *) err_json "bad_value" ;;
     esac
+fi
+
+# ================================================================
+# POST ?action=router_access_set   body: service=telnet|ssh|ftp&enabled=1|0
+# 1 = customers cannot open this service of the router. The rules are in
+# ipacl.sh; they are applied now when the hotspot runs, else at its start.
+# still_closed: switched off here, but the router's own access list
+# (ACC_TBL) keeps it closed for the home network, and so for customers.
+# ================================================================
+if qs_has "action=router_access_set"; then
+    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    SVC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB sed -n 's/^service=//p')
+    VAL=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB sed -n 's/^enabled=//p')
+    case "$SVC" in telnet) _RA=TELNET ;; ssh) _RA=SSH ;; ftp) _RA=FTP ;; *) err_json "invalid_service" ;; esac
+    case "$VAL" in 0|1) ;; *) err_json "invalid_value" ;; esac
+    # an older firmware's file has no rules for the hotspot
+    $BB grep -q '^ipacl_hotspot()' /lmepisowifi/www2/sh/ipacl.sh 2>/dev/null || err_json "firmware_update_needed"
+    set_globals_var "HOTSPOT_BLOCK_$_RA" "$VAL"
+    $BB grep -q "^HOTSPOT_BLOCK_$_RA=\"$VAL\"" "$GLOBALS_ENV" 2>/dev/null || err_json "write_failed"
+    if hotspot_running; then
+        HBR=$(read_lmehspt_var HOTSPOT_BR)
+        sh /lmepisowifi/www2/sh/ipacl.sh hotspot "${HBR:-br1}" >/dev/null 2>&1 </dev/null
+    fi
+    _RA_CLOSED=false
+    if [ "$VAL" = 0 ]; then
+        case "$(mib get "ACC_TBL.0.$SVC" 2>/dev/null | $BB sed -n 's/^[^=]*=//p' | $BB tr -d ' \r\n')" in 2|3) ;; *) _RA_CLOSED=true ;; esac
+    fi
+    [ "$VAL" = 1 ] && _RA_B=true || _RA_B=false
+    ok_json "{\"ok\":true,\"blocked\":$_RA_B,\"still_closed\":$_RA_CLOSED}"
 fi
 
 # ================================================================

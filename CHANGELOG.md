@@ -135,13 +135,14 @@
   - Numbers with a zero in front (`010`) are refused in the settings, and `/addtime 030` gives 30 minutes, not 24.
 - **Login, passwords and access: fixes from a second audit.**
   - The limit of 5 wrong passwords also holds when many are sent at the same moment.
-  - **Customers of the hotspot can no longer reach Telnet, SSH, FTP, TFTP and SNMP of the router while *LAN Isolation* is on.** It is on by default. The rules only knew the home network, so even "Blocked (all)" was open from the hotspot's WiFi. This page (port 8080, with its password) can still be opened there.
+  - **Customers of the hotspot can no longer reach Telnet, SSH, FTP, TFTP and SNMP of the router** (see *Router Access*). The rules only knew the home network, so even "Blocked (all)" was open from the hotspot's WiFi. This page (port 8080, with its password) can still be opened there.
   - Admin name and password: at most 29 characters. The router cut longer ones, and the next login failed. What it stored is checked, and other browsers have to log in again after a change.
   - A configuration file that was cut off during the upload is refused.
   - The SSH port cannot be set to one the router uses itself (80, 53, 8080, TR-069).
 - **Telegram and Discord:** `/reboot` can no longer restart the router again and again. Alerts are not sent twice when many are waiting, one that is refused for good is dropped, and at most 200 wait.
 - **The start file is replaced in one step**, so a power cut while you save a WAN, LAN speed or reboot time cannot leave half of it.
 - **No internet no longer stops the hotspot's main loop.** Once a minute it checked name lookup and waited for the answer: 20 seconds without internet, up to 4 minutes with the vendor's own busybox. For that time customers whose time was over stayed online, and a firewall that the vendor had reset was not repaired. The hotspot also starts sooner when the internet is down. The check runs in the background now.
+- **Hotspot > Controls has a new card, *Router Access*:** one switch each to block **Telnet**, **SSH** and **FTP** (with TFTP) of this router for everyone on the hotspot. All three are on by default and work at once. They no longer depend on *LAN Isolation*. SNMP is always closed for customers. The portal and this page stay open, and your home network is not affected.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

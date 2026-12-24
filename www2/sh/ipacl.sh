@@ -192,23 +192,36 @@ apply_acc_rule() {
 }
 
 # ipacl_hotspot [BRIDGE] — the same services for the hotspot's customers. The rules above only know br0, so "Blocked (all)" was still open for everybody
-# on the hotspot's WiFi, and so was Telnet with LAN Isolation on. Closed for them: a service whose level leaves the LAN out, and with LAN Isolation all
-# of them. The portal (80) and this admin page (8080, with its own password) are not touched. Own chain, so it can be filled again at any time.
+# on the hotspot's WiFi. Closed for them: what Hotspot > Controls > Router Access blocks (HOTSPOT_BLOCK_TELNET, _SSH, _FTP in globals.env, on unless "0";
+# FTP includes TFTP), a service whose level above leaves the LAN out, and SNMP always. The portal (80) and this admin page (8080, with its own password)
+# are not touched. Own chain, so it can be filled again at any time; IPv6 too, every phone has an address of that kind for the router.
 ipacl_hotspot() {
-    _IH_BR="${1:-br1}"
-    _IH_ISO=$($BB sed -n 's/^LAN_ISOLATE="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' /tmp/coin_config.env 2>/dev/null | $BB tail -n 1)
-    [ -n "$_IH_ISO" ] || _IH_ISO=$($BB sed -n 's/^LAN_ISOLATE="\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' /lmepisowifi/globals.env 2>/dev/null | $BB tail -n 1)
-    iptables -t filter -N HOTSPOT_SVC 2>/dev/null
-    iptables -t filter -F HOTSPOT_SVC 2>/dev/null || return 1
+    _IH_BR="${1:-br1}"; _IH_L=/tmp/ipacl_hotspot.lock; _IH_N=0
+    # one at a time: of two switches tapped quickly, the first one would add its old rules to the list of the second one
+    while ! mkdir "$_IH_L" 2>/dev/null; do
+        _IH_N=$((_IH_N + 1)); [ "$_IH_N" -lt 10 ] || break
+        $BB sleep 1
+    done
+    _IH_R=""
     for _IH_S in telnet ftp tftp ssh snmp; do
         _IH_PP=$(svc_proto_port "$_IH_S") || continue
-        case "${_IH_ISO:-1}" in
-            0|no|false) case "$(mib_field "ACC_TBL.0.$_IH_S")" in 2|3) continue ;; esac ;;
-        esac
-        iptables -t filter -A HOTSPOT_SVC -p "${_IH_PP%% *}" --dport "${_IH_PP#* }" -j DROP 2>/dev/null
+        case "$_IH_S" in telnet) _IH_V=TELNET ;; ssh) _IH_V=SSH ;; ftp|tftp) _IH_V=FTP ;; *) _IH_V="" ;; esac
+        if [ -n "$_IH_V" ] && $BB grep -q "^HOTSPOT_BLOCK_${_IH_V}=\"\{0,1\}0" /lmepisowifi/globals.env 2>/dev/null; then
+            case "$(mib_field "ACC_TBL.0.$_IH_S")" in 2|3) continue ;; esac
+        fi
+        _IH_R="$_IH_R ${_IH_PP%% *}:${_IH_PP#* }"
     done
-    iptables -t filter -D INPUT -i "$_IH_BR" -j HOTSPOT_SVC 2>/dev/null
-    iptables -t filter -I INPUT 1 -i "$_IH_BR" -j HOTSPOT_SVC
+    for _IH_T in iptables ip6tables; do
+        $_IH_T -t filter -N HOTSPOT_SVC 2>/dev/null
+        $_IH_T -t filter -F HOTSPOT_SVC 2>/dev/null || continue
+        for _IH_P in $_IH_R; do
+            $_IH_T -t filter -A HOTSPOT_SVC -p "${_IH_P%%:*}" --dport "${_IH_P#*:}" -j DROP 2>/dev/null
+        done
+        $_IH_T -t filter -D INPUT -i "$_IH_BR" -j HOTSPOT_SVC 2>/dev/null
+        $_IH_T -t filter -I INPUT 1 -i "$_IH_BR" -j HOTSPOT_SVC
+    done
+    rmdir "$_IH_L" 2>/dev/null
+    return 0
 }
 
 # apply_all — reapply iptables state (and, for ssh, the dropbear process

@@ -94,7 +94,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="hs-c"><div id="at-toggle" class="wlan-toggle" onclick="toggleAntiTether()" title="Toggle anti-tethering"><div class="wlan-toggle-knob"></div></div></div>
             </div>
             <div class="hs-row">
-                <div class="hs-l"><div class="hs-t">LAN Isolation</div><div class="field-hint">Customers can't reach your home network, or the router by Telnet, SSH and FTP</div></div>
+                <div class="hs-l"><div class="hs-t">LAN Isolation</div><div class="field-hint">Customers can't reach your home network</div></div>
                 <div class="hs-c"><div id="li-toggle" class="wlan-toggle" onclick="toggleLanIsolate()" title="Toggle LAN isolation"><div class="wlan-toggle-knob"></div></div></div>
             </div>
             <div class="hs-row">
@@ -108,6 +108,28 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
             <div class="hs-row">
                 <div class="hs-l"><div class="hs-t">Pause Active Users on Boot</div><div class="field-hint">After a restart, the time waits until the customer resumes</div></div>
                 <div class="hs-c"><div id="pob-toggle" class="wlan-toggle" onclick="togglePauseOnBoot()" title="Toggle pause-active-users-on-boot"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══ Router Access ═══ -->
+    <div class="card mb-3">
+        <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Router Access</span></div>
+        <div class="card-body hs-body">
+            <div class="field-hint hs-intro">On: nobody on the hotspot's WiFi can open it on this router, your own phone included. Your home network is not affected.</div>
+            <div class="hs-rows">
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Block Telnet</div><div class="field-hint">The command line, without encryption</div></div>
+                <div class="hs-c"><div id="ra-telnet" class="wlan-toggle" onclick="toggleRouterAccess('telnet','Telnet')" title="Block Telnet for customers"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Block SSH</div><div class="field-hint">The command line, encrypted</div></div>
+                <div class="hs-c"><div id="ra-ssh" class="wlan-toggle" onclick="toggleRouterAccess('ssh','SSH')" title="Block SSH for customers"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Block FTP</div><div class="field-hint">File access, with TFTP</div></div>
+                <div class="hs-c"><div id="ra-ftp" class="wlan-toggle" onclick="toggleRouterAccess('ftp','FTP')" title="Block FTP for customers"><div class="wlan-toggle-knob"></div></div></div>
             </div>
             </div>
         </div>
@@ -379,6 +401,7 @@ function loadConfig(){
             setVoucherToggleUI(d.voucher_on);
             setAntiTetherUI(d.anti_tether===true||d.anti_tether==='1'||d.anti_tether===1);
             setLanIsolateUI(d.lan_isolate===true||d.lan_isolate==='1'||d.lan_isolate===1);
+            ['telnet','ssh','ftp'].forEach(function(s){ setRouterAccessUI(s,d['block_'+s]!==false); });
             setMacFixUI(d.mac_randomization_fix===true||d.mac_randomization_fix==='1'||d.mac_randomization_fix===1);
             setHotspotIsolateUI(d.hotspot_isolate===true||d.hotspot_isolate==='1'||d.hotspot_isolate===1);
             setPauseOnBootUI(d.pause_on_boot===true||d.pause_on_boot==='1'||d.pause_on_boot===1);
@@ -565,6 +588,22 @@ function toggleLanIsolate(){
         tog.classList.remove('busy');
         if(d.ok){ setLanIsolateUI(d.lan_isolate); toastr.success('LAN isolation '+(d.lan_isolate?'enabled':'disabled')); }
         else toastr.error('Failed: '+(d.error||'unknown'));
+    });
+}
+
+/* ── Router access: on = blocked for customers ── */
+function setRouterAccessUI(svc,on){ document.getElementById('ra-'+svc).classList.toggle('on',!!on); }
+function toggleRouterAccess(svc,name){
+    var tog=document.getElementById('ra-'+svc);
+    if(tog.classList.contains('busy')) return;
+    var newVal=tog.classList.contains('on')?0:1;
+    tog.classList.add('busy');
+    postForm('router_access_set','service='+svc+'&enabled='+newVal,function(d){
+        tog.classList.remove('busy');
+        if(!d.ok){ toastr.error(d.error==='firmware_update_needed'?'Update the router first in Software Update.':'Failed: '+(d.error||'unknown')); return; }
+        setRouterAccessUI(svc,d.blocked);
+        if(d.still_closed) toastr.warning(name+' stays closed: the router\'s own access settings block it for the home network too.');
+        else toastr.success(name+(d.blocked?' is blocked for customers':' is open for customers'));
     });
 }
 
