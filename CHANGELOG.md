@@ -175,6 +175,8 @@
 - **View changes nothing.** Opening WLAN > WiFi with only View could switch on, on routers updated from an old version, that the coin slot gets the WiFi password. Now only a login that may change the Security page does that.
 - **The vendor's user account is closed reliably.** One question without an answer at boot could leave its known password working until the next boot.
 - **The folder with the pages' settings (`/data`) cannot be read in a browser any more**, with or without a login.
+- **The Telegram page is much shorter.** It has four tabs now: Alerts, Alert Texts, Commands and Bot Replies. The switch of the bot is at the top of every tab, and each setting is one line. Press Edit beside a text to change it: its placeholders and the preview open under that line. A dot on a tab shows changes that are not saved yet, and "Use default" brings back the built-in text for one message. All functions and saved settings are the same as before.
+- **Telegram: Save does nothing while the page could not load.** Before, pressing Save after a failed load replaced the token or all your texts with nothing.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

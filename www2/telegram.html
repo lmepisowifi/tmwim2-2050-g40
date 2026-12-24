@@ -19,20 +19,91 @@
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
     <style>
-        .controls-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
-        .status-txt { font-size:12px; color:var(--text-secondary); margin-left:auto; }
-        .form-hint { font-size:11px; color:var(--text-secondary); margin-top:3px; }
-        .field-row { margin-bottom:12px; }
-        .field-row label { font-size:12px; color:var(--text-secondary); display:block; margin-bottom:4px; }
-        /* toggle */
-        .wlan-toggle { width:50px; height:28px; border-radius:14px; background:var(--lme-toggle-off, #555);
-            position:relative; cursor:pointer; transition:background .25s; flex-shrink:0; user-select:none; }
-        .wlan-toggle.on { background:var(--lme-toggle-on, #ffffff); }
-        .wlan-toggle.disabled-ui { opacity:0.35; pointer-events:none; }
+        html { scroll-padding:60px 0 70px; }      /* what gets the focus is not behind the Save bar */
+        .field-hint { font-size:12px; color:var(--text-secondary); margin-top:3px; }
+        .field-hint code { font-size:12px; }
+        /* ── On/off switches: the clear border makes the part to tap 36 px high ── */
+        .wlan-toggle { box-sizing:border-box; width:58px; height:36px; margin:0 -4px; border:4px solid transparent; border-radius:18px; background:var(--lme-toggle-off, #555) padding-box;
+            position:relative; cursor:pointer; transition:background-color .25s; flex-shrink:0; user-select:none; }
+        .wlan-toggle.on { background-color:var(--lme-toggle-on, #ffffff); }
+        .wlan-toggle.busy { opacity:.4; pointer-events:none; }
+        .wlan-toggle:focus-visible { outline:2px solid var(--accent-color); outline-offset:-1px; }
         .wlan-toggle-knob { position:absolute; width:20px; height:20px; border-radius:50%;
             background:var(--lme-toggle-knob, #fff); top:4px; left:4px; transition:left .25s,background .25s;
             box-shadow:0 1px 4px rgba(0,0,0,.5); }
         .wlan-toggle.on .wlan-toggle-knob { left:26px; background:var(--lme-toggle-knob-on, #555); }
+        .card-header .wlan-toggle { margin-top:-6px; margin-bottom:-6px; }
+        /* ── The bot's own switch, over the tabs: it works at once, without Save ── */
+        .power-strip { display:flex; align-items:center; justify-content:space-between; gap:12px; background:var(--bg-surface); border:1px solid var(--border-color); border-radius:8px; padding:8px 16px; margin-bottom:6px; }
+        /* ── Tabs, as on Hotspot > Portal ── */
+        .po-tabs { display:flex; margin-bottom:14px; border-bottom:1px solid var(--border-color); }
+        .po-tab {
+            flex:1 1 auto; min-height:42px; margin:0; padding:0 6px; background:none; border:0; border-bottom:3px solid transparent; border-radius:0;
+            color:var(--text-secondary); font:inherit; font-size:13.5px; font-weight:700; cursor:pointer; transition:color .15s, border-color .15s;
+        }
+        .po-tab:hover { color:var(--text-primary); }
+        .po-tab[aria-selected="true"] { color:var(--text-primary); border-bottom-color:var(--accent-color); }
+        .po-tab:focus-visible { outline:2px solid var(--accent-color); outline-offset:-3px; }
+        .po-tab.is-dirty::after { content:""; display:inline-block; width:7px; height:7px; margin-left:5px; border-radius:50%; background:var(--lme-warn, #fbbf24); vertical-align:middle; }
+        .po-panel[hidden] { display:none; }
+        .po-panel .card { margin-bottom:14px; }
+        /* ── One setting per line, as on Hotspot > Controls: two columns on a computer ── */
+        .hs-body { padding:2px 16px 12px !important; }
+        .hs-rows { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-auto-flow:row dense; column-gap:36px; }
+        .hs-row { display:flex; align-items:center; justify-content:space-between; gap:6px 12px; min-height:50px; padding:6px 0; border-bottom:1px solid var(--border-color); min-width:0; }
+        .hs-l { min-width:0; flex:1 1 auto; overflow-wrap:break-word; }
+        .hs-t, .hs-l label { display:block; font-size:14px; font-weight:600; margin:0; line-height:1.3; color:var(--text-primary); }
+        .hs-row .field-hint { margin-top:1px; line-height:1.35; }
+        .hs-intro { padding:8px 0 4px; margin:0; line-height:1.4; }
+        .hs-c { flex:none; display:flex; align-items:center; gap:6px; }
+        .hs-n { width:76px !important; }
+        .hs-u { width:12px; font-size:13px; color:var(--text-secondary); }
+        .hs-save { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+        /* Telegram on the left, Discord on the right; on a phone one under the other */
+        .tg-way .hs-l { flex:0 0 136px; }
+        .tg-way .hs-c { flex:1 1 auto; min-width:0; }
+        .tg-way .form-control { width:100%; }
+        /* ── The texts: one line each; Edit opens the editor under it ── */
+        .tg-row .tg-cut { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        .tg-row .btn { min-width:66px; }
+        .tg-row.is-open { border-bottom-color:transparent; }
+        .tg-new { display:none; color:var(--lme-warn, #fbbf24); }
+        .tg-row.is-dirty .tg-new { display:inline; }
+        .tg-edit { grid-column:1 / -1; min-width:0; margin:2px 0 10px; padding:10px 12px 12px; border:1px solid var(--border-color); border-left:3px solid var(--accent-color); border-radius:8px; }
+        .tg-edit[hidden] { display:none; }
+        .tg-chips { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+        .tg-chips .btn { padding:5px 8px !important; font-size:12px !important; }
+        .tg-two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 12px; }
+        .tg-two > div { display:flex; flex-direction:column; min-width:0; }
+        .tg-two label, .tg-cap { font-size:12px; font-weight:600; line-height:1.3; color:var(--text-secondary); margin:0 0 4px; }
+        .tg-cap { display:flex; align-items:flex-end; justify-content:space-between; min-height:30px; }
+        .tg-cap label { margin:0; }
+        .tg-cap .btn { padding:4px 8px !important; font-size:12px !important; }
+        .tg-two textarea { flex:1 1 auto; min-height:150px; padding:8px 10px !important; font-family:monospace; font-size:13px; line-height:1.45; }
+        .tg-prev { flex:1 1 auto; white-space:pre-wrap; overflow-wrap:anywhere; font-family:monospace; font-size:13px; line-height:1.45; border:1px solid var(--border-color); border-radius:8px; padding:8px 10px; background:var(--bg-surface-hover); min-height:54px; }
+        /* Save stays in view under a long list. The card must not clip for that, so its header gets the round corners itself. */
+        .tg-list { overflow:visible !important; }
+        .tg-list > .card-header { border-radius:7px 7px 0 0; }
+        .tg-list .hs-save { position:sticky; bottom:0; z-index:2; margin:0 -16px -12px; padding:10px 16px; background:var(--bg-surface); border-top:1px solid var(--border-color); border-radius:0 0 7px 7px; }
+        .tg-list .hs-row:last-child { border-bottom-color:transparent; }
+        /* The small print: one line until it is opened */
+        .po-more > summary { width:fit-content; padding:8px 0 4px; font-size:12.5px; color:var(--text-secondary); cursor:pointer; }
+        .po-more > summary:focus-visible { outline:2px solid var(--accent-color); outline-offset:2px; }
+        .po-more .field-hint { line-height:1.55; margin:0 0 6px; }
+        .po-on { color:var(--lme-ok, #4ade80); }
+        @media (min-width:768px) {
+            .tg-way { grid-auto-flow:column; grid-template-rows:repeat(3,auto); }
+        }
+        /* Phones: one column, everything to tap is at least 36 px high */
+        @media (max-width:767.98px) {
+            .hs-rows, .tg-two { grid-template-columns:minmax(0,1fr); }
+            .po-body .btn, .po-body input.form-control { min-height:36px; height:auto; }
+            .po-more > summary { padding:9px 0; }
+            .tg-way .hs-row.is-wide { flex-wrap:wrap; }
+            .tg-way .is-wide .hs-l, .tg-way .is-wide .hs-c { flex:1 1 100%; }
+            .tg-way .is-wide label, .tg-way .is-wide .field-hint { display:inline; }
+            .tg-way .is-wide .field-hint { margin-left:6px; }
+        }
     </style>
 </head>
 <body>
@@ -50,201 +121,193 @@
    dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
 if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
 
-<div class="container mt-4" style="max-width:960px;">
+<div class="container mt-4 po-body" style="max-width:960px;">
 
     <div class="card mb-3" id="nohs-note" style="display:none;">
-        <div class="card-body" style="font-size:13px;">
+        <div class="card-body" style="font-size:13px;padding:10px 16px;">
             The Hotspot module is not installed. Update alerts and the bot's <code>/status</code> and <code>/reboot</code> work
             as usual. The Hotspot commands answer that the module is not installed. Your Hotspot alert settings and texts are
             kept and come back with the module.
         </div>
     </div>
 
-    <!-- ── Notifications ── -->
-    <div class="card">
-        <div class="card-header">Notifications (Telegram / Discord)</div>
-        <div class="card-body">
-            <div class="controls-row mb-3">
-                <span style="font-size:13px;">Enable alerts</span>
-                <div class="wlan-toggle" id="nf-enabled" onclick="toggleEnabled()"
-                     role="switch" aria-checked="false" title="Enable alerts">
-                    <div class="wlan-toggle-knob"></div>
-                </div>
-                <span id="nf-enabled-label" style="font-size:12px;color:var(--text-secondary);">Off</span>
-            </div>
-            <div class="form-hint" style="margin-bottom:14px;">
-                Telegram and Discord both fire at the same time whenever both are filled
-                in below (or explicitly switched on) — no need to pick just one.
-            </div>
+    <div class="power-strip">
+        <div class="hs-l">
+            <div class="hs-t" id="tgbot-name">Telegram Bot</div>
+            <div class="field-hint" style="margin:0;"><span id="tgbot-status-txt">Loading&hellip;</span> &middot; answers your commands</div>
+        </div>
+        <div class="wlan-toggle" id="tgbot-toggle" role="switch" tabindex="0" aria-checked="false" aria-labelledby="tgbot-name" onclick="toggleTelegramBot()">
+            <div class="wlan-toggle-knob"></div>
+        </div>
+    </div>
 
-            <!-- Telegram -->
-            <div class="controls-row mb-2">
-                <span style="font-size:13px;flex:1;">Telegram</span>
-                <div class="wlan-toggle" id="nf-tg-enabled" onclick="toggleTgEnabled()"
-                     role="switch" aria-checked="false" title="Enable Telegram alerts">
-                    <div class="wlan-toggle-knob"></div>
-                </div>
-            </div>
-            <div id="tg-fields">
-                <div class="field-row">
-                    <label>Bot Token</label>
-                    <input type="text" id="nf-tg-token" class="form-control" placeholder="123456789:ABCdef...">
-                    <div class="form-hint">From @BotFather. The bot must be allowed to message your chat.</div>
-                </div>
-                <div class="field-row">
-                    <label>Chat ID</label>
-                    <input type="text" id="nf-tg-chat" class="form-control" placeholder="-1001234567890 or 123456789">
-                    <div class="form-hint">Your user ID, group ID, or channel ID.</div>
-                </div>
-            </div>
+    <div class="po-tabs" id="po-tabs" role="tablist" aria-label="Telegram settings">
+        <button type="button" class="po-tab" id="tab-alerts" data-tab="alerts" role="tab" aria-controls="panel-alerts" aria-selected="true">Alerts</button>
+        <button type="button" class="po-tab hs-only" id="tab-texts" data-tab="texts" role="tab" aria-controls="panel-texts" aria-selected="false" tabindex="-1">Alert Texts</button>
+        <button type="button" class="po-tab" id="tab-commands" data-tab="commands" role="tab" aria-controls="panel-commands" aria-selected="false" tabindex="-1">Commands</button>
+        <button type="button" class="po-tab" id="tab-replies" data-tab="replies" role="tab" aria-controls="panel-replies" aria-selected="false" tabindex="-1">Bot Replies</button>
+    </div>
 
-            <!-- Discord -->
-            <div class="controls-row mb-2 mt-3">
-                <span style="font-size:13px;flex:1;">Discord</span>
-                <div class="wlan-toggle" id="nf-dc-enabled" onclick="toggleDcEnabled()"
-                     role="switch" aria-checked="false" title="Enable Discord alerts">
-                    <div class="wlan-toggle-knob"></div>
+    <!-- ═══════════════ Alerts ═══════════════ -->
+    <div class="po-panel" id="panel-alerts" role="tabpanel" aria-labelledby="tab-alerts">
+        <div class="card">
+            <div class="card-header d-flex align-items-center justify-content-between gap-2">
+                <span>Notifications</span>
+                <div class="hs-c">
+                    <span id="nf-enabled-name" style="font-size:12.5px;">Enable alerts</span>
+                    <div class="wlan-toggle" id="nf-enabled" onclick="toggleEnabled()"
+                         role="switch" tabindex="0" aria-checked="false" aria-labelledby="nf-enabled-name">
+                        <div class="wlan-toggle-knob"></div>
+                    </div>
                 </div>
             </div>
-            <div id="dc-fields">
-                <div class="field-row">
-                    <label>Webhook URL</label>
-                    <input type="text" id="nf-dc-webhook" class="form-control" placeholder="https://discord.com/api/webhooks/...">
-                    <div class="form-hint">Server Settings &rarr; Integrations &rarr; Webhooks &rarr; New Webhook &rarr; Copy URL.</div>
+            <div class="card-body hs-body">
+                <div class="hs-rows tg-way">
+                    <div class="hs-row">
+                        <div class="hs-t" id="tg-name">Telegram</div>
+                        <div class="wlan-toggle" id="nf-tg-enabled" onclick="toggleTgEnabled()"
+                             role="switch" tabindex="0" aria-checked="false" aria-labelledby="tg-name" title="Enable Telegram alerts">
+                            <div class="wlan-toggle-knob"></div>
+                        </div>
+                    </div>
+                    <div class="hs-row is-wide">
+                        <div class="hs-l"><label for="nf-tg-token">Bot Token</label><div class="field-hint">From @BotFather</div></div>
+                        <div class="hs-c"><input type="text" id="nf-tg-token" class="form-control" placeholder="123456789:ABCdef..." autocomplete="off" spellcheck="false"></div>
+                    </div>
+                    <div class="hs-row">
+                        <div class="hs-l"><label for="nf-tg-chat">Chat ID</label><div class="field-hint">User, group or channel</div></div>
+                        <div class="hs-c"><input type="text" id="nf-tg-chat" class="form-control" placeholder="-1001234567890" autocomplete="off" spellcheck="false"></div>
+                    </div>
+                    <div class="hs-row">
+                        <div class="hs-l" style="flex:1 1 auto;"><div class="hs-t" id="dc-name">Discord</div><div class="field-hint">With both on, both get every alert</div></div>
+                        <div class="wlan-toggle" id="nf-dc-enabled" onclick="toggleDcEnabled()"
+                             role="switch" tabindex="0" aria-checked="false" aria-labelledby="dc-name" title="Enable Discord alerts">
+                            <div class="wlan-toggle-knob"></div>
+                        </div>
+                    </div>
+                    <!-- shown while Discord is on; it is saved either way -->
+                    <div class="hs-row is-wide" id="dc-fields">
+                        <div class="hs-l"><label for="nf-dc-webhook">Webhook URL</label><div class="field-hint">From Integrations</div></div>
+                        <div class="hs-c"><input type="text" id="nf-dc-webhook" class="form-control" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" spellcheck="false"></div>
+                    </div>
                 </div>
+                <div class="hs-save">
+                    <button class="btn btn-primary" id="nf-save" onclick="saveNotify()">Save</button>
+                    <button class="btn btn-outline-secondary" id="nf-test" onclick="testNotify()" title="Saves first, then sends a test message">Send Test</button>
+                </div>
+                <details class="po-more">
+                    <summary>About these settings</summary>
+                    <div class="field-hint">
+                        <b>Bot Token</b>: from @BotFather. The bot must be allowed to message your chat.
+                        <b>Chat ID</b>: your user ID, group ID, or channel ID.<br>
+                        <b>Webhook URL</b> for Discord: Server Settings &rarr; Integrations &rarr; Webhooks &rarr; New Webhook &rarr; Copy URL.<br>
+                        Telegram and Discord both fire at the same time when both are on &mdash; no need to pick just one.
+                    </div>
+                </details>
             </div>
+        </div>
 
-            <div class="controls-row mt-2">
-                <button class="btn btn-primary" id="nf-save" onclick="saveNotify()">Save</button>
-                <button class="btn btn-outline-secondary" id="nf-test" onclick="testNotify()">Send Test</button>
-                <span class="status-txt" id="nf-status"></span>
+        <div class="card hs-only">
+            <div class="card-header">Which alerts to send</div>
+            <div class="card-body hs-body">
+                <div class="field-hint hs-intro" id="evt-off" style="display:none;">Nothing is sent now: these only apply while <b>Enable alerts</b> is on.</div>
+                <div class="hs-rows">
+                    <div id="evt-toggles" style="display:contents;"></div>
+                    <div class="hs-row">
+                        <div class="hs-l"><label for="nf-dedup">Rapid pause/resume cooldown</label><div class="field-hint">Before the same alert repeats for a device, 0 = off</div></div>
+                        <div class="hs-c"><input type="number" id="nf-dedup" class="form-control hs-n" min="0" max="3600" step="5" placeholder="30"><span class="hs-u">s</span></div>
+                    </div>
+                </div>
+                <div class="hs-save">
+                    <button class="btn btn-primary" id="evt-save" onclick="saveNotify()">Save</button>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- ── Per-event alerts (mute individual notifications) ── -->
-    <div class="card mt-3 hs-only">
-        <div class="card-header">Which alerts to send</div>
-        <div class="card-body">
-            <div class="form-hint" style="margin-bottom:14px;">
-                Turn individual alerts on or off. For example, switch off
-                <em>Session Resumed</em> if you only care about pauses. These
-                only apply while <strong>Enable alerts</strong> is on above.
-            </div>
-            <div id="evt-toggles"></div>
-            <div class="field-row mt-3">
-                <label>Rapid pause/resume cooldown</label>
-                <input type="number" id="nf-dedup" class="form-control" style="max-width:160px;" min="0" max="3600" step="5" placeholder="30">
-                <div class="form-hint">Seconds to wait before repeating the same pause/resume alert for the
-                    same device — stops button-mashing spam. Set to <code>0</code> to disable.</div>
-            </div>
-            <div class="controls-row mt-3">
-                <button class="btn btn-primary" id="evt-save" onclick="saveNotify()">Save</button>
-                <span class="status-txt" id="evt-status"></span>
-            </div>
-        </div>
-    </div>
-
-    <!-- ── Router-bot commands (add/remove which Telegram commands respond) ── -->
-    <div class="card mt-3">
-        <div class="card-header">Telegram Bot Commands</div>
-        <div class="card-body">
-            <div class="controls-row mb-2">
-                <span style="font-size:13px;flex:1;">
-                    Enable Commands <span class="form-hint" id="tgbot-status-txt">(bot stopped)</span>
-                </span>
-                <div class="wlan-toggle" id="tgbot-toggle" role="switch" aria-checked="false" onclick="toggleTelegramBot()">
-                    <div class="wlan-toggle-knob"></div>
+    <!-- ═══════════════ Alert Texts ═══════════════ -->
+    <div class="po-panel" id="panel-texts" role="tabpanel" aria-labelledby="tab-texts" hidden>
+        <div class="card tg-list">
+            <div class="card-header">Message Templates</div>
+            <div class="card-body hs-body">
+                <details class="po-more">
+                    <summary>About these texts</summary>
+                    <div class="field-hint">
+                        Press <b>Edit</b> to change the wording of an alert. Use <code>*placeholder*</code> tokens for dynamic values
+                        and <code>%0A</code> for line breaks (same syntax as the MikroTik edition &mdash; press Enter
+                        instead if you prefer, it's converted automatically). Click a button above the text to insert one.
+                        <code>*ramusage*</code> (live RAM used, e.g. "128 MB"), <code>*cpuusage*</code> (live CPU
+                        load, e.g. "8%" &mdash; the % is already included, don't add your own), <code>*currency*</code>
+                        (your currency symbol, ₱ unless you change it under Portal &gt; Branding) and <code>*estmonthlyamt*</code>
+                        are available in every template. <code>*estmonthlyamt*</code> is the estimated total of this month: the sales
+                        so far plus your average per day so far for the days that are left. It gets more accurate as the month goes on.
+                        An empty text means the default text.
+                    </div>
+                </details>
+                <div class="hs-rows" id="tpl-list"></div>
+                <div class="tg-edit" id="tpl-editor" role="group" hidden>
+                    <div id="tpl-chips" class="tg-chips"></div>
+                    <div class="tg-two">
+                        <div><div class="tg-cap"><label for="tpl-text">Text</label><button type="button" class="btn btn-outline-secondary" title="Empties the box: the router then uses its own text" onclick="useDefaultText('tpl')">Use default</button></div>
+                            <textarea id="tpl-text" class="form-control" rows="6" oninput="onTplEdit()"></textarea></div>
+                        <div><div class="tg-cap">Preview</div><div id="tpl-preview" class="tg-prev"></div></div>
+                    </div>
+                </div>
+                <div class="hs-save">
+                    <button class="btn btn-primary" id="tpl-save" onclick="saveTemplates()">Save All</button>
+                    <button class="btn btn-outline-secondary" onclick="resetTemplates()">Reset All to Default</button>
                 </div>
             </div>
-            <div class="form-hint" style="margin-bottom:14px;">
-                Turn individual router-bot commands on or off. A command switched
-                off disappears from the bot's Telegram menu and is refused if sent
-                anyway. This list is read directly from the bot script, so it always
-                matches what the bot actually supports.
-            </div>
-            <div id="tgcmd-missing" class="form-hint" style="display:none;">
-                Router bot script not found on this device — nothing to configure yet.
-            </div>
-            <div id="tgcmd-toggles"></div>
-            <div class="controls-row mt-3">
-                <button class="btn btn-primary" id="tgcmd-save" onclick="saveTelegramCmds()">Save</button>
-                <span class="status-txt" id="tgcmd-status"></span>
+        </div>
+    </div>
+
+    <!-- ═══════════════ Bot commands ═══════════════ -->
+    <div class="po-panel" id="panel-commands" role="tabpanel" aria-labelledby="tab-commands" hidden>
+        <div class="card">
+            <div class="card-header">Telegram Bot Commands</div>
+            <div class="card-body hs-body">
+                <div class="field-hint hs-intro">A command that is off is not in the bot's Telegram menu and is refused if sent anyway.</div>
+                <div id="tgcmd-missing" class="field-hint" style="display:none;">
+                    Router bot script not found on this device — nothing to configure yet.
+                </div>
+                <div id="tgcmd-toggles" class="hs-rows"></div>
+                <div class="hs-save">
+                    <button class="btn btn-primary" id="tgcmd-save" onclick="saveTelegramCmds()">Save</button>
+                </div>
             </div>
         </div>
     </div>
 
-    <!-- ── Bot Command Responses ── -->
-    <div class="card mt-3">
-        <div class="card-header">Bot Command Responses</div>
-        <div class="card-body">
-            <div class="form-hint" style="margin-bottom:14px;">
-                Customize what the router bot replies with for each command and error
-                case (usage hints, invalid MAC/minutes, unknown command, etc). Use
-                <code>*placeholder*</code> tokens for dynamic values and <code>%0A</code>
-                for line breaks (press Enter instead if you prefer, it's converted
-                automatically). Click a chip below to insert it. <code>*ramusage*</code>,
-                <code>*cpuusage*</code> and <code>*currency*</code> (your currency symbol) are available in every response. After a
-                change, a running bot restarts by itself.
-            </div>
-
-            <div class="field-row">
-                <label>Response</label>
-                <select id="btpl-select" class="form-select" style="max-width:360px;" onchange="onBotTplSelect()"></select>
-            </div>
-
-            <div id="btpl-chips" style="margin-bottom:8px;"></div>
-
-            <textarea id="btpl-text" class="form-control" rows="8" style="font-family:monospace;font-size:13px; min-height: 150px;"
-                      oninput="onBotTplEdit()"></textarea>
-
-            <div class="form-hint" style="margin-top:6px;margin-bottom:4px;">Preview</div>
-            <div id="btpl-preview"
-                 style="white-space:pre-wrap;font-family:monospace;font-size:13px;border:1px solid var(--border-color);
-                        border-radius:8px;padding:10px 12px;background:var(--bg-surface-hover);min-height:54px;"></div>
-
-            <div class="controls-row mt-3">
-                <button class="btn btn-primary" id="btpl-save" onclick="saveBotTemplates()">Save All</button>
-                <button class="btn btn-outline-secondary" onclick="resetBotTemplates()">Reset All to Default</button>
-                <span class="status-txt" id="btpl-status"></span>
-            </div>
-        </div>
-    </div>
-
-    <!-- ── Message Templates ── -->
-    <div class="card mt-3 hs-only">
-        <div class="card-header">Message Templates</div>
-        <div class="card-body">
-            <div class="form-hint" style="margin-bottom:14px;">
-                Customize the wording of each alert. Use <code>*placeholder*</code> tokens for dynamic values
-                and <code>%0A</code> for line breaks (same syntax as the MikroTik edition — press Enter
-                instead if you prefer, it's converted automatically). Click a chip below to insert it.
-                <code>*ramusage*</code> (live RAM used, e.g. "128 MB"), <code>*cpuusage*</code> (live CPU
-                load, e.g. "8%" — the % is already included, don't add your own), <code>*currency*</code>
-                (your currency symbol, ₱ unless you change it under Portal &gt; Branding) and <code>*estmonthlyamt*</code>
-                are available in every template. <code>*estmonthlyamt*</code> is the estimated total of this month: the sales
-                so far plus your average per day so far for the days that are left. It gets more accurate as the month goes on.
-            </div>
-
-            <div class="field-row">
-                <label>Event</label>
-                <select id="tpl-select" class="form-select" style="max-width:360px;" onchange="onTplSelect()"></select>
-            </div>
-
-            <div id="tpl-chips" style="margin-bottom:8px;"></div>
-
-            <textarea id="tpl-text" class="form-control" rows="8" style="font-family:monospace;font-size:13px; min-height: 150px;"
-                      oninput="onTplEdit()"></textarea>
-
-            <div class="form-hint" style="margin-top:6px;margin-bottom:4px;">Preview</div>
-            <div id="tpl-preview"
-                 style="white-space:pre-wrap;font-family:monospace;font-size:13px;border:1px solid var(--border-color);
-                        border-radius:8px;padding:10px 12px;background:var(--bg-surface-hover);min-height:54px;"></div>
-
-            <div class="controls-row mt-3">
-                <button class="btn btn-primary" id="tpl-save" onclick="saveTemplates()">Save All</button>
-                <button class="btn btn-outline-secondary" onclick="resetTemplates()">Reset All to Default</button>
-                <span class="status-txt" id="tpl-status"></span>
+    <!-- ═══════════════ Bot replies ═══════════════ -->
+    <div class="po-panel" id="panel-replies" role="tabpanel" aria-labelledby="tab-replies" hidden>
+        <div class="card tg-list">
+            <div class="card-header">Bot Command Responses</div>
+            <div class="card-body hs-body">
+                <details class="po-more">
+                    <summary>About these texts</summary>
+                    <div class="field-hint">
+                        Press <b>Edit</b> to change what the bot replies with for a command or an error
+                        (usage hints, invalid MAC/minutes, unknown command, etc). Use
+                        <code>*placeholder*</code> tokens for dynamic values and <code>%0A</code>
+                        for line breaks (press Enter instead if you prefer, it's converted
+                        automatically). Click a button above the text to insert one. <code>*ramusage*</code>,
+                        <code>*cpuusage*</code> and <code>*currency*</code> (your currency symbol) are available in every response. After a
+                        change, a running bot restarts by itself. An empty text means the default text.
+                    </div>
+                </details>
+                <div class="hs-rows" id="btpl-list"></div>
+                <div class="tg-edit" id="btpl-editor" role="group" hidden>
+                    <div id="btpl-chips" class="tg-chips"></div>
+                    <div class="tg-two">
+                        <div><div class="tg-cap"><label for="btpl-text">Text</label><button type="button" class="btn btn-outline-secondary" title="Empties the box: the router then uses its own text" onclick="useDefaultText('btpl')">Use default</button></div>
+                            <textarea id="btpl-text" class="form-control" rows="6" oninput="onBotTplEdit()"></textarea></div>
+                        <div><div class="tg-cap">Preview</div><div id="btpl-preview" class="tg-prev"></div></div>
+                    </div>
+                </div>
+                <div class="hs-save">
+                    <button class="btn btn-primary" id="btpl-save" onclick="saveBotTemplates()">Save All</button>
+                    <button class="btn btn-outline-secondary" onclick="resetBotTemplates()">Reset All to Default</button>
+                </div>
             </div>
         </div>
     </div>
@@ -271,7 +334,7 @@ function lmeCurSet(c) {
 lmeCurPaint();
 fetch('/cgi-bin/telegram.cgi?action=currency_get', { cache:'no-store' })
     .then(function (r) { return r.json(); })
-    .then(function (d) { if (d && d.ok) lmeCurSet(d.currency); })
+    .then(function (d) { if (d && d.ok){ lmeCurSet(d.currency); refreshTextRows('btpl'); } })
     .catch(function () {});
 toastr.options = { positionClass:'toast-top-right', timeOut:3500, closeButton:true, preventDuplicates:true, newestOnTop:true };
 
@@ -286,10 +349,9 @@ var _enabled = false;
 function setEnabledUI(on){
     _enabled = !!on;
     var t = document.getElementById('nf-enabled');
-    var l = document.getElementById('nf-enabled-label');
     t.classList.toggle('on', _enabled);
     t.setAttribute('aria-checked', _enabled ? 'true' : 'false');
-    l.textContent = _enabled ? 'On' : 'Off';
+    document.getElementById('evt-off').style.display = _enabled ? 'none' : '';
 }
 function toggleEnabled(){ setEnabledUI(!_enabled); }
 
@@ -309,6 +371,7 @@ function setDcEnabledUI(on){
     var t = document.getElementById('nf-dc-enabled');
     t.classList.toggle('on', _dcEnabled);
     t.setAttribute('aria-checked', _dcEnabled ? 'true' : 'false');
+    document.getElementById('dc-fields').style.display = _dcEnabled ? '' : 'none';
 }
 function toggleDcEnabled(){ setDcEnabledUI(!_dcEnabled); }
 
@@ -330,32 +393,37 @@ var EVT_LIST = [
 ];
 var _evtState = {};   // key -> bool (true = send)
 
+// One line with a switch, for the alerts and for the bot commands. flip() changes the state and returns the new one.
+function switchRow(name, hint, on, flip){
+    var row = document.createElement('div'); row.className = 'hs-row';
+    var l = document.createElement('div'); l.className = 'hs-l';
+    var t = document.createElement('div'); t.className = 'hs-t'; t.textContent = name; l.appendChild(t);
+    if (hint){ var h = document.createElement('div'); h.className = 'field-hint'; h.textContent = hint; l.appendChild(h); }
+    var tog = document.createElement('div');
+    tog.className = 'wlan-toggle' + (on ? ' on' : '');
+    tog.setAttribute('role', 'switch'); tog.tabIndex = 0;
+    tog.setAttribute('aria-label', name);
+    tog.setAttribute('aria-checked', on ? 'true' : 'false');
+    tog.innerHTML = '<div class="wlan-toggle-knob"></div>';
+    tog.onclick = function(){
+        var now = flip();
+        tog.classList.toggle('on', now);
+        tog.setAttribute('aria-checked', now ? 'true' : 'false');
+    };
+    row.appendChild(l); row.appendChild(tog);
+    return row;
+}
+// "New Sale (coin → time)" -> the name, and what is in the brackets as the hint under it
+function nameAndHint(label){ return /^(.*?) \((.*)\)$/.exec(label) || [label, label, '']; }
+
 function buildEvtToggles(){
     var box = document.getElementById('evt-toggles');
     if (!box) return;
     box.innerHTML = '';
     EVT_LIST.forEach(function(ev){
         if (!(ev.key in _evtState)) _evtState[ev.key] = true;
-        var row = document.createElement('div');
-        row.className = 'controls-row mb-2';
-        var lbl = document.createElement('span');
-        lbl.style.cssText = 'font-size:13px;flex:1;';
-        lbl.textContent = ev.label;
-        var tog = document.createElement('div');
-        tog.className = 'wlan-toggle' + (_evtState[ev.key] ? ' on' : '');
-        tog.setAttribute('role', 'switch');
-        tog.setAttribute('aria-checked', _evtState[ev.key] ? 'true' : 'false');
-        var knob = document.createElement('div');
-        knob.className = 'wlan-toggle-knob';
-        tog.appendChild(knob);
-        tog.onclick = (function(k, t){ return function(){
-            _evtState[k] = !_evtState[k];
-            t.classList.toggle('on', _evtState[k]);
-            t.setAttribute('aria-checked', _evtState[k] ? 'true' : 'false');
-        }; })(ev.key, tog);
-        row.appendChild(lbl);
-        row.appendChild(tog);
-        box.appendChild(row);
+        var n = nameAndHint(ev.label);
+        box.appendChild(switchRow(n[1], n[2], _evtState[ev.key], function(){ return (_evtState[ev.key] = !_evtState[ev.key]); }));
     });
 }
 
@@ -372,12 +440,15 @@ function showHotspotParts(on){
     document.getElementById('nohs-note').style.display = on ? 'none' : '';
     var c = document.querySelectorAll('.hs-only');
     for (var i = 0; i < c.length; i++) c[i].style.display = on ? '' : 'none';
+    _hsHere = on;
+    tabFromAddress();
 }
 
 function loadNotify(){
     fetch('/cgi-bin/telegram.cgi?action=notify_get', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
+            if (!d || d.enabled === undefined) throw 0;
             showHotspotParts(d.hotspot !== false);
             setEnabledUI(d.enabled);
             setTgEnabledUI(d.tg_enabled);
@@ -387,6 +458,7 @@ function loadNotify(){
             document.getElementById('nf-dc-webhook').value = d.discord_webhook || '';
             document.getElementById('nf-dedup').value = (d.dedup_window != null) ? d.dedup_window : 30;
             setEvtStateFrom(d.events);
+            markSaved('alerts', buildNotifyBody());
         })
         .catch(function(){ toastr.error('Could not load notification settings'); });
 }
@@ -410,16 +482,18 @@ function buildNotifyBody(){
 }
 
 function saveNotify(){
+    if (notLoaded('alerts', loadNotify)) return Promise.resolve(false);
     var btn = document.getElementById('nf-save');
+    var body = buildNotifyBody();
     btn.disabled = true;
     return fetch('/cgi-bin/telegram.cgi?action=notify_set', {
         method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
-        body: buildNotifyBody()
+        body: body
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Notification settings saved' + botNote(d)); }
+        if (d.ok){ markSaved('alerts', body); toastr.success('Notification settings saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -427,6 +501,7 @@ function saveNotify(){
 }
 
 function testNotify(){
+    if (notLoaded('alerts', loadNotify)) return;
     var btn = document.getElementById('nf-test');
     btn.disabled = true;
     showOverlay('Saving & sending test…');
@@ -458,26 +533,8 @@ function buildCmdToggles(){
     if (!box) return;
     box.innerHTML = '';
     _cmdDefs.forEach(function(c){
-        var row = document.createElement('div');
-        row.className = 'controls-row mb-2';
-        var lbl = document.createElement('span');
-        lbl.style.cssText = 'font-size:13px;flex:1;';
-        lbl.textContent = c.description + '  (/' + c.name + ')' + (_noHotspot && c.needs_hotspot ? ' \u2014 needs the Hotspot module' : '');
-        var tog = document.createElement('div');
-        tog.className = 'wlan-toggle' + (_cmdState[c.name] ? ' on' : '');
-        tog.setAttribute('role', 'switch');
-        tog.setAttribute('aria-checked', _cmdState[c.name] ? 'true' : 'false');
-        var knob = document.createElement('div');
-        knob.className = 'wlan-toggle-knob';
-        tog.appendChild(knob);
-        tog.onclick = (function(name, t){ return function(){
-            _cmdState[name] = !_cmdState[name];
-            t.classList.toggle('on', _cmdState[name]);
-            t.setAttribute('aria-checked', _cmdState[name] ? 'true' : 'false');
-        }; })(c.name, tog);
-        row.appendChild(lbl);
-        row.appendChild(tog);
-        box.appendChild(row);
+        box.appendChild(switchRow('/' + c.name, c.description + (_noHotspot && c.needs_hotspot ? ' \u2014 needs the Hotspot module' : ''),
+            _cmdState[c.name], function(){ return (_cmdState[c.name] = !_cmdState[c.name]); }));
     });
 }
 
@@ -485,6 +542,7 @@ function loadTelegramCmds(){
     fetch('/cgi-bin/telegram.cgi?action=telegram_cmds_get', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
+            if (!d || d.installed === undefined) throw 0;
             var installed = !!d.installed;
             document.getElementById('tgcmd-missing').style.display = installed ? 'none' : '';
             document.getElementById('tgcmd-toggles').style.display = installed ? '' : 'none';
@@ -494,6 +552,7 @@ function loadTelegramCmds(){
             _cmdState = {};
             _cmdDefs.forEach(function(c){ _cmdState[c.name] = !!c.enabled; });
             buildCmdToggles();
+            markSaved('commands', buildCmdBody());
             setBotToggle(!!d.running);
         })
         .catch(function(){ toastr.error('Could not load router-bot commands'); });
@@ -513,14 +572,14 @@ function setBotToggle(running){
         t.classList.toggle('on', running);
         t.setAttribute('aria-checked', running ? 'true' : 'false');
     }
-    if (s) s.textContent = running ? '(bot running)' : '(bot stopped)';
+    if (s){ s.textContent = running ? '● Running' : '○ Stopped'; s.className = running ? 'po-on' : ''; }
 }
 
 function toggleTelegramBot(){
     var t = document.getElementById('tgbot-toggle');
-    if (!t) return;
+    if (!t || t.classList.contains('busy')) return;
     var next = !_botRunning;
-    t.style.pointerEvents = 'none';
+    t.classList.add('busy');
     fetch('/cgi-bin/telegram.cgi?action=telegram_bot_toggle', {
         method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
@@ -536,18 +595,23 @@ function toggleTelegramBot(){
         }
     })
     .catch(function(){ toastr.error('Toggle request failed'); })
-    .finally(function(){ t.style.pointerEvents = ''; });
+    .finally(function(){ t.classList.remove('busy'); });
 }
 
 // The bot reads its settings only at its start: the router restarts it after a save that changed them
 function botNote(d){ return d.bot_restarted ? '. The bot restarts to use the change.' : ''; }
 
-function saveTelegramCmds(){
-    var btn = document.getElementById('tgcmd-save');
-    btn.disabled = true;
-    var body = _cmdDefs.map(function(c){
+function buildCmdBody(){
+    return _cmdDefs.map(function(c){
         return 'cmd_enabled_' + encodeURIComponent(c.name) + '=' + (_cmdState[c.name] ? '1' : '0');
     }).join('&');
+}
+
+function saveTelegramCmds(){
+    if (notLoaded('commands', loadTelegramCmds)) return;
+    var btn = document.getElementById('tgcmd-save');
+    btn.disabled = true;
+    var body = buildCmdBody();
     fetch('/cgi-bin/telegram.cgi?action=telegram_cmds_set', {
         method:'POST',
         headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
@@ -555,11 +619,73 @@ function saveTelegramCmds(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Router-bot commands saved' + botNote(d)); }
+        if (d.ok){ markSaved('commands', body); toastr.success('Router-bot commands saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
     .finally(function(){ btn.disabled = false; });
+}
+
+// ── The lists of texts ──
+// One line per text. A tab has one editor (chips, text, preview): Edit moves it under its line. p: 'tpl' = alerts, 'btpl' = bot.
+function textSet(p){
+    return p === 'tpl' ? { list:TPL_EVENTS, all:tplValues, cur:tplCurKey, pick:onTplSelect, show:null }
+                       : { list:BOT_TPL_EVENTS, all:botTplValues, cur:botTplCurKey, pick:onBotTplSelect, show:renderBotTplPreview };
+}
+function buildTextRows(p){
+    var set = textSet(p), box = document.getElementById(p + '-list'), ed = document.getElementById(p + '-editor');
+    box.parentNode.insertBefore(ed, box.nextSibling);          // out of the list before it is emptied
+    box.innerHTML = '';
+    set.list.forEach(function(ev){
+        var n = set.show ? [0, ev.label, ''] : nameAndHint(ev.label);
+        var row = document.createElement('div'); row.className = 'hs-row tg-row'; row.id = p + '-row-' + ev.key;
+        row.innerHTML = '<div class="hs-l"><div class="hs-t"><span></span> <small class="field-hint tg-new">&#9679; not saved</small></div><div class="field-hint"></div></div>'
+            + '<button type="button" class="btn btn-outline-secondary"></button>';
+        row.querySelector('.hs-t span').textContent = n[1];
+        var hint = row.querySelector('div.field-hint'); hint.textContent = n[2];
+        if (set.show) hint.classList.add('tg-cut'); else if (!n[2]) hint.remove();
+        var b = row.querySelector('button');
+        b.setAttribute('aria-controls', p + '-editor');
+        b.onclick = function(){ openText(p, textSet(p).cur === ev.key ? null : ev.key); };
+        box.appendChild(row);
+    });
+    openText(p, set.cur);
+}
+// key: the text to open, null = close
+function openText(p, key){
+    var ed = document.getElementById(p + '-editor'), row = key && document.getElementById(p + '-row-' + key), y = row && row.getBoundingClientRect().top;
+    textSet(p).pick(key);
+    ed.hidden = !row;
+    if (row) row.parentNode.insertBefore(ed, row.nextSibling);
+    textSet(p).list.forEach(function(ev){
+        var r = document.getElementById(p + '-row-' + ev.key), on = ev.key === key, b = r.querySelector('button');
+        r.classList.toggle('is-open', on);
+        b.textContent = on ? 'Close' : 'Edit';
+        b.setAttribute('aria-expanded', on ? 'true' : 'false');
+        b.setAttribute('aria-label', (on ? 'Close: ' : 'Edit: ') + ev.label);
+        if (on) ed.setAttribute('aria-label', ev.label);
+    });
+    if (!row) return;
+    // An editor closed above must not move the line away; one that opens at the bottom comes into view (64: the Save bar)
+    var top = row.getBoundingClientRect().top, move = top - y, under = ed.getBoundingClientRect().bottom - move + 64 - window.innerHeight;
+    if (under > 0) move += Math.max(0, Math.min(under, y - 60));
+    window.scrollBy({ top:move, behavior:'instant' });
+}
+// An empty text means the default one: the router fills it in
+function useDefaultText(p){
+    var t = document.getElementById(p + '-text');
+    t.value = ''; t.focus();
+    if (p === 'tpl') onTplEdit(); else onBotTplEdit();
+}
+// The replies show how they begin; both lists show what is not saved yet
+function refreshTextRows(p){
+    var set = textSet(p), old = _saved[p === 'tpl' ? 'texts' : 'replies'];
+    old = old === undefined ? null : new URLSearchParams(old);
+    set.list.forEach(function(ev){
+        var r = document.getElementById(p + '-row-' + ev.key), v = set.all[ev.key] || ''; if (!r) return;
+        if (set.show) r.querySelector('div.field-hint').textContent = set.show(v, ev.sample).replace(/\s+/g, ' ').trim() || '(empty \u2014 default will be used)';
+        r.classList.toggle('is-dirty', !!old && old.get(ev.key) !== v.replace(/\r\n|\r|\n/g, '%0A'));
+    });
 }
 
 // ── Message Templates ──
@@ -612,7 +738,7 @@ var UNIVERSAL_SAMPLE = { ramusage:'128 MB', cpuusage:'8%', currency:LME_CUR };
 // the alerts can all use the hotspot's estimate too (in the bot card it is offered under /hotspotstats)
 function alertUniversal(){ return Object.assign({ estmonthlyamt:'6500' }, UNIVERSAL_SAMPLE); }
 var tplValues = {};   // key -> raw template text (literal %0A for line breaks)
-var tplCurKey = TPL_EVENTS[0].key;
+var tplCurKey = null;   // the text that is open
 
 function tplEventByKey(k){ for (var i=0;i<TPL_EVENTS.length;i++) if (TPL_EVENTS[i].key===k) return TPL_EVENTS[i]; }
 
@@ -633,8 +759,7 @@ function populateTplChips(ev){
     names.concat(['↵ line break']).forEach(function(name){
         var b = document.createElement('button');
         b.type = 'button';
-        b.className = 'btn btn-outline-secondary btn-sm me-1 mb-1';
-        b.style.fontSize = '11px';
+        b.className = 'btn btn-outline-secondary';
         var token = (name === '↵ line break') ? '%0A' : ('*' + name + '*');
         b.textContent = (name === '↵ line break') ? name : token;
         b.onclick = function(){ insertAtCursor(document.getElementById('tpl-text'), token); onTplEdit(); };
@@ -649,8 +774,9 @@ function insertAtCursor(el, text){
     el.focus();
 }
 
-function onTplSelect(){
-    tplCurKey = document.getElementById('tpl-select').value;
+function onTplSelect(key){
+    tplCurKey = key;
+    if (!key) return;
     var ev = tplEventByKey(tplCurKey);
     document.getElementById('tpl-text').value = tplValues[tplCurKey] || '';
     populateTplChips(ev);
@@ -658,6 +784,7 @@ function onTplSelect(){
 }
 
 function onTplEdit(){
+    if (!tplCurKey) return;
     tplValues[tplCurKey] = document.getElementById('tpl-text').value;
     updateTplPreview();
 }
@@ -669,33 +796,31 @@ function updateTplPreview(){
 }
 
 function loadTemplates(){
-    var sel = document.getElementById('tpl-select');
-    sel.innerHTML = '';
-    TPL_EVENTS.forEach(function(ev){
-        var o = document.createElement('option');
-        o.value = ev.key; o.textContent = ev.label;
-        sel.appendChild(o);
-    });
     return fetch('/cgi-bin/telegram.cgi?action=notify_templates_get', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            tplValues = (d && d.templates) || {};
-            tplCurKey = TPL_EVENTS[0].key;
-            sel.value = tplCurKey;
-            onTplSelect();
+            if (!d || !d.templates) throw 0;
+            tplValues = d.templates;
+            markSaved('texts', buildTplBody());
+            buildTextRows('tpl');
+            markDirty();
         })
         .catch(function(){ toastr.error('Could not load message templates'); });
 }
 
-function saveTemplates(){
-    // Capture whatever's currently in the textarea before building the body
-    tplValues[tplCurKey] = document.getElementById('tpl-text').value;
-
-    var body = TPL_EVENTS.map(function(ev){
+function buildTplBody(){
+    return TPL_EVENTS.map(function(ev){
         // Convert real newlines (from pressing Enter) into the %0A token
         var v = (tplValues[ev.key] || '').replace(/\r\n|\r|\n/g, '%0A');
         return ev.key + '=' + encodeURIComponent(v);
     }).join('&');
+}
+
+function saveTemplates(){
+    if (notLoaded('texts', loadTemplates)) return;
+    // Capture whatever's currently in the textarea before building the body
+    if (tplCurKey) tplValues[tplCurKey] = document.getElementById('tpl-text').value;
+    var body = buildTplBody();
 
     var btn = document.getElementById('tpl-save');
     btn.disabled = true;
@@ -706,7 +831,7 @@ function saveTemplates(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Templates saved'); }
+        if (d.ok){ markSaved('texts', body); toastr.success('Templates saved'); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -756,7 +881,7 @@ var BOT_TPL_EVENTS = [
     { key:'cmd_unauthorized', label:'Unauthorized user', sample:{} }
 ];
 var botTplValues = {};
-var botTplCurKey = BOT_TPL_EVENTS[0].key;
+var botTplCurKey = null;
 
 function botTplEventByKey(k){ for (var i=0;i<BOT_TPL_EVENTS.length;i++) if (BOT_TPL_EVENTS[i].key===k) return BOT_TPL_EVENTS[i]; }
 
@@ -777,8 +902,7 @@ function populateBotTplChips(ev){
     names.concat(['↵ line break']).forEach(function(name){
         var b = document.createElement('button');
         b.type = 'button';
-        b.className = 'btn btn-outline-secondary btn-sm me-1 mb-1';
-        b.style.fontSize = '11px';
+        b.className = 'btn btn-outline-secondary';
         var token = (name === '↵ line break') ? '%0A' : ('*' + name + '*');
         b.textContent = (name === '↵ line break') ? name : token;
         b.onclick = function(){ insertAtCursor(document.getElementById('btpl-text'), token); onBotTplEdit(); };
@@ -786,8 +910,9 @@ function populateBotTplChips(ev){
     });
 }
 
-function onBotTplSelect(){
-    botTplCurKey = document.getElementById('btpl-select').value;
+function onBotTplSelect(key){
+    botTplCurKey = key;
+    if (!key) return;
     var ev = botTplEventByKey(botTplCurKey);
     document.getElementById('btpl-text').value = botTplValues[botTplCurKey] || '';
     populateBotTplChips(ev);
@@ -795,6 +920,7 @@ function onBotTplSelect(){
 }
 
 function onBotTplEdit(){
+    if (!botTplCurKey) return;
     botTplValues[botTplCurKey] = document.getElementById('btpl-text').value;
     updateBotTplPreview();
 }
@@ -806,31 +932,29 @@ function updateBotTplPreview(){
 }
 
 function loadBotTemplates(){
-    var sel = document.getElementById('btpl-select');
-    sel.innerHTML = '';
-    BOT_TPL_EVENTS.forEach(function(ev){
-        var o = document.createElement('option');
-        o.value = ev.key; o.textContent = ev.label;
-        sel.appendChild(o);
-    });
     return fetch('/cgi-bin/telegram.cgi?action=bot_templates_get', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            botTplValues = (d && d.templates) || {};
-            botTplCurKey = BOT_TPL_EVENTS[0].key;
-            sel.value = botTplCurKey;
-            onBotTplSelect();
+            if (!d || !d.templates) throw 0;
+            botTplValues = d.templates;
+            markSaved('replies', buildBotTplBody());
+            buildTextRows('btpl');
+            markDirty();
         })
         .catch(function(){ toastr.error('Could not load bot command responses'); });
 }
 
-function saveBotTemplates(){
-    botTplValues[botTplCurKey] = document.getElementById('btpl-text').value;
-
-    var body = BOT_TPL_EVENTS.map(function(ev){
+function buildBotTplBody(){
+    return BOT_TPL_EVENTS.map(function(ev){
         var v = (botTplValues[ev.key] || '').replace(/\r\n|\r|\n/g, '%0A');
         return ev.key + '=' + encodeURIComponent(v);
     }).join('&');
+}
+
+function saveBotTemplates(){
+    if (notLoaded('replies', loadBotTemplates)) return;
+    if (botTplCurKey) botTplValues[botTplCurKey] = document.getElementById('btpl-text').value;
+    var body = buildBotTplBody();
 
     var btn = document.getElementById('btpl-save');
     btn.disabled = true;
@@ -841,7 +965,7 @@ function saveBotTemplates(){
     })
     .then(function(r){ return r.json(); })
     .then(function(d){
-        if (d.ok){ toastr.success('Bot command responses saved' + botNote(d)); }
+        if (d.ok){ markSaved('replies', body); toastr.success('Bot command responses saved' + botNote(d)); }
         else { toastr.error('Save failed: '+(d.error||'')); }
     })
     .catch(function(){ toastr.error('Save request failed'); })
@@ -859,6 +983,60 @@ async function resetBotTemplates(){
         })
         .catch(function(){ toastr.error('Reset request failed'); });
 }
+
+// ── Not saved yet ── a dot on the tab: what would be sent now is not what was loaded or saved last
+var _saved = {};
+var BODY = { alerts:buildNotifyBody, texts:buildTplBody, commands:buildCmdBody, replies:buildBotTplBody };
+// What did not load is empty here: saving it would overwrite the router's settings with nothing
+function notLoaded(tab, again){
+    if (_saved[tab] !== undefined) return false;
+    toastr.error('These settings did not load from the router, so nothing was saved. Loading them again.'); again(); return true;
+}
+function markSaved(tab, body){ _saved[tab] = body; markDirty(); }
+function markDirty(){
+    Object.keys(BODY).forEach(function(k){
+        var t = document.getElementById('tab-' + k), d = _saved[k] !== undefined && _saved[k] !== BODY[k]();
+        t.classList.toggle('is-dirty', d);
+        t.title = d ? 'Unsaved changes' : '';
+    });
+    refreshTextRows('tpl'); refreshTextRows('btpl');
+}
+document.addEventListener('input', markDirty);
+document.addEventListener('click', markDirty);
+
+// ── Tabs ── the address keeps the open one (#texts, #commands, #replies)
+var _hsHere = true;     // without the Hotspot module there are no alert texts
+function showTab(name){
+    Object.keys(BODY).forEach(function(k){
+        var on = k === name, tab = document.getElementById('tab-' + k);
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+        document.getElementById('panel-' + k).hidden = !on;
+    });
+}
+function pickTab(name){
+    showTab(name);
+    try { history.replaceState(null, '', name === 'alerts' ? location.pathname + location.search : '#' + name); } catch (e) {}
+}
+function tabFromAddress(){
+    var k = location.hash.slice(1);
+    showTab(BODY.hasOwnProperty(k) && (k !== 'texts' || _hsHere) ? k : 'alerts');
+}
+document.getElementById('po-tabs').addEventListener('click', function(e){
+    var b = e.target.closest('.po-tab'); if (b) pickTab(b.getAttribute('data-tab'));
+});
+document.getElementById('po-tabs').addEventListener('keydown', function(e){
+    var to = { ArrowLeft:-1, ArrowRight:1, Home:'first', End:'last' }[e.key]; if (!to) return;
+    var all = [].filter.call(this.querySelectorAll('.po-tab'), function(t){ return t.style.display !== 'none'; }), i = all.indexOf(document.activeElement);
+    i = to === 'first' ? 0 : to === 'last' ? all.length - 1 : (i + to + all.length) % all.length;
+    e.preventDefault(); pickTab(all[i].getAttribute('data-tab')); all[i].focus();
+});
+window.addEventListener('hashchange', tabFromAddress);
+// The switches are not buttons: Space and Enter have to be passed on
+document.addEventListener('keydown', function(e){
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.classList && e.target.classList.contains('wlan-toggle')){ e.preventDefault(); e.target.click(); }
+});
+tabFromAddress();
 
 // ── Init ──
 window.addEventListener('DOMContentLoaded', function(){
