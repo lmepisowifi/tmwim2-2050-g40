@@ -143,6 +143,11 @@
 - **The start file is replaced in one step**, so a power cut while you save a WAN, LAN speed or reboot time cannot leave half of it.
 - **No internet no longer stops the hotspot's main loop.** Once a minute it checked name lookup and waited for the answer: 20 seconds without internet, up to 4 minutes with the vendor's own busybox. For that time customers whose time was over stayed online, and a firewall that the vendor had reset was not repaired. The hotspot also starts sooner when the internet is down. The check runs in the background now.
 - **Hotspot > Controls has a new card, *Router Access*:** one switch each to block **Telnet**, **SSH** and **FTP** (with TFTP) of this router for everyone on the hotspot. All three are on by default and work at once. They no longer depend on *LAN Isolation*. SNMP is always closed for customers. The portal and this page stay open, and your home network is not affected.
+- **Forgot password? on the login page.** The router blinks a code of 5 numbers with its two WiFi lights. Type it in and set a new admin password. Nothing else changes: no factory reset, customers stay online.
+  - Someone has to stand in front of the router: the code is never sent over the network.
+  - It works only from the home network. Hotspot customers do not see the link, and the router refuses them.
+  - 3 tries for a code, 5 codes an hour, 9 wrong codes a day. You get a Telegram or Discord alert when somebody asks for a code and when the password was changed.
+  - Switch it off in *System > Accounts*.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

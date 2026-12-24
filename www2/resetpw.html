@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forgot password</title>
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .pr p, .pr li { font-size: 13.5px; line-height: 1.45; color: var(--text-secondary); }
+        .pr p { margin-bottom: 12px; }
+        .pr ol { padding-left: 20px; margin-bottom: 14px; }
+        .pr li { margin-bottom: 5px; }
+        .pr b { color: var(--text-primary); }
+        .pr label { font-size: 12px; margin-bottom: 3px; }
+        .pr #code { height: 48px; font-size: 24px; font-weight: 700; text-align: center; letter-spacing: 12px; padding-left: 24px; }
+        .pr .foot { text-align: center; margin-top: 14px; font-size: 13px; }
+        .pr .form-check input { height: 1em; padding: 0; margin-bottom: 0; }
+        .pr .form-check { font-size: 13px; margin-bottom: 10px; }
+        /* an example of what the lights do: long, then 2, then 3 */
+        .demo { display: flex; align-items: center; justify-content: center; gap: 5px; margin: 0 0 12px; }
+        .demo i { height: 9px; width: 9px; border-radius: 5px; background: #39d353; }
+        .demo i.l { width: 46px; }
+        .demo s { width: 16px; }
+        .demo-t { display: flex; justify-content: center; font-size: 11.5px; color: var(--text-secondary); text-align: center; margin: -6px 0 12px; }
+    </style>
+</head>
+<body>
+<div class="login-theme-slot" id="lme-theme-slot"></div>
+<div class="login-wrap">
+    <div class="d-flex flex-column align-items-center">
+        <img src="/img/logo.png?v=1.0.0" alt="Logo" class="login-logo">
+        <div class="login-box pr">
+            <div class="login-title">Forgot password</div>
+            <div class="alert alert-danger py-2 d-none" id="err" role="alert" style="font-size:13px;"></div>
+
+            <div id="s-wait"><p>Loading…</p></div>
+
+            <div id="s-start" class="d-none">
+                <p>You need to be <b>at the router</b>. It shows a code with its lights. Only your admin password changes: settings, customers and coins stay as they are.</p>
+                <button class="btn btn-primary w-100" id="b-start" onclick="start()">Show the code</button>
+            </div>
+
+            <form id="s-code" class="d-none" onsubmit="check(); return false;">
+                <p>Look at <b id="which">the two WiFi lights (5G and 2.4G)</b>. They blink together:</p>
+                <div class="demo" aria-hidden="true"><i class="l"></i><s></s><i></i><i></i><s></s><i></i><i></i><i></i></div>
+                <div class="demo-t">long = start, then 2, then 3, and so on</div>
+                <ol>
+                    <li>Wait for the <b>long light</b>. The code starts after it.</li>
+                    <li>Count the short blinks up to each pause. That is one number, from 1 to 5.</li>
+                    <li>There are <b>5 numbers</b>. Then it starts again.</li>
+                </ol>
+                <input type="text" class="form-control" id="code" inputmode="numeric" autocomplete="off" maxlength="5" aria-label="Code, 5 numbers">
+                <button class="btn btn-primary w-100" id="b-check" type="submit">Continue</button>
+                <div class="foot" id="left"></div>
+            </form>
+
+            <form id="s-new" class="d-none" onsubmit="save(); return false;">
+                <p>The code is right. Your username is <b id="user"></b>.</p>
+                <input type="text" id="u-hidden" autocomplete="username" class="d-none" tabindex="-1" aria-hidden="true">
+                <label for="p1">New password</label>
+                <input type="password" class="form-control" id="p1" maxlength="29" autocomplete="new-password">
+                <label for="p2">Repeat new password</label>
+                <input type="password" class="form-control" id="p2" maxlength="29" autocomplete="new-password">
+                <div class="form-check"><input class="form-check-input" type="checkbox" id="show" onchange="p1.type = p2.type = this.checked ? 'text' : 'password'"><label class="form-check-label" for="show">Show password</label></div>
+                <button class="btn btn-primary w-100" id="b-save" type="submit">Save password</button>
+            </form>
+
+            <div id="s-done" class="d-none">
+                <p><b>The new password is saved.</b> Every browser has to log in again. Telnet and SSH take it after the next restart.</p>
+                <a class="btn btn-primary w-100" href="/login.html">Log in</a>
+            </div>
+            <div class="foot" id="back"><a href="/login.html" onclick="cancel()">Back to login</a></div>
+        </div>
+    </div>
+</div>
+<script>
+(function () { var s = document.getElementById('lme-theme-slot'); if (s && window.lmeTheme) s.appendChild(window.lmeTheme.createButton()); })();
+var $ = function (i) { return document.getElementById(i); }, token = '', end = 0, timer, p1 = $('p1'), p2 = $('p2');
+function show(s) { ['wait', 'start', 'code', 'new', 'done'].forEach(function (n) { $('s-' + n).classList.toggle('d-none', n !== s); }); $('back').classList.toggle('d-none', s === 'done'); }
+function err(m) { $('err').textContent = m || ''; $('err').classList.toggle('d-none', !m); }
+function busy(b) { ['b-start', 'b-check', 'b-save'].forEach(function (i) { $(i).disabled = b; }); }
+// JSON as the type: another website cannot send that to the router
+function post(a, o, cb) {
+    busy(true); err('');
+    var b = Object.keys(o || {}).map(function (k) { return k + '=' + encodeURIComponent(o[k]); }).join('&');
+    fetch('/cgi-bin/pwreset.cgi?action=' + a, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { busy(false); cb(d); }, function () { busy(false); err('No answer from the router. Try again.'); });
+}
+function clock(secs) {
+    end = Date.now() + secs * 1000; clearInterval(timer);
+    var f = function () {
+        var s = Math.max(0, Math.round((end - Date.now()) / 1000));
+        $('left').textContent = 'The code is valid for ' + Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2);
+        if (!s) again('The time is over. Ask for a new code.');
+    };
+    timer = setInterval(f, 1000); f();
+}
+function again(m) { clearInterval(timer); token = ''; show('start'); err(m); $('b-start').textContent = 'Show a new code'; }
+function start() {
+    post('start', {}, function (d) {
+        if (!d.ok) return err(d.error);
+        token = d.token; $('code').value = ''; show('code'); clock(d.secs); $('code').focus({ preventScroll: true });
+    });
+}
+function check() {
+    var c = $('code').value.replace(/\s/g, '');
+    if (!/^[1-5]{5}$/.test(c)) return err('The code has 5 numbers from 1 to 5.');
+    post('check', { token: token, code: c }, function (d) {
+        if (d.ok) { clearInterval(timer); $('user').textContent = $('u-hidden').value = d.user; show('new'); p1.focus(); timer = setTimeout(function () { again('The time is over. Ask for a new code.'); }, d.secs * 1000); return; }
+        if (d.error === 'wrong') { $('code').value = ''; $('code').focus(); return err('That is not the code. You have ' + d.tries + (d.tries === 1 ? ' try' : ' tries') + ' left. Count one more round.'); }
+        if (d.error === 'closed') return again('3 wrong codes. Ask for a new one.');
+        if (d.error === 'expired') return again('This code is no longer valid. Ask for a new one.');
+        err(d.error);
+    });
+}
+function save() {
+    if (p1.value.length < 4 || new Blob([p1.value]).size > 29) return err('The password must have 4 to 29 characters.');
+    if (/\s/.test(p1.value)) return err('Spaces are not allowed in the password.');
+    if (p1.value !== p2.value) return err('The passwords do not match.');
+    post('set', { token: token, password: p1.value }, function (d) {
+        if (d.ok) { clearTimeout(timer); token = ''; return show('done'); }
+        if (d.error === 'expired') return again('The time is over. Ask for a new code.');
+        err(d.error);
+    });
+}
+// leaving the page: the lights go back to normal
+function cancel() { if (token) fetch('/cgi-bin/pwreset.cgi?action=cancel', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: 'token=' + token }); token = ''; }
+window.addEventListener('pagehide', cancel);
+fetch('/cgi-bin/pwreset.cgi?action=info', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (d.power) $('which').textContent = 'the WiFi lights and the power light';
+    if (d.usable) return show('start');
+    show('none'); err('This is not possible from here. Connect to your home network (not the hotspot), and check that the reset was not switched off in System > Accounts.');
+}, function () { show('none'); err('No answer from the router. Reload the page.'); });
+</script>
+</body>
+</html>

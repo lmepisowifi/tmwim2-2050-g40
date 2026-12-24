@@ -54,6 +54,7 @@
                 </div>
                 
                 <button class="btn btn-primary w-100 py-2 mt-2" type="submit" id="login-btn">Log In</button>
+                <div class="text-center mt-3 d-none" id="forgot" style="font-size:13px;"><a href="/resetpw.html">Forgot password?</a></div>
             </form>
         </div>
     </div>
@@ -161,6 +162,12 @@
             .catch(function () {
                 overlay.classList.remove('visible');
             });
+
+        // Only where it works: from the home network, with a light that can show the code, and not switched off
+        fetch('/cgi-bin/pwreset.cgi?action=info', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (d) { if (d.usable) document.getElementById('forgot').classList.remove('d-none'); })
+            .catch(function () {});
 
         // Show overlay on form submit. The server is the sole authority on
         // lockout (auth.cgi checks it before looking at credentials at
