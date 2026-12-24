@@ -90,6 +90,12 @@ jobs:
           # built or uploaded, and devices' do_auto_update() sees no version change so
           # nothing is re-downloaded.
           #
+          # A release goes to the Dev channel only (channels/dev/). The routers of the customers follow manifest.txt and modules.txt,
+          # which .github/promote.sh writes when that version is given to Stable, with these same files.
+          # "Currently published" is therefore what Dev has.
+          CH=channels/dev; mkdir -p "$CH"
+          REG="$CH/modules.txt"; [ -f "$REG" ] || REG=modules.txt
+          #
           # Module file sets: single source of truth, used for BOTH the change check
           # and the tarball.
           #   Hotspot MODULE bundle: exactly the files the Modules page installs
@@ -178,9 +184,9 @@ jobs:
           resolve_module() {
             local id="$1" p="$2"; shift 2
             local ver url sha size why="" assets x spec=()
-            ver=$(reg_field modules.txt "$id" version)
-            url=$(reg_field modules.txt "$id" url)
-            sha=$(reg_field modules.txt "$id" sha256)
+            ver=$(reg_field "$REG" "$id" version)
+            url=$(reg_field "$REG" "$id" url)
+            sha=$(reg_field "$REG" "$id" sha256)
             if [ -z "$ver" ] || [ -z "$url" ] || [ -z "$sha" ]; then
               why="no previous registry entry"
             elif ! git rev-parse -q --verify "refs/tags/v$ver^{commit}" >/dev/null; then
@@ -204,7 +210,7 @@ jobs:
               # size= (bytes) drives the download progress bar on the Modules page. Keep the
               # one already published; registries written before this field existed get it
               # from the release asset once. 0 = unknown (the page shows an indeterminate bar).
-              size=$(reg_field modules.txt "$id" size)
+              size=$(reg_field "$REG" "$id" size)
               if [ -z "$size" ]; then
                 size=$(gh release view "v$ver" --json assets \
                          --jq ".assets[] | select(.name==\"${url##*/}\") | .size" 2>/dev/null || true)
@@ -228,10 +234,7 @@ jobs:
 
           ASSETS=("$TAR" "$DEFTAR")
           DEF_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-default.tar.gz"
-          # jsDelivr mirror (fixed name, overwritten each release; the purge step
-          # below refreshes it). Callers verify default_sha256 and fall back to
-          # default_url on a mismatch, i.e. if the CDN still holds the old file.
-          DEF_MIRROR_URL="https://cdn.jsdelivr.net/gh/$REPO@main/$DEFTAR"
+          # Its mirror in dist/ has a fixed name and is for new installs: promote.sh puts it there, for Stable.
           if [ "$HS_CHANGED" = 1 ]; then
             HS_VER="$VER"
             MODTAR="dist/lmepisowifi-hotspot-$VER.tar.gz"
@@ -252,12 +255,12 @@ jobs:
           # --- Step 1: publish the release + tarball(s) FIRST ---
           # manifest.txt is not committed yet, so no device can see an sha256
           # that references a tarball that is not uploaded yet.
-          NOTES=$(printf 'Release %s\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
+          NOTES=$(printf 'Release %s\n\nA Dev version until it is given to Stable (./release.sh promote stable).\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
             "$VER" \
             "$HS_VER" "$([ "$HS_CHANGED" = 1 ] || echo ' (unchanged)')" \
             "$TS_VER" "$([ "$TS_CHANGED" = 1 ] || echo ' (unchanged)')")
           # (a second run of a release that failed later finds it there)
-          gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES" || gh release upload "v$VER" "${ASSETS[@]}" --clobber
+          gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES" --prerelease || gh release upload "v$VER" "${ASSETS[@]}" --clobber
 
           # --- Step 2: re-download from the actual release URL and hash THAT ---
           # Hashing what GitHub actually serves (not the local file) guarantees
@@ -283,7 +286,7 @@ jobs:
           [ "$HS_CHANGED" = 1 ] && HS_SHA=$(verify_served "hotspot module" "$HS_URL" "$MODTAR")
           [ "$TS_CHANGED" = 1 ] && TS_SHA=$(verify_served "tailscale module" "$TS_URL" "$MODTAR_TS")
 
-          # --- Step 3: commit manifest.txt (base) + modules.txt (modules) ---
+          # --- Step 3: commit manifest.txt (base) + modules.txt (modules) of the Dev channel ---
           {
             echo "version=$VER"
             echo "url=$ASSET_URL"
@@ -293,9 +296,8 @@ jobs:
             echo "nodemcu_version=$FW"
             echo "nodemcu_md5=$MD5"
             echo "default_url=$DEF_URL"
-            echo "default_url_mirror=$DEF_MIRROR_URL"
             echo "default_sha256=$DEF_SHA"
-          } > manifest.txt
+          } > "$CH/manifest.txt"
           {
             echo "# modules.txt — installable www2 modules (written by release CI)"
             echo "# A module's version only advances when its files changed."
@@ -314,13 +316,14 @@ jobs:
             echo "sha256=$TS_SHA"
             echo "size=${TS_SIZE:-0}"
             echo "description=Tailscale VPN (kernel TUN when available, otherwise userspace mode) — advertise subnet routes and Tailscale SSH; configure on the www2 Tailscale page."
-          } > modules.txt
+          } > "$CH/modules.txt"
+          cp CHANGELOG.md "$CH/CHANGELOG.md"
           git config user.name  github-actions
           git config user.email github-actions@github.com
           # sounds.txt (portal sound library manifest) is regenerated from sounds/ so its
           # sha256 values can never be stale on main; unchanged -> nothing to commit.
           sh sounds_manifest.sh
-          git add -f manifest.txt modules.txt sounds.txt hotspot/firmware/coin_nodemcu.bin "$TAR" "$DEFTAR"
+          git add -f "$CH/manifest.txt" "$CH/modules.txt" "$CH/CHANGELOG.md" sounds.txt hotspot/firmware/coin_nodemcu.bin "$TAR"
           git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER)" || echo "nothing to commit"
           # A commit that arrived on main while this ran: the push was refused, the release existed, and no router heard of it.
           for n in 1 2 3 4 5; do
@@ -337,13 +340,11 @@ jobs:
           VER="${GITHUB_REF_NAME#v}"
           echo "Purging CHANGELOG.md..."
           curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/CHANGELOG.md"
-          echo -e "\nPurging manifest.txt..."
-          curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/manifest.txt"
-          echo -e "\nPurging modules.txt..."
-          curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/modules.txt"
+          for f in manifest.txt modules.txt CHANGELOG.md; do
+            echo -e "\nPurging channels/dev/$f..."
+            curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/channels/dev/$f"
+          done
           echo -e "\nPurging sounds.txt..."
           curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/sounds.txt"
           echo -e "\nPurging dist/ bundle mirror..."
           curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/dist/lmepisowifi-${VER}.tar.gz"
-          echo -e "\nPurging dist/ default bundle mirror..."
-          curl -sL "https://purge.jsdelivr.net/gh/${REPO}@main/dist/lmepisowifi-default.tar.gz"

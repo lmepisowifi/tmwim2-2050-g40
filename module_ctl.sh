@@ -57,6 +57,7 @@ MODULES="hotspot tailscale"
 OTA_REPO="lmepisowifi/tmwim2-2050-g40"
 OTA_BRANCH="main"
 OTA_MANIFEST_URL=""
+OTA_CHANNEL="stable"           # release channel, see ota.sh
 OTA_CACERT="$ROOT/cacert.pem"  # operator-supplied bundle (optional override)
 OTA_INSECURE_TLS="0"           # ota.env: 1 = skip HTTPS certificate verification (NOT recommended)
 MOD_AUTO_UPDATE="1"            # default on; ota.env may set "0" to disable
@@ -103,11 +104,14 @@ migrate_installed() { case "$1" in hotspot) files_present hotspot ;; *) return 1
 
 # ── Registry (modules.txt) ──────────────────────────────────────────────────
 modules_url() {
-    if [ -n "$OTA_MANIFEST_URL" ]; then
-        echo "$OTA_MANIFEST_URL" | $BB sed 's#/manifest\.txt#/modules.txt#'
-    else
-        echo "https://cdn.jsdelivr.net/gh/${OTA_REPO}@${OTA_BRANCH}/modules.txt"
-    fi
+    local b="https://cdn.jsdelivr.net/gh/${OTA_REPO}@${OTA_BRANCH}"
+    [ -z "$OTA_MANIFEST_URL" ] || b=${OTA_MANIFEST_URL%/manifest.txt}
+    case "$OTA_CHANNEL" in dev|lts) b="$b/channels/$OTA_CHANNEL" ;; esac      # everything else is stable
+    echo "$b/modules.txt"
+}
+# mod_newer A B: is version A higher than B? No version, or "unknown", is the lowest
+mod_newer() {
+    $BB awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, "."); for (i = 1; i <= n || i <= m; i++) if (x[i] + 0 != y[i] + 0) exit !(x[i] + 0 > y[i] + 0); exit 1 }'
 }
 cdnify() {
     case "$1" in
@@ -700,6 +704,8 @@ emit_status() { # emit_status <id> [regfile]
     if [ -n "$_reg" ] && [ -f "$_reg" ]; then
         _av=$(reg_field "$_reg" "$_id" version); _desc=$(reg_field "$_reg" "$_id" description)
         _sz=$(reg_field "$_reg" "$_id" size | $BB tr -cd '0-9')
+        # a channel with a lower version has no update for this router
+        if [ "$_inst" = true ] && [ -n "$_av" ] && mod_newer "$_iv" "$_av"; then _av=$_iv; fi
     fi
     # "size" = download size in bytes from the registry (0 when unknown / offline)
     printf '{"id":"%s","name":"%s","installed":%s,"version":"%s","available":"%s","description":"%s","size":%s}' \
@@ -737,7 +743,8 @@ do_status() {
 
 # ── Module auto-update ──────────────────────────────────────────────────────
 # Called by ota.sh do_cron() on every 6-hour tick.  Fetches the registry once
-# and installs any module whose registry version differs from the installed one.
+# and installs any module whose registry version is higher than the installed one. Not "another one": after a change to a channel with a
+# lower version the web interface stays as it is, and an older hotspot does not belong under it.
 # Controlled by MOD_AUTO_UPDATE in ota.env (default "1" = enabled; "0" = off).
 # True while coin work is in flight. A hotspot module upgrade takes the portal
 # away for some seconds; the coin session itself survives that (coin_state_tidy
@@ -760,7 +767,9 @@ do_auto_update() {
         _iv=$(version_of "$_id")
         _av=$(reg_field "$DL/modules_au.txt" "$_id" version)
         [ -z "$_av" ] && continue
-        if [ "$_av" != "$_iv" ] && [ "$_id" = hotspot ] && coin_busy; then
+        if [ "$_av" != "$_iv" ] && ! mod_newer "$_av" "$_iv"; then
+            log "auto_update: $_id $_iv is newer than the $_av of this channel — left alone"
+        elif [ "$_av" != "$_iv" ] && [ "$_id" = hotspot ] && coin_busy; then
             log "auto_update: hotspot $_iv -> $_av deferred — coin session in flight (retry next tick)"
         elif [ "$_av" != "$_iv" ]; then
             log "auto_update: updating $_id from ${_iv:-<unknown>} to $_av"

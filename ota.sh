@@ -31,6 +31,7 @@
 #   ota.sh rollback        # restore the previous version kept from the last apply
 #   ota.sh cron            # scheduled check; notify, and apply if OTA_AUTO=1
 #   ota.sh status          # print the current status token
+#   ota.sh get_channel | set_channel stable|dev|lts   # which releases this router follows (OTA_CHANNEL)
 #   ota.sh get_insecure_tls | set_insecure_tls 0|1   # HTTPS cert check off/on (OTA_INSECURE_TLS)
 #
 # Only uses tools present on the device: wget(GNU), sha256sum, tar, gzip,
@@ -121,6 +122,7 @@ OTA_AUTO="0"
 OTA_CACERT="$ROOT/cacert.pem"      # operator-supplied bundle (optional override)
 OTA_INSECURE_TLS="0"               # 1 = skip HTTPS certificate verification (escape hatch, NOT recommended)
 OTA_NOTIFY="1"
+OTA_CHANNEL="stable"               # stable, dev (every release at once) or lts (changes rarely)
 OTA_NODEMCU="1"                    # 1 = also push firmware to the coin-slot NodeMCU
 # Shipped defaults (defaults.ota.env), then device-local overrides (ota.env).
 [ -f "$ROOT/defaults.ota.env" ] && . "$ROOT/defaults.ota.env"
@@ -188,6 +190,13 @@ if [ "$OTA_REPO" = "$OLD_REPO" ] && [ -f "$ENV_FILE" ]; then
     . "$ENV_FILE"
     log "migrated ota.env: OTA_REPO $OLD_REPO -> $NEW_REPO"
 fi
+
+# ---- release channel --------------------------------------------------------
+# Stable is the manifest that every router always knew (OTA_MANIFEST_URL), the others are beside it in channels/<name>/. Anything else than the
+# two names, a missing or damaged setting included, is stable. sound_ctl.sh keeps using OTA_MANIFEST_URL: the sounds have no channels.
+case "$OTA_CHANNEL" in dev|lts) ;; *) OTA_CHANNEL=stable ;; esac
+CH_BASE="${OTA_MANIFEST_URL%/manifest.txt}/channels"
+if [ "$OTA_CHANNEL" != stable ] && [ -n "$OTA_MANIFEST_URL" ]; then OTA_MANIFEST_URL="$CH_BASE/$OTA_CHANNEL/manifest.txt"; fi
 
 # JSON string escaper (backslash + double-quote only — enough for our fields).
 json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
@@ -484,8 +493,10 @@ do_check() {
         return 0
     fi
     if ver_gt "$_lat" "$_cur"; then _upd=true; else _upd=false; fi
-    printf '{"current":"%s","latest":"%s","update_available":%s,"notes":"%s"}\n' \
-        "$(json_esc "$_cur")" "$(json_esc "$_lat")" "$_upd" "$(json_esc "$_notes")"
+    # ahead: after a change to a channel with a lower version. Nothing goes back by itself, the router waits until the channel is there
+    if ver_gt "$_cur" "$_lat"; then _ahead=true; else _ahead=false; fi
+    printf '{"current":"%s","latest":"%s","update_available":%s,"ahead":%s,"channel":"%s","notes":"%s"}\n' \
+        "$(json_esc "$_cur")" "$(json_esc "$_lat")" "$_upd" "$_ahead" "$OTA_CHANNEL" "$(json_esc "$_notes")"
     return 0
 }
 
@@ -1532,6 +1543,17 @@ do_set_auto() {
 # against the CA bundle. The same key is honoured by module_ctl.sh and
 # www2/sh/notify.sh, so this one switch covers updates, module installs and
 # Telegram/Discord alerts. Driven from TMWI > Software Update.
+do_set_channel() {
+    case "$1" in stable|dev|lts) ;; *) echo "unknown channel"; return 1 ;; esac
+    # Written beside ota.env and moved, so that a power cut leaves the old or the new file. Without this line (an ota.sh from before) it is stable
+    _tmp=$(mktemp "$ENV_FILE.XXXXXX") || return 1
+    { [ ! -f "$ENV_FILE" ] || sed '/^OTA_CHANNEL=/d' "$ENV_FILE"; } > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    printf '\nOTA_CHANNEL="%s"\n' "$1" >> "$_tmp" && $BB sed -i '/./,$!d' "$_tmp" && grep -q "^OTA_CHANNEL=\"$1\"" "$_tmp" \
+        && mv "$_tmp" "$ENV_FILE" || { rm -f "$_tmp"; return 1; }
+    sync
+    log "release channel: $1 (was $OTA_CHANNEL)"
+    echo "$1"
+}
 do_get_insecure_tls() { [ "$OTA_INSECURE_TLS" = "1" ] && echo 1 || echo 0; }
 
 do_set_insecure_tls() {
@@ -1562,7 +1584,9 @@ do_set_insecure_tls() {
 do_changelog() {
     [ -n "$OTA_CHANGELOG_URL" ] || { echo "No changelog configured."; return 0; }
     mkdir -p "$DL"
-    if fetch "$OTA_CHANGELOG_URL" "$DL/CHANGELOG.md" && [ -s "$DL/CHANGELOG.md" ]; then
+    # The list of this channel, or the general one, which also has what is only in Dev so far
+    if { fetch "$CH_BASE/$OTA_CHANNEL/CHANGELOG.md" "$DL/CHANGELOG.md" && grep -q '^# ' "$DL/CHANGELOG.md"; } \
+        || { fetch "$OTA_CHANGELOG_URL" "$DL/CHANGELOG.md" && [ -s "$DL/CHANGELOG.md" ]; }; then
         cat "$DL/CHANGELOG.md"
     else
         echo "Could not fetch changelog."
@@ -1681,6 +1705,13 @@ sync_nodemcu() {
         return 0
     fi
 
+    # The unit gets the file that is on this router. After a change to a channel with a lower version that is not the one the manifest means:
+    # the unit would refuse it every time.
+    if [ -f "$ROOT/hotspot/firmware/coin_nodemcu.bin" ] && [ "$(md5sum < "$ROOT/hotspot/firmware/coin_nodemcu.bin" | awk '{print $1}')" != "$_nmd5" ]; then
+        log "nodemcu: the firmware on this router is not the $_nver of the manifest — nothing to push"
+        return 0
+    fi
+
     # Coin-slot connection details + PSK live in globals.env (user settings).
     NODEMCU_IP=""; NODEMCU_PORT="8080"; COIN_PSK=""; NODEMCU_1_ENABLED="1"
     NODEMCU_EXTRA_FILE="${NODEMCU_EXTRA_FILE:-/lmepisowifi/hotspot_data/nodemcus_extra.txt}"
@@ -1732,10 +1763,12 @@ case "$1" in
     changelog) do_changelog ;;
     get_auto) do_get_auto ;;
     set_auto) do_set_auto "$2" ;;
+    get_channel) echo "$OTA_CHANNEL" ;;
+    set_channel) do_set_channel "$2" ;;
     get_insecure_tls) do_get_insecure_tls ;;
     set_insecure_tls) do_set_insecure_tls "$2" ;;
     nodemcu)  mkdir -p "$DL"; fetch "$OTA_MANIFEST_URL" "$DL/manifest.txt" && sync_nodemcu ;;
     status)   cat "$STATUS_FILE" 2>/dev/null || echo "idle" ;;
     log)      cat "$LOG" 2>/dev/null ;;
-    *) echo "usage: $0 {check|apply [version]|rollback|cron|changelog|get_auto|set_auto 0|1|get_insecure_tls|set_insecure_tls 0|1|nodemcu|status|log}" ; exit 2 ;;
+    *) echo "usage: $0 {check|apply [version]|rollback|cron|changelog|get_auto|set_auto 0|1|get_channel|set_channel stable|dev|lts|get_insecure_tls|set_insecure_tls 0|1|nodemcu|status|log}" ; exit 2 ;;
 esac

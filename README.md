@@ -49,6 +49,26 @@ relicense them. The kernel modules were built for the vendor's GPLv2 kernel
 source release (see "GPLv2 dump status" below); the written source offer is
 in `sch/LICENSE` and `iptables/LICENSE`.
 
+## Releases and channels
+
+| Channel | File the routers read | What is in it |
+|---|---|---|
+| Dev | `channels/dev/manifest.txt` | every release, as soon as it is built |
+| Stable | `manifest.txt` | a Dev version that proved itself; also every router without a channel setting, and new installs |
+| Long-term (`lts`) | `channels/lts/manifest.txt` | goes along with Stable until a version is given to it, then changes only by hand |
+
+```
+./release.sh "what is new"            build a version, for Dev
+./release.sh promote stable [1.6.12]  give it to everybody
+./release.sh promote lts [1.6.12]     give a Stable version to Long-term
+./release.sh channels                 what each channel has
+```
+
+Promoting builds nothing: the channel gets the files that Dev had, and their checksums are compared first
+(`.github/promote.sh`). Routers never go back to a lower version by themselves. To stop a bad version from
+spreading, promote an older one on GitHub (Actions > promote, with "force") and release a fixed one.
+The channel of a router is set in TMWI > Software Update.
+
 ## Forking, redistribution, and attribution
 
 Every first-party source file (everything not listed above) carries an

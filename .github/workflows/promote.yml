@@ -1,0 +1,60 @@
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+name: promote
+# Gives a version that is already built to another channel (what that means: .github/promote.sh). Two ways to start it:
+#   ./release.sh promote stable [version]      or   ./release.sh promote lts [version]      (they push the tag stable-1.6.12 or lts-1.6.12)
+#   GitHub > Actions > promote > Run workflow
+# It shares its place in the queue with release.yml: both write to main.
+on:
+  push:
+    tags: ["stable-*", "lts-*"]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Channel"
+        type: choice
+        options: [stable, lts]
+        default: stable
+      version:
+        description: "Version, for example 1.6.12. Empty: the newest Dev version (for lts: the Stable one)"
+        required: false
+        type: string
+      force:
+        description: "Also when the channel has a higher version already (stops a bad one, routers that have it keep it)"
+        type: boolean
+        default: false
+permissions:
+  contents: write   # commit the channel's files, change the release
+concurrency: release
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0   # the files of older versions come from the history
+      - name: Give the version to the channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            export CHANNEL="${GITHUB_REF_NAME%%-*}" VERSION="${GITHUB_REF_NAME#*-}" FORCE=0
+          else
+            export CHANNEL="$IN_CHANNEL" VERSION="$IN_VERSION" FORCE=0
+            if [ "$IN_FORCE" = true ]; then FORCE=1; fi
+          fi
+          bash .github/promote.sh

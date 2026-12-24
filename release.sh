@@ -14,7 +14,43 @@
 # release.sh — lmepisowifi release helper
 # Usage: ./release.sh "your commit message"
 #        ./release.sh "your commit message" 1.0.5   (force a specific version)
+#   That makes a DEV version: only routers set to the Dev channel get it. When it has proved itself on your own units:
+#        ./release.sh promote stable [1.0.5]        all routers get it (without a version: the newest Dev one)
+#        ./release.sh promote lts [1.0.5]           long-term (without a version: the Stable one)
+#        ./release.sh channels                      what each channel has now
 set -e
+
+# ── Channels ──────────────────────────────────────────────────
+ch_ver() { git show "origin/main:$1" 2>/dev/null | sed -n 's/^version=//p' | head -n 1; }
+channels() {
+    git fetch -q origin main
+    DEV=$(ch_ver channels/dev/manifest.txt); STABLE=$(ch_ver manifest.txt); LTS=$(ch_ver channels/lts/manifest.txt)
+    echo "  Dev       : ${DEV:-nothing yet}"
+    echo "  Stable    : ${STABLE:-nothing yet}"
+    if git show origin/main:channels/lts/manifest.txt 2>/dev/null | grep -q '^follows=stable'; then echo "  Long-term : ${LTS:-nothing yet} (goes along with Stable until you promote one)"
+    else echo "  Long-term : ${LTS:-nothing yet}"; fi
+}
+if [ "$1" = channels ] && [ $# = 1 ]; then channels; exit 0; fi
+if [ "$1" = promote ]; then
+    channels
+    case "$2" in
+        stable) V=${3:-$DEV}; NOW=$STABLE; WHO="ALL routers that are not set to another channel" ;;
+        lts|long-term) set -- promote lts "$3"; V=${3:-$STABLE}; NOW=$LTS; WHO="the routers set to Long-term" ;;
+        *) echo "Usage: $0 promote stable|lts [version]"; exit 1 ;;
+    esac
+    V=${V#v}
+    echo "$V" | grep -Eq '^[0-9]+(\.[0-9]+){1,3}$' || { echo "There is no version to promote."; exit 1; }
+    if [ "$V" = "$NOW" ] && ! { [ "$2" = lts ] && git show origin/main:channels/lts/manifest.txt | grep -q '^follows=stable'; }; then echo "$2 has $V already."; exit 0; fi
+    echo ""
+    printf "Give %s to %s? %s get it, those with automatic updates by themselves within 6 hours. [y/N] " "$V" "$2" "$WHO"
+    read -r CONFIRM
+    case "$CONFIRM" in y|Y) ;; *) echo "Aborted."; exit 0 ;; esac
+    # The tag only starts the workflow "promote" on GitHub. It sits on the newest commit, because the workflow is taken from there
+    git push -q origin ":refs/tags/$2-$V" 2>/dev/null || true
+    git push -q origin "refs/remotes/origin/main^{commit}:refs/tags/$2-$V"
+    echo "GitHub is doing it now. Look here in a minute: $(git remote get-url origin | sed 's,^git@github.com:,https://github.com/,;s,\.git$,,;s,//[^/@]*@,//,')/actions"
+    exit 0
+fi
 MSG="$1"
 FORCE_VER="$2"
 
@@ -107,7 +143,8 @@ git push origin "$TAG"
 echo ""
 
 echo "┌─────────────────────────────────────────┐"
-echo "  Done! $TAG pushed to GitHub."
+echo "  Done! $TAG pushed to GitHub. It goes to the Dev channel only."
+echo "  Tested and good?  ./release.sh promote stable"
 echo "  GitHub Actions is now building the release."
 echo "  Check: https://github.com/lmepisowifi/tmwim2-2050-g40/actions"
 echo "└─────────────────────────────────────────┘"

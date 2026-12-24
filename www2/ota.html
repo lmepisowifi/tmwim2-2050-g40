@@ -80,7 +80,7 @@
                     <div class="card-body">
 
                         <div class="kv"><span class="k">Installed version</span><span class="v" id="cur-ver">—</span></div>
-                        <div class="kv"><span class="k">Latest on GitHub</span><span class="v" id="lat-ver">—</span></div>
+                        <div class="kv"><span class="k" id="lat-lbl">Latest on GitHub</span><span class="v" id="lat-ver">—</span></div>
                         <div class="notes-box" id="notes-box"></div>
 
                         <div class="d-grid gap-2 mt-3">
@@ -98,6 +98,16 @@
                                  onclick="onToggleAuto()" title="Automatic updates">
                                 <div class="wlan-toggle-knob"></div>
                             </div>
+                        </div>
+                        <div class="opt-row" id="ch-row" style="display:none">
+                            <div><label for="ch-sel" style="margin:0">Release channel</label>
+                                <div class="field-hint" id="ch-hint"></div>
+                            </div>
+                            <select class="form-select" id="ch-sel" style="width:auto;flex-shrink:0" onchange="onChannel()">
+                                <option value="stable">Stable</option>
+                                <option value="lts">Long-term</option>
+                                <option value="dev">Dev</option>
+                            </select>
                         </div>
                         <div class="field-hint" id="tls-warn" style="color:var(--lme-warn, #ffd666);display:none">
                             Certificate checking is OFF. Anyone between this device and GitHub
@@ -193,7 +203,12 @@
                 var notes = document.getElementById('notes-box');
                 if (j.notes) { notes.textContent = j.notes; notes.style.display = 'block'; }
                 else notes.style.display = 'none';
-                if (j.update_available) {
+                if (j.channel) document.getElementById('lat-lbl').textContent = 'Latest in ' + CH_NAMES[j.channel];
+                if (j.ahead) {
+                    setBadge('Newer than this channel','badge-ok');
+                    document.getElementById('update-btn').style.display = 'none';
+                    toastr.info('This router has ' + j.current + ', ' + CH_NAMES[j.channel] + ' is at ' + j.latest + '. It keeps its version until the channel has a newer one.', 'Nothing to update');
+                } else if (j.update_available) {
                     setBadge('Update available','badge-new');
                     document.getElementById('update-btn').style.display = '';
                     toastr.info('Version ' + j.latest + ' is available.', 'Update available');
@@ -271,6 +286,7 @@
                 t.classList.toggle('on', on);
                 t.setAttribute('aria-checked', on ? 'true' : 'false');
                 setTlsUi(j.insecure_tls === '1');
+                if (j.channel) { setChannelUi(j.channel); document.getElementById('ch-row').style.display = ''; }
             })
             .catch(function(){});
     }
@@ -289,6 +305,39 @@
             else toastr.info('You will be notified of updates but choose when to install.', 'Automatic updates off');
         })
         .catch(function(){ toastr.error('Could not save the setting.', 'Error'); });
+    }
+
+    var CH_NAMES = { stable:'Stable', lts:'Long-term', dev:'Dev' }, channel = 'stable';
+    var CH_HINTS = {
+        stable: 'Tested versions. The right one for almost every router.',
+        lts:    'Changes rarely. For a router that you do not want to touch.',
+        dev:    'Every new version at once, hardly tested. Only for a router that you can reach yourself.'
+    };
+    function setChannelUi(c) {
+        channel = c;
+        var s = document.getElementById('ch-sel');
+        s.value = c;
+        document.getElementById('ch-hint').textContent = CH_HINTS[c];
+    }
+
+    async function onChannel() {
+        var s = document.getElementById('ch-sel'), want = s.value, old = channel;
+        if (want === old) return;
+        if (want === 'dev' && !(await lmeConfirm('Follow Dev on this router?\n\nIt gets every new version before anybody has tested it in daily use. If one does not work, you must be able to reach the router yourself.\n\nWith automatic updates on, they install by themselves.',
+            {title:'Release channel', okText:'Use Dev', danger:true}))) { setChannelUi(old); return; }
+        s.disabled = true;
+        fetch('/cgi-bin/ota.cgi?action=setchannel', {
+            method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'channel=' + want
+        })
+        .then(function(r){ return r.json(); })
+        .then(function(j){
+            if (!j.channel) { toastr.error(j.error || 'Could not save the channel.', 'Error'); setChannelUi(old); return; }
+            setChannelUi(j.channel);
+            toastr.success('This router follows ' + CH_NAMES[j.channel] + ' now.', 'Release channel');
+            doCheck(); loadChangelog();
+        })
+        .catch(function(){ toastr.error('Could not save the channel.', 'Error'); setChannelUi(old); })
+        .then(function(){ s.disabled = false; });
     }
 
     // Skip-certificate-check switch. ON = wget runs with --no-check-certificate.

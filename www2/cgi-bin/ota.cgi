@@ -70,8 +70,9 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         # verb and prints its usage line instead) reads as 0 = verification on.
         _ins=$(sh "$OTA" get_insecure_tls 2>/dev/null)
         case "$_ins" in 1) ;; *) _ins="0" ;; esac
+        _ch=$(sh "$OTA" get_channel 2>/dev/null); case "$_ch" in stable|dev|lts) ;; *) _ch="" ;; esac      # "": an ota.sh from before
         json_hdr
-        printf '{"auto":"%s","insecure_tls":"%s"}\n' "$(json_esc "$_auto")" "$_ins"
+        printf '{"auto":"%s","insecure_tls":"%s","channel":"%s"}\n' "$(json_esc "$_auto")" "$_ins" "$_ch"
         exit 0
     fi
 
@@ -112,6 +113,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         AUTO=$(echo "$POST" | busybox sed -n 's/.*auto=\([01]\).*/\1/p'); [ -z "$AUTO" ] && AUTO=0
         _v=$(sh "$OTA" set_auto "$AUTO" 2>/dev/null)
         json_hdr; printf '{"auto":"%s"}\n' "$_v"; exit 0
+    fi
+
+    if echo "$QUERY_STRING $POST" | busybox grep -q "action=setchannel"; then
+        CH=$(echo "$POST" | busybox sed -n 's/.*channel=\([a-z]*\).*/\1/p')
+        json_hdr
+        case "$CH" in stable|dev|lts) _v=$(sh "$OTA" set_channel "$CH" 2>/dev/null) ;; *) _v="" ;; esac
+        if [ -n "$_v" ] && [ "$_v" = "$CH" ]; then printf '{"channel":"%s"}\n' "$_v"
+        else printf '{"error":"could not save the channel"}\n'; fi
+        exit 0
     fi
 
     if echo "$QUERY_STRING $POST" | busybox grep -q "action=setinsecure"; then

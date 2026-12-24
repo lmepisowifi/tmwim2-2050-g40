@@ -1,0 +1,17 @@
+# modules.txt — installable www2 modules (written by release CI)
+# A module's version only advances when its files changed.
+id=hotspot
+name=Hotspot / Piso-Wifi
+version=1.6.4
+url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.4/lmepisowifi-hotspot-1.6.4.tar.gz
+sha256=c90e7fe9c04881dbd649891cc8c5453219d05c3e6159da7de3d83ca1e719e76f
+size=1362344
+description=Captive portal, coin acceptor (NodeMCU), vouchers, WiFi rates, DHCP settings and QoS.
+
+id=tailscale
+name=Tailscale VPN
+version=1.6.0
+url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.0/lmepisowifi-tailscale-1.6.0.tar.gz
+sha256=afbb29d586589335284817ae782df50c617ca96bab30372e78da7c3f62f3a0f5
+size=11795042
+description=Tailscale VPN (kernel TUN when available, otherwise userspace mode) — advertise subnet routes and Tailscale SSH; configure on the www2 Tailscale page.
