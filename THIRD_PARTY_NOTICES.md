@@ -44,3 +44,8 @@ tarballs and OTA updater ship, so the notices travel with the binaries.
 
 **Tailscale.** The binaries statically link Go dependencies that carry their
 own notices; see the Tailscale source at the version they were built from.
+
+**Tailscale logo.** `www2/graphics/module-logos/tailscale.png` and `tailscale-light.png`
+come unchanged from Tailscale's media kit (https://tailscale.com/press) and only show
+which software the module installs. Tailscale and its logo are trademarks of Tailscale Inc. This project is not affiliated with or endorsed by Tailscale.
+The logo is not covered by this project's license.

@@ -163,7 +163,7 @@
 - **A control character in a WiFi name or portal text no longer stops pages from loading.**
 - **The vendor's `User` account:** no answer for its name is no longer taken for "there is no such account".
 - **New page TMWI > About:** the installed version, the router's firmware and kernel, links to the documentation, support and source code, and the licenses.
-- **Module logos can be PNG files** (TMWI > Modules): `www2/graphics/module-logos/<id>.png` in the repository, square, 96 x 96 pixels is enough. Hotspot has one now. A module without a file keeps its drawn icon.
+- **The modules have their own logos** (TMWI > Modules). They are PNG files in the repository: `www2/graphics/module-logos/<id>.png`, square, 168 x 168 pixels is enough, and `<id>-light.png` when the light theme needs another one. A module without a file keeps its drawn icon.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

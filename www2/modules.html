@@ -40,13 +40,15 @@
         /* ── Module cards ────────────────────────────────────────────────── */
         .mod-card { display:flex; gap:14px; align-items:flex-start; border:1px solid var(--border-color);
                     border-radius:10px; background:var(--bg-surface); padding:16px 18px; margin-bottom:12px; }
-        .mod-icon { width:44px; height:44px; flex-shrink:0; border-radius:10px; display:flex; align-items:center;
+        .mod-icon { width:56px; height:56px; flex-shrink:0; border-radius:10px; display:flex; align-items:center;
                     justify-content:center; background:var(--bg-surface-hover); border:1px solid var(--border-color);
                     color:var(--text-primary); }
-        .mod-icon svg { width:24px; height:24px; display:block; }
-        .mod-icon img { width:34px; height:34px; object-fit:contain; display:block; }
+        .mod-icon svg { width:30px; height:30px; display:block; }
+        /* A logo gets the whole place, unchanged (Tailscale asks for 48 x 48 at least) */
+        .mod-icon.has-logo { border:0; border-radius:0; background:none; }
+        .mod-icon img { width:56px; height:56px; object-fit:contain; display:block; }
+        [data-bs-theme="light"] .mod-icon img.for-dark, [data-bs-theme="dark"] .mod-icon img.for-light { display:none; }
         .mod-card.is-off .mod-icon { color:var(--text-secondary); }
-        .mod-card.is-off .mod-icon img { opacity:.55; }
         .mod-main { flex:1; min-width:0; }
         .mod-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px; }
         .mod-name { font-size:16px; font-weight:700; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -161,7 +163,8 @@ var _inFlight = {};
 var _prog = {};
 
 // ── Module icons ──────────────────────────────────────────────────────────
-// A module's logo is graphics/module-logos/<id>.png (square, 96 x 96 is enough). It belongs to the web interface and not to the module, because
+// A module's logo is graphics/module-logos/<id>.png (square, 168 x 168 is enough). A second file <id>-light.png is
+// used with the light theme, for a logo that is hard to see there. They belong to the web interface and not to the module, because
 // a module that is NOT installed has no files on the device yet, and the page must look the same with no internet.
 // Without that file: the inline SVG below (stroke = currentColor, so it follows the light/dark theme), or _ICON_DEFAULT.
 var _SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
@@ -175,21 +178,27 @@ var _ICONS = {
                          + '<path d="M10.85 7.7 6.65 15.8M13.15 7.7l4.2 8.1M8 18h8"/></svg>'
 };
 var _ICON_DEFAULT = _SVG_OPEN + '<path d="M12 2.5l8.5 4.5v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2L12 11.6l8.2-4.4M12 11.6v9.9"/></svg>';
-// _logos[id]: undefined = not asked yet, '' = asked or not there, else the address. The drawing is shown until the PNG is here,
+// _logos[id]: undefined = not asked yet, else the addresses that are there: none, one, or one for each theme. The drawing is shown until the PNG is here,
 // and each file is asked for once only, although the cards are drawn again and again during an install.
 var _logos = {};
 function iconFor(id){
-    if (_logos[id]) return '<img src="' + _logos[id] + '" alt="">';
+    var l = _logos[id];
+    if (l && l.length === 1) return '<img src="' + l[0] + '" alt="">';
+    if (l && l.length === 2) return '<img class="for-dark" src="' + l[0] + '" alt=""><img class="for-light" src="' + l[1] + '" alt="">';
     if (_logos[id] === undefined) {
-        _logos[id] = '';
+        _logos[id] = [];
         if (/^[a-z0-9_-]+$/i.test(id)) {
-            var src = '/graphics/module-logos/' + id + '.png?v=1.0.0', im = new Image();
-            im.onload = function(){
-                _logos[id] = src;
-                var box = document.querySelector('.mod-card[data-id="' + id + '"] .mod-icon');
-                if (box) box.innerHTML = iconFor(id);
+            var ask = function(name){
+                var src = '/graphics/module-logos/' + name + '.png?v=1.0.0', im = new Image();
+                im.onload = function(){
+                    _logos[id].push(src);
+                    var box = document.querySelector('.mod-card[data-id="' + id + '"] .mod-icon');
+                    if (box) { box.innerHTML = iconFor(id); box.classList.add('has-logo'); }
+                    if (_logos[id].length === 1) ask(id + '-light');
+                };
+                im.src = src;
             };
-            im.src = src;
+            ask(id);
         }
     }
     return Object.prototype.hasOwnProperty.call(_ICONS, id) ? _ICONS[id] : _ICON_DEFAULT;
@@ -280,7 +289,7 @@ function buildCard(m){
     card.className = 'mod-card' + (installed ? '' : ' is-off');
     card.setAttribute('data-id', id);
     card.innerHTML =
-        '<div class="mod-icon">' + iconFor(id) + '</div>'
+        '<div class="mod-icon' + (_logos[id] && _logos[id].length ? ' has-logo' : '') + '">' + iconFor(id) + '</div>'
       + '<div class="mod-main">'
       +   '<div class="mod-head">'
       +     '<span class="mod-name">' + escHtml(m.name || id)
