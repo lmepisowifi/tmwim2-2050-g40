@@ -1593,6 +1593,7 @@ EOF
         R_TOD=$(grep '^tod_time='    "$SCHED_FILE" | cut -d'=' -f2- | busybox tr -d '\r\n')
         R_DAYS=$(grep '^days='        "$SCHED_FILE" | cut -d'=' -f2- | busybox tr -d '\r\n')
         [ -z "$R_MODE" ] && R_MODE="none"
+        R_UPSECS=$(printf '%s' "$R_UPSECS" | busybox sed 's/[^0-9]//g;s/^0*\([0-9]\)/\1/')
         [ -z "$R_UPSECS" ] && R_UPSECS=0
 
         # Build days JSON array
@@ -3298,6 +3299,7 @@ PLAN_EOT
                     exit 0
                     ;;
             esac
+            FORM_UPSECS=$(printf '%s' "$FORM_UPSECS" | busybox sed 's/^0*\([0-9]\)/\1/')      # 0003600 is not a number in JSON
             # An hour at least: this goes on at every start, and shorter ones left no time to switch it off again
             if [ "${#FORM_UPSECS}" -gt 9 ] || [ "$FORM_UPSECS" -lt 3600 ]; then
                 printf "Status: 400 Bad Request\r\n"

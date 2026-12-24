@@ -146,15 +146,16 @@ case "$1" in
     boot)
         # The password first: the vendor's start-up may still be about to write /var/passwd, and then it writes this one
         # Without a limit: giving up would leave the account open until the next start, and nobody would know
-        I=0; until names; do
-            I=$((I + 1)); [ "$I" -ne 30 ] || log_to login warning "the router's settings do not answer yet, so the vendor's second account is still open"
-            if [ "$I" -lt 30 ]; then $BB sleep 2; else $BB sleep 10; fi
-        done
-        I=0; while :; do
-            BADRND=0; work scramble; R=$?; I=$((I + 1))
-            [ "$BADRND" = 1 ] || [ -z "$A" ] || break
-            [ "$I" -lt 10 ] || break
-            $BB sleep 2
+        # An empty A is no answer, also when it had answered before. Only a random password that cannot be had is given up, after 10 tries
+        I=0; W=0
+        while :; do
+            BADRND=0; A=""; work scramble; R=$?
+            if [ -n "$A" ]; then
+                I=$((I + 1)); [ "$BADRND" = 1 ] && [ "$I" -lt 10 ] || break
+            else
+                W=$((W + 1)); [ "$W" -ne 30 ] || log_to login warning "the router's settings do not answer yet, so the vendor's second account is still open"
+            fi
+            if [ "$W" -lt 30 ]; then $BB sleep 2; else $BB sleep 10; fi
         done
         [ -n "$U" ] && [ "$U" != "$A" ] || exit 0
         # It can also have read the old password already and write the file later. Watched until it is gone, and for two minutes more

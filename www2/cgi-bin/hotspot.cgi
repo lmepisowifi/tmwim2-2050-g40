@@ -904,6 +904,20 @@ wlan_iface_disabled() {
 #                                 always treated as client mode.
 #   VAPs (wlan{0,1}-vap0..vap3):  AP-mode only, never client mode.
 # Echoes "1" (client mode) or "0" (AP mode); unknown/non-wlan names → "0".
+# open_wifi_leaves LIST KEEP: does an interface of LIST that is not in KEEP carry a WiFi without a password that is on? Outside the hotspot it
+# is part of the home network, so for a regular user that needs the Security page, as switching such a WiFi on does (wlanbasic.cgi)
+open_wifi_leaves() {
+    [ "$LME_ROLE" = user ] && ! user_changes wlansecurity || return 1
+    local i t
+    for i in $1; do
+        case " $2 " in *" $i "*) continue ;; esac
+        case "$i" in wlan0*) t=WLAN_MBSSIB_TBL ;; wlan1*) t=WLAN1_MBSSIB_TBL ;; *) continue ;; esac
+        case "$i" in *-vap[0-3]) t=$t.$((${i##*-vap} + 1)) ;; *-*) continue ;; *) t=$t.0 ;; esac
+        [ "$(wlan_iface_disabled "$i")" = 1 ] && continue
+        case "$(mib get "$t.encrypt" 2>/dev/null | $BB sed -n 's/^[^=]*=[[:space:]]*//p' | $BB tr -d '\r\n ')" in 0|'') return 0 ;; esac
+    done
+    return 1
+}
 wlan_iface_is_client() {
     case "$1" in
         wlan0)  CTBL="WLAN_MBSSIB_TBL"  ;;
@@ -1349,6 +1363,7 @@ fi
 # restored here, on a real Stop only).
 # ================================================================
 if qs_has "action=hotspot_stop"; then
+    open_wifi_leaves "$(read_lmehspt_var HOTSPOT_INTERFACES)" "" && err_json "open_wifi_needs_security"
     set_lmehspt_var "HOTSPOT_ENABLED" "0"
     save_coin_env_var "HOTSPOT_ENABLED" "0"
     set_globals_var   "HOTSPOT_ENABLED" "0"
@@ -4220,6 +4235,7 @@ if qs_has "action=ifaces_set"; then
         case "$_if_old" in *" $_if "*) continue ;; esac
         [ -e "/sys/class/net/$_if" ] && hs_iface_ok "$_if" || err_json "iface_not_offered"
     done
+    open_wifi_leaves "$_if_old" "$IF" && err_json "open_wifi_needs_security"
     # Refuse to newly bind the RJ45 port the vendor WAN is running on — the
     # hotspot and the system would fight over it. A port that was already
     # configured before it became the WAN is allowed through unchanged: the

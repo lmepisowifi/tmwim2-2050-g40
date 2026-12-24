@@ -320,6 +320,7 @@ async function toggleHotspot(){
         .then(function(d){
             hideOverlay(); tog.classList.remove('busy');
             if(d.ok){ applyRunningUI(d.running,d.starting); toastr.success(d.running?'Hotspot started':d.starting?'The hotspot is starting':'Hotspot stopped'); setTimeout(function(){location.reload();},800); }
+            else if(d.error==='open_wifi_needs_security') toastr.error('Not stopped: the hotspot\'s WiFi has no password and would become part of the home network. Your login needs Change on the Security page for that.');
             else toastr.error('Failed: '+(d.error||'unknown'));
         })
         .catch(function(){hideOverlay();tog.classList.remove('busy');toastr.error('Network error');});

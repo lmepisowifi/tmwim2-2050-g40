@@ -877,14 +877,17 @@ nm_user_check() {
 }
 
 # open_wifi_check BAND IDX: a regular user without the Security page cannot switch on a WiFi that has no password and leads into the home
-# network. One of the hotspot's is fine: it is open on purpose. (idx 5 is the repeater: it connects to a WiFi and does not offer one.)
+# network. One of the hotspot's is fine, it is open on purpose, but only while the hotspot is on: without it they are in the home network too.
+# (idx 5 is the repeater: it connects to a WiFi and does not offer one.)
 open_wifi_check() {
     [ "$LME_ROLE" = user ] && [ "$2" != 5 ] && ! user_changes wlansecurity || return 0
     _ow_t=$(tbl_pfx_for "$1").$2
     [ "$(mib_field "$_ow_t.wlanDisabled")" != 0 ] || return 0
     case "$(mib_field "$_ow_t.encrypt")" in 0|'') ;; *) return 0 ;; esac
     _ow_h="${HOTSPOT_INTERFACES:-$(busybox sed -n 's/^HOTSPOT_INTERFACES="\([^"]*\)".*/\1/p' /lmepisowifi/globals.env /lmepisowifi/lmehspt.sh 2>/dev/null | busybox head -n 1)}"
-    case " $_ow_h " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
+    if ! busybox grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null; then
+        case " $_ow_h " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
+    fi
     http_err "403 Forbidden" "This WiFi has no password and leads into the home network. Your login needs Change on the Security page to switch it on. Nothing was changed."
 }
 
@@ -1377,6 +1380,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
 
         CUR_DIS=$(mib_field "${TBL_PFX}.0.wlanDisabled")
+
+        # As a client it holds the password of the other network (Site Survey writes it), and keeps that one when it becomes an access point
+        # again: a way to set the password of this WiFi, or to leave it without one
+        if [ "$LME_ROLE" = user ] && ! user_changes wlansecurity; then
+            CUR_MODE=$(mib_field "${TBL_PFX}.0.wlanMode")
+            [ "$FORM_MODE" = "${CUR_MODE:-0}" ] || http_err "403 Forbidden" "Changing between access point and client needs Change on the Security page. Nothing was changed."
+        fi
 
         if [ "$FORM_DIS" = 0 ] && [ "$FORM_MODE" = 0 ]; then
             open_wifi_check "$BAND" 0; resolve_partner "$BAND" 0; [ -z "$PART_PFX" ] || open_wifi_check "$PART_BAND" "$PART_IDX"
