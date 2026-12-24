@@ -14,7 +14,8 @@
 //
 // FIRST BOOT (no saved config):
 //   → Starts open AP "PisoWifi-Setup"
-//   → Connect to it, browse to 192.168.4.1
+//   → Connect to it: the setup page opens by itself. If it does not, browse to
+//     http://4.3.2.1 (firmware before 1.4.2: http://192.168.4.1)
 //   → Fill in WiFi network, PSK, coin settings, hit Save
 //   → Reboots and connects to your hotspot network as STA
 //
@@ -37,6 +38,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266HTTPClient.h>
+#include <DNSServer.h>
 #include <WiFiClient.h>
 #include <MD5Builder.h>
 #include <LittleFS.h>
@@ -62,12 +64,16 @@ const int COIN_ENABLE_ACTIVE = HIGH;
 #define CONFIG_PATH         "/cfg.txt"
 #define CONFIG_TMP_PATH     "/cfg.tmp"   // written then renamed over CONFIG_PATH (atomic)
 #define AP_SSID             "PisoWifi-Setup"
+// Address of the setup WiFi. Not 192.168.x.x on purpose: Android can take a private
+// address in the answer to its internet check for "no internet" and then never opens
+// the setup page (AOSP NetworkMonitor, dns_probe_private_ip_no_internet).
+#define AP_IP               "4.3.2.1"
 
 // Firmware version — bump ONLY when THIS sketch actually changes. The portal's
 // ota.sh compares it against the release manifest's nodemcu_version and pushes a
 // self-flash ONLY when they differ, so a portal-only update (www2/hotspot files)
 // never needlessly reflashes the coin slot.
-#define FW_VERSION          "1.4.1"
+#define FW_VERSION          "1.4.2"
 // No AP password — open so owner can connect immediately on first setup
 
 // ── CONFIG STRUCT ─────────────────────────────────────────────────────
@@ -90,6 +96,13 @@ ESP8266WebServer setupServer(80);
 ESP8266WebServer coinServer(8080);
 WiFiClient       wifiClient;
 bool             isSetupMode = false;
+DNSServer*       setupDns    = nullptr;   // created in setup mode only: normal mode pays no heap for it
+
+// Set by a successful Save on the setup page. loop() restarts the unit a moment later,
+// so the person can read the answer: phones close the login window when the WiFi goes.
+bool                setupSaved       = false;
+unsigned long       setupSavedMs     = 0;
+const unsigned long SETUP_RESTART_MS = 8000UL;
 
 // Cached parse of cfg.portal_ip. Every admin endpoint and the WiFi watchdog
 // used to check the caller/gateway with `.toString() == String(cfg.portal_ip)`,
@@ -529,7 +542,14 @@ void wipeConfig() {
 
 
 // ══════════════════════════════════════════════════════════════════════
-// SETUP MODE — AP + web server on port 80
+// SETUP MODE — AP + web server on port 80 + DNS server
+//
+// Phones and computers ask a known http address right after they join a WiFi
+// (/generate_204, /hotspot-detect.html, /connecttest.txt, /canonical.html ...). Here
+// every name leads to this unit and every foreign name gets a redirect to the setup
+// page, so the system finds a login page and opens it. Nothing listens on port 443:
+// https is refused at once and the system goes on with http.
+// Setup mode only ends with a restart (Save, or @SAVE / @REBOOT / @FACTORY over USB).
 // ══════════════════════════════════════════════════════════════════════
 
 static const char SETUP_PAGE[] PROGMEM = R"HTML(
@@ -634,9 +654,10 @@ function scan() {
   fetch('/scan').then(function(r){return r.json();}).then(function(nets){
     nb.disabled = false; nb.textContent = 'Scan for Networks';
     if (!nets.length) { nl.innerHTML='<div style="color:#666;padding:8px;font-size:13px">No networks found — try again</div>'; return; }
-    nl.innerHTML = nets.map(function(n){
-      return '<div class="net" onclick="pick(\''+n.ssid.replace(/\\/g,'\\\\').replace(/'/g,"\\'")+ '\','+n.enc+')">'
-        +'<span style="font-size:14px">'+n.ssid+'</span>'
+    window.nets = nets;   // by number: a name can hold quotes and < >
+    nl.innerHTML = nets.map(function(n,i){
+      return '<div class="net" onclick="pick(nets['+i+'].ssid,'+n.enc+')">'
+        +'<span style="font-size:14px">'+n.ssid.replace(/&/g,'&amp;').replace(/</g,'&lt;')+'</span>'
         +'<span class="net-right">'+(n.enc?'<span class="lock"></span>':'')+n.rssi+'dBm</span>'
         +'</div>';
     }).join('');
@@ -671,27 +692,44 @@ function save() {
   .then(function(r){return r.json();})
   .then(function(j){
     if (j.ok) {
-      showMsg('Saved! NodeMCU is rebooting and connecting to "'+ssid+'".\n\nIt will disappear from this AP. If it fails to connect it will come back as PisoWifi-Setup.','ok');
+      btn.textContent='Saved';
+      showMsg('Saved! The NodeMCU restarts in a few seconds and connects to "'+ssid+'".\n\nPisoWifi-Setup disappears then, and this window may close by itself. If the coin slot stays offline, the WiFi name or password is wrong: hold D5 to G for 3 seconds while it starts, and set it up again.','ok');
     } else {
       btn.disabled=false; btn.textContent='Save & Connect';
       showMsg('Error: '+(j.error||'Unknown'),'err');
     }
   })
   .catch(function(){
-    // Connection dropped on reboot — expected, treat as success
-    showMsg('Config saved. NodeMCU is rebooting — this AP will disappear shortly.','ok');
+    // The unit answers before it restarts, so no answer does not mean "saved"
+    btn.disabled=false; btn.textContent='Save & Connect';
+    showMsg('No answer from the NodeMCU. If PisoWifi-Setup disappears in the next seconds, the settings were saved. If it stays, connect to it again and save once more.','err');
   });
 }
 function showMsg(t,cls) {
   var m=document.getElementById('msg');
   m.textContent=t; m.className=cls; m.style.display='block';
+  m.scrollIntoView();   // the login window of a phone is small
 }
 </script>
 </body>
 </html>
 )HTML";
 
+// Not asked for our own address = an internet check, or any other http page: send it to
+// the setup page. This answer is what makes the system open its login window.
+static bool setupRedirect() {
+    const String& host = setupServer.hostHeader();
+    const size_t  n    = sizeof(AP_IP) - 1;
+    if (strncmp(host.c_str(), AP_IP, n) == 0 && (host.length() == n || host[n] == ':')) return false;
+    setupServer.sendHeader(F("Location"), F("http://" AP_IP "/"));
+    setupServer.sendHeader(F("Cache-Control"), F("no-store"));
+    setupServer.send_P(302, "text/html", PSTR("<a href=\"http://" AP_IP "/\">NodeMCU Coin Slot Setup</a>"));
+    return true;
+}
+
 void serve_setup_page() {
+    if (setupRedirect()) return;   // captive.apple.com/ and the like
+    setupServer.sendHeader(F("Cache-Control"), F("no-store"));
     setupServer.send_P(200, "text/html", SETUP_PAGE);
 }
 
@@ -763,8 +801,8 @@ void handle_save() {
 
     if (saveConfig()) {
         setupServer.send(200, "application/json", "{\"ok\":true}");
-        delay(1500);
-        ESP.restart();
+        setupSaved   = true;   // loop() restarts after SETUP_RESTART_MS
+        setupSavedMs = millis();
     } else {
         setupServer.send(200, "application/json",
             "{\"ok\":false,\"error\":\"LittleFS write failed — check partition table\"}");
@@ -775,13 +813,20 @@ void startSetupMode() {
     isSetupMode = true;
     // AP+STA so we can scan WiFi networks while hosting the AP
     WiFi.mode(WIFI_AP_STA);
+    IPAddress apIp;
+    apIp.fromString(AP_IP);
+    WiFi.softAPConfig(apIp, apIp, IPAddress(255, 255, 255, 0));
     WiFi.softAP(AP_SSID);  // open — no password
+    // The core's DHCP server names this unit as gateway and DNS server; answer every name with it
+    setupDns = new DNSServer();
+    setupDns->start(53, "*", apIp);
 
     setupServer.on("/",     HTTP_GET,  serve_setup_page);
     setupServer.on("/scan", HTTP_GET,  handle_scan);
     setupServer.on("/save", HTTP_POST, handle_save);
     // Redirect everything else to the setup page
     setupServer.onNotFound([]() {
+        if (setupRedirect()) return;
         setupServer.sendHeader("Location", "/", true);
         setupServer.send(302, "text/plain", "");
     });
@@ -2033,7 +2078,12 @@ void setup() {
 void loop() {
     usbPoll();
     if (isSetupMode) {
+        setupDns->processNextRequest();
         setupServer.handleClient();
+        if (setupSaved && millis() - setupSavedMs >= SETUP_RESTART_MS) {
+            setupDns->stop();
+            ESP.restart();
+        }
         return;
     }
 

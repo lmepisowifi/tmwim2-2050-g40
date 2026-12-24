@@ -743,7 +743,7 @@ async function resetNodemcu(id, btn){
     // ── Prompt 2: Final Confirmation ──────────────────────────────────
     var msg2 = 'FINAL CONFIRMATION:\n\n'
              + 'Are you ABSOLUTELY sure you want to proceed?\n\n'
-             + 'The coin slot will be completely offline until you connect your phone/PC to "PisoWifi-Setup" (192.168.4.1) and reconfigure it.';
+             + 'The coin slot will be completely offline until you connect your phone/PC to "PisoWifi-Setup" and set it up again. The setup page opens by itself; if not, open http://4.3.2.1 (firmware older than 1.4.2: http://192.168.4.1).';
     if (!(await lmeConfirm(msg2, {title:'Final confirmation', okText:'Factory reset', danger:true}))) return;
 
     btn.disabled = true;
