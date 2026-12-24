@@ -44,7 +44,9 @@
                     justify-content:center; background:var(--bg-surface-hover); border:1px solid var(--border-color);
                     color:var(--text-primary); }
         .mod-icon svg { width:24px; height:24px; display:block; }
+        .mod-icon img { width:34px; height:34px; object-fit:contain; display:block; }
         .mod-card.is-off .mod-icon { color:var(--text-secondary); }
+        .mod-card.is-off .mod-icon img { opacity:.55; }
         .mod-main { flex:1; min-width:0; }
         .mod-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 10px; }
         .mod-name { font-size:16px; font-weight:700; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -159,9 +161,9 @@ var _inFlight = {};
 var _prog = {};
 
 // ── Module icons ──────────────────────────────────────────────────────────
-// Inline SVG (stroke = currentColor, so they follow the light/dark theme). Inline rather than image
-// files because a module that is NOT installed has no files on the device yet, and the page must
-// look the same with no internet. A module without an entry here gets _ICON_DEFAULT.
+// A module's logo is graphics/module-logos/<id>.png (square, 96 x 96 is enough). It belongs to the web interface and not to the module, because
+// a module that is NOT installed has no files on the device yet, and the page must look the same with no internet.
+// Without that file: the inline SVG below (stroke = currentColor, so it follows the light/dark theme), or _ICON_DEFAULT.
 var _SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
               + 'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">';
 var _ICONS = {
@@ -173,7 +175,25 @@ var _ICONS = {
                          + '<path d="M10.85 7.7 6.65 15.8M13.15 7.7l4.2 8.1M8 18h8"/></svg>'
 };
 var _ICON_DEFAULT = _SVG_OPEN + '<path d="M12 2.5l8.5 4.5v10L12 21.5 3.5 17V7z"/><path d="M3.8 7.2L12 11.6l8.2-4.4M12 11.6v9.9"/></svg>';
-function iconFor(id){ return Object.prototype.hasOwnProperty.call(_ICONS, id) ? _ICONS[id] : _ICON_DEFAULT; }
+// _logos[id]: undefined = not asked yet, '' = asked or not there, else the address. The drawing is shown until the PNG is here,
+// and each file is asked for once only, although the cards are drawn again and again during an install.
+var _logos = {};
+function iconFor(id){
+    if (_logos[id]) return '<img src="' + _logos[id] + '" alt="">';
+    if (_logos[id] === undefined) {
+        _logos[id] = '';
+        if (/^[a-z0-9_-]+$/i.test(id)) {
+            var src = '/graphics/module-logos/' + id + '.png?v=1.0.0', im = new Image();
+            im.onload = function(){
+                _logos[id] = src;
+                var box = document.querySelector('.mod-card[data-id="' + id + '"] .mod-icon');
+                if (box) box.innerHTML = iconFor(id);
+            };
+            im.src = src;
+        }
+    }
+    return Object.prototype.hasOwnProperty.call(_ICONS, id) ? _ICONS[id] : _ICON_DEFAULT;
+}
 
 // ── Tabs ──────────────────────────────────────────────────────────────────
 function modsFor(tab){
