@@ -18,41 +18,44 @@
     <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
     <link href="/css/style.css?v=1.0.0" rel="stylesheet">
     <style>
-        .wlan-toggle {
-            width: 50px;
-            height: 28px;
-            border-radius: 14px;
-            background: var(--lme-toggle-off, #555);
-            position: relative;
-            cursor: pointer;
-            transition: background 0.25s;
-            flex-shrink: 0;
+        /* The same rows, switches and hints as on TMWI > Telegram and Hotspot > Controls */
+        .field-hint { font-size:12px; color:var(--text-secondary); margin-top:3px; }
+        /* The clear border makes the part of the switch to tap 36 px high */
+        .wlan-toggle { box-sizing:border-box; width:58px; height:36px; margin:0 -4px; border:4px solid transparent; border-radius:18px; background:var(--lme-toggle-off, #555) padding-box;
+            position:relative; cursor:pointer; transition:background-color .25s; flex-shrink:0; user-select:none; }
+        .wlan-toggle.on { background-color:var(--lme-toggle-on, #ffffff); }
+        .wlan-toggle:focus-visible { outline:2px solid var(--accent-color); outline-offset:-1px; }
+        .wlan-toggle-knob { position:absolute; width:20px; height:20px; border-radius:50%;
+            background:var(--lme-toggle-knob, #fff); top:4px; left:4px; transition:left .25s,background .25s;
+            box-shadow:0 1px 4px rgba(0,0,0,.5); }
+        .wlan-toggle.on .wlan-toggle-knob { left:26px; background:var(--lme-toggle-knob-on, #555); }
+        /* One setting per line; the two groups are side by side on a computer */
+        .hs-body { padding:2px 16px 12px !important; }
+        .hs-rows { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:36px; }
+        .hs-row { display:flex; align-items:center; justify-content:space-between; gap:4px 12px; min-height:50px; padding:6px 0; border-bottom:1px solid var(--border-color); min-width:0; }
+        .hs-l { min-width:0; flex:1 1 auto; overflow-wrap:break-word; }
+        .hs-t, .hs-l label { display:block; font-size:14px; font-weight:600; margin:0; line-height:1.3; color:var(--text-primary); }
+        .hs-row .field-hint { margin-top:1px; line-height:1.35; }
+        .hs-c { flex:none; }
+        .hs-s { width:172px !important; }
+        .hs-save { display:flex; gap:8px; margin-top:12px; }
+        .sy-head { padding:9px 0 3px; font-size:12px; line-height:1.4; color:var(--text-secondary); }
+        .sy-head b { font-weight:700; }
+        .hs-row.is-wide .hs-l { flex:0 0 196px; }
+        .hs-row.is-wide .hs-c { flex:1 1 0; min-width:0; }
+        .form-control.is-invalid { border-color:#dc3545 !important; }
+        .invalid-feedback { font-size:12px; line-height:1.35; margin-top:3px; }
+        @media (max-width:991.98px) { .hs-row.is-wide .hs-l { flex-basis:130px; } }
+        /* Phones: one column, a text field goes under its name, everything to tap is at least 36 px high */
+        @media (max-width:767.98px) {
+            .hs-rows { grid-template-columns:minmax(0,1fr); }
+            .po-body .btn, .po-body .form-control, .po-body .form-select { height:36px !important; }
+            .hs-row.is-wide { flex-wrap:wrap; }
+            .is-wide .hs-l { line-height:18px; }
+            .hs-row.is-wide .hs-l, .hs-row.is-wide .hs-c { flex:1 1 100%; }
+            .is-wide label, .is-wide .field-hint { display:inline; }
+            .is-wide .field-hint { margin-left:6px; }
         }
-        .wlan-toggle.on { background: var(--lme-toggle-on, #ffffff); }
-        .wlan-toggle-knob {
-            position: absolute;
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            background: var(--lme-toggle-knob, #fff);
-            top: 4px;
-            left: 4px;
-            transition: left 0.25s, background 0.25s, box-shadow 0.25s;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.5);
-        }
-        .wlan-toggle.on .wlan-toggle-knob {
-            left: 26px;
-            background: var(--lme-toggle-knob-on, #555);
-            box-shadow: 0 1px 4px rgba(0,0,0,0.3);
-        }
-        .field-hint {
-            font-size: 11.5px;
-            color: var(--text-secondary);
-            margin-top: 3px;
-        }
-        .invalid-feedback { display: block; }
-        .form-control.is-invalid, .form-select.is-invalid { border-color: #dc3545; }
-        code { color: var(--accent-color, #fff); }
     </style>
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
 </head>
@@ -68,84 +71,68 @@
 
     <script src="/js/nav.js?v=1.0.0"></script>
 
-    <div class="container mt-5">
-        <div class="row justify-content-center">
-            <div class="col-md-6">
-                <div class="card">
-                    <div class="card-header">System Settings</div>
-                    <div class="card-body">
-
-                        <!-- Hostname (MIB DEVICE_NAME) -->
-                        <div class="mb-2">
-                            <label for="device-name" class="form-label">Hostname</label>
-                            <input type="text" class="form-control"
-                                   id="device-name" maxlength="30" autocomplete="off"
-                                   autocapitalize="off" spellcheck="false"
-                                   placeholder="e.g. lmepisowifi">
-                            <div class="field-hint">Letters, digits and hyphens only (1&ndash;30 chars). Applied immediately &mdash; no reboot needed. Leave blank to keep the current hostname</div>
+    <div class="container mt-4 po-body" style="max-width:960px;">
+        <div class="card">
+            <div class="card-header">System Settings</div>
+            <div class="card-body hs-body">
+                <div class="hs-rows">
+                <div>
+                    <div class="sy-head"><b>Name and Hardware</b></div>
+                    <div class="hs-row is-wide">
+                        <div class="hs-l"><label for="device-name">Hostname</label><div class="field-hint">Works at once. Blank: no change</div></div>
+                        <div class="hs-c">
+                            <input type="text" class="form-control" id="device-name" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false"
+                                   placeholder="e.g. lmepisowifi" aria-describedby="device-name-err">
                             <div class="invalid-feedback" id="device-name-err" style="display:none"></div>
                         </div>
-
-                        <!-- Hardware Serial Number -->
-                        <div class="mb-2">
-                            <label for="hw-serial" class="form-label">Hardware Serial Number</label>
-                            <input type="text" class="form-control text-uppercase"
-                                   id="hw-serial" maxlength="32" autocomplete="off"
-                                   placeholder="e.g. YOTC-M2G40-000001">
-                            <div class="field-hint">Format: uppercase alphanumeric, hyphens allowed (4–32 chars)</div>
+                    </div>
+                    <div class="hs-row is-wide">
+                        <div class="hs-l"><label for="hw-serial">Hardware Serial Number</label></div>
+                        <div class="hs-c">
+                            <input type="text" class="form-control text-uppercase" id="hw-serial" maxlength="32" autocomplete="off"
+                                   placeholder="e.g. YOTC-M2G40-000001" aria-describedby="hw-serial-err">
                             <div class="invalid-feedback" id="hw-serial-err" style="display:none"></div>
                         </div>
-
-                        <!-- System MAC -->
-                        <div class="mb-3">
-                            <label for="sys-mac" class="form-label">System MAC Address</label>
-                            <input type="text" class="form-control text-uppercase"
-                                   id="sys-mac" maxlength="17" autocomplete="off"
-                                   placeholder="e.g. 90:28:F6:34:9B:6D">
-                            <div class="field-hint">Format: <code>XX:XX:XX:XX:XX:XX</code> (colon-separated hex)</div>
+                    </div>
+                    <div class="hs-row is-wide">
+                        <div class="hs-l"><label for="sys-mac">System MAC Address</label><div class="field-hint">Works after a reboot</div></div>
+                        <div class="hs-c">
+                            <input type="text" class="form-control text-uppercase" id="sys-mac" maxlength="17" autocomplete="off"
+                                   placeholder="e.g. 90:28:F6:34:9B:6D" aria-describedby="sys-mac-err">
                             <div class="invalid-feedback" id="sys-mac-err" style="display:none"></div>
                         </div>
-
-                        <!-- Auto PON Mode Detection toggle -->
-                        <div class="mb-2 d-flex align-items-center justify-content-between">
-                            <div>
-                                <div class="form-label mb-0">Auto PON Mode Detection</div>
-                                <div class="field-hint">When enabled, the ONT detects PON mode automatically</div>
-                            </div>
-                            <div id="pon-auto-toggle" class="wlan-toggle"
-                                 onclick="togglePonAuto()" role="switch" title="Auto PON detection">
-                                <div class="wlan-toggle-knob"></div>
-                            </div>
+                    </div>
+                </div>
+                <div>
+                    <div class="sy-head"><b>Internet Connection</b> &middot; a change can reboot the router</div>
+                    <div class="hs-row">
+                        <div class="hs-l"><div class="hs-t" id="pon-auto-name">Auto PON Mode Detection</div><div class="field-hint">The router finds the fiber type itself</div></div>
+                        <div id="pon-auto-toggle" class="wlan-toggle" onclick="togglePonAuto()"
+                             role="switch" tabindex="0" aria-checked="false" aria-labelledby="pon-auto-name" title="Auto PON detection">
+                            <div class="wlan-toggle-knob"></div>
                         </div>
-
-                        <!-- Manual PON Mode (visible only when auto is OFF) -->
-                        <div class="mb-2" id="pon-mode-group" style="display:none">
-                            <label for="pon-mode" class="form-label">PON Mode</label>
-                            <select class="form-select" id="pon-mode" onchange="updateEthPortUI()">
+                    </div>
+                    <!-- visible only when auto is OFF -->
+                    <div class="hs-row" id="pon-mode-group" style="display:none">
+                        <div class="hs-l"><label for="pon-mode">PON Mode</label></div>
+                        <div class="hs-c"><select class="form-select hs-s" id="pon-mode" onchange="updateEthPortUI()">
                                 <option value="0">RJ45 Ethernet</option>
                                 <option value="1">GPON</option>
                                 <option value="2">EPON</option>
                                 <option value="3">Fiber Ethernet (SFP)</option>
-                            </select>
-                        </div>
-
-                        <!-- Ethernet WAN port (visible only when PON Mode = RJ45 Ethernet) -->
-                        <div class="mb-2" id="eth-port-group" style="display:none">
-                            <label for="eth-port" class="form-label">Ethernet WAN Port</label>
-                            <select class="form-select" id="eth-port">
+                        </select></div>
+                    </div>
+                    <!-- visible only when PON Mode = RJ45 Ethernet -->
+                    <div class="hs-row" id="eth-port-group" style="display:none">
+                        <div class="hs-l"><label for="eth-port">Ethernet WAN Port</label><div class="field-hint">It stops being a LAN port</div></div>
+                        <div class="hs-c"><select class="form-select hs-s" id="eth-port">
                                 <option value="0">ge1 (LAN 1)</option>
                                 <option value="1">ge2 (LAN 2)</option>
-                            </select>
-                            <div class="field-hint">This port becomes the WAN uplink and no longer works as a LAN port</div>
-                        </div>
-
-                        <!-- Apply button -->
-                        <div class="d-grid mt-4">
-                            <button class="btn btn-primary" id="apply-btn" onclick="applySettings()">Apply</button>
-                        </div>
-
+                        </select></div>
                     </div>
                 </div>
+                </div>
+                <div class="hs-save"><button class="btn btn-primary" id="apply-btn" onclick="applySettings()">Apply</button></div>
             </div>
         </div>
     </div>
@@ -171,6 +158,7 @@
             tog.classList.remove('on');
             grp.style.display = '';
         }
+        tog.setAttribute('aria-checked', ponAutoEnabled ? 'true' : 'false');
         updateEthPortUI();
     }
 
@@ -182,6 +170,12 @@
     }
 
     function togglePonAuto() { setPonAutoUI(!ponAutoEnabled); }
+    // Enter and Space work as a click, but not while the form is locked
+    document.getElementById('pon-auto-toggle').addEventListener('keydown', function(e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        e.preventDefault();
+        if (!e.repeat && !this.hasAttribute('disabled')) togglePonAuto();
+    });
 
     // ---------------------------------------------------------------
     // Overlay
@@ -240,7 +234,7 @@
         var clean = mac.replace(/:/g, '');
         if (!/^[0-9A-Fa-f]{12}$/.test(clean)) return 'Invalid MAC \u2014 must be XX:XX:XX:XX:XX:XX';
         if (clean === '000000000000') return 'MAC address cannot be all zeros';
-        if (clean === 'ffffffffffff') return 'MAC address cannot be broadcast';
+        if (clean.toLowerCase() === 'ffffffffffff') return 'MAC address cannot be broadcast';
         return null;
     }
 
@@ -307,12 +301,14 @@
     // Load current values from CGI
     // ---------------------------------------------------------------
     var hwSerialKeep = false;   // the stored serial failed the page's check, so it is not in the field: blank keeps it
+    var loaded = false;         // false: the fields are not the router's own values, so Apply must not send them
     function loadStatus() {
         setFormLocked(true);
         showOverlay('Loading\u2026');
         fetch('/cgi-bin/lme.cgi?action=system_status', { cache: 'no-store' })
             .then(function(r) { return r.json(); })
             .then(function(d) {
+                if (d.pon_mode === undefined) throw new Error('no settings in the answer');   // an error message, for example
                 // A stored hostname that validateHostname() refuses (the stock "RTK_GW" has an
                 // underscore) is not put in the field: Apply would stop on it and also hold back the
                 // serial, MAC and PON settings. It is shown as the placeholder instead; blank keeps it.
@@ -352,6 +348,7 @@
                     if (psel.options[j].value === port) { psel.selectedIndex = j; break; }
                 }
                 setPonAutoUI(d.pon_auto === 1 || d.pon_auto === '1' || d.pon_auto === true);
+                loaded = true;
                 hideOverlay(function() { setFormLocked(false); });
             })
             .catch(function() {
@@ -372,6 +369,7 @@
     }
 
     function applySettings() {
+        if (!loaded) { toastr['error']('The settings did not load from the router, so nothing was saved. Loading them again.'); loadStatus(); return; }
         var hnVal  = document.getElementById('device-name').value.trim();
         var hnErr  = validateHostname(hnVal);
         setFieldError('device-name', 'device-name-err', hnErr);
