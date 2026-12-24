@@ -81,6 +81,7 @@ copy_net() {
 # radio2 0|1 - the 2.4 GHz repeater off / on, in the memory only
 radio2() {
     mib set $T2.5.wlanDisabled $((1 - $1)) >/dev/null 2>&1; mib set REPEATER_ENABLED2 $1 >/dev/null 2>&1
+    [ -x $APPLY ] || chmod 755 $APPLY 2>/dev/null
     $APPLY restart 2g 5 >> $LOG 2>&1; local _r=$?
     if [ $1 = 0 ]; then ifconfig $P2 down 2>/dev/null; else sysconf multi_ap_agent_restart >/dev/null 2>&1; fi
     return $_r

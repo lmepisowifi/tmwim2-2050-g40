@@ -345,7 +345,7 @@ hotspot_teardown() {
     (
         LMEHSPT_LIB_ONLY=1
         . "$ROOT/lmehspt.sh" --lib
-        command -v cleanup_old_hotspot >/dev/null 2>&1 && cleanup_old_hotspot
+        type cleanup_old_hotspot >/dev/null 2>&1 && cleanup_old_hotspot
     ) >/dev/null 2>&1 || true
     return 0
 }

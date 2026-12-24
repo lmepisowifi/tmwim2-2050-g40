@@ -1132,7 +1132,7 @@ EOF_OMCI_FIELDS
         OMCI_RUNNING=false
         busybox pidof omci_app >/dev/null 2>&1 && OMCI_RUNNING=true
         OMCI_CLI_OK=false
-        command -v omcicli >/dev/null 2>&1 && OMCI_CLI_OK=true
+        type omcicli >/dev/null 2>&1 && OMCI_CLI_OK=true
 
         OMCI_TMO=""
         if busybox timeout 1 true 2>/dev/null; then
@@ -2884,7 +2884,7 @@ PLAN_EOT
             exit 0
         fi
 
-        if [ "$OC_ONLY_DBG" = "1" ] && command -v omcicli >/dev/null 2>&1; then
+        if [ "$OC_ONLY_DBG" = "1" ] && type omcicli >/dev/null 2>&1; then
             # Debug level only: apply live, no omci_app restart
             _W=$(_omci_lvl_word "$OC_NEW_DBG")
             printf "Status: 200 OK\r\n"

@@ -626,6 +626,9 @@ do_apply() {
     if [ -z "$_lat" ] || [ -z "$_url" ] || [ -z "$_sum" ]; then
         set_status "failed"; log "ERROR: manifest incomplete (need version/url/sha256)"; return 1
     fi
+    if ver_gt "$(now_ver)" "$_lat"; then
+        set_status "failed"; log "this router has $(now_ver), the $OTA_CHANNEL channel is at $_lat — nothing was changed"; return 1
+    fi
     if ! _url_ok "$_url"; then
         set_status "failed"; log "ERROR: refusing url outside repo (Releases or jsDelivr): $_url"; return 1
     fi
@@ -1374,7 +1377,10 @@ do_rollback() {
         _rb_h="$ROOT/hotspot$RB"; [ -d "$_rb_h" ] || _rb_h=/nonexistent
         _carry_custom "$ROOT/www2$RB" "$_rb_h" "$ROOT" || log "  some uploads could not be copied (flash full?)"
         merge_startup_markers "$ROOT/www2$RB/sh/startup.sh" "$ROOT/www2/sh/startup.sh"
+        # the Hotspot module was installed after the update: its pages are only in the www2 that goes away now
+        [ -d "$ROOT/hotspot$RB" ] || [ ! -d "$ROOT/hotspot" ] || { cp -a "$ROOT/www2$RB"/hotspot*.html "$ROOT/www2/"; cp -a "$ROOT/www2$RB/cgi-bin/hotspot.cgi" "$ROOT/www2/cgi-bin/"; } 2>/dev/null
     fi
+    [ -x "$ROOT/module_ctl.sh" ] && "$ROOT/module_ctl.sh" reconcile >/dev/null 2>&1      # and one that was removed after the update stays removed
     [ -f "$ROOT/VERSION.ota_old" ] && mv "$ROOT/VERSION.ota_old" "$VERSION_FILE"
     # the scheduled update installed the same version again within hours
     [ "$_rb_from" = "$(now_ver)" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"

@@ -136,7 +136,7 @@ pd_int() {
 # ── wscd presence / state ─────────────────────────────────────────────────────
 wscd_bin_ok() {
     [ -x "$WSCD" ] && return 0
-    _wb=$(command -v wscd 2>/dev/null)
+    _wb=""; for _wd in /bin /usr/bin /sbin /usr/sbin; do [ -x "$_wd/wscd" ] && { _wb="$_wd/wscd"; break; }; done
     if [ -n "$_wb" ] && [ -x "$_wb" ]; then
         WSCD="$_wb"
         return 0

@@ -334,6 +334,7 @@
         .then(function(j){
             if (!j.channel) { toastr.error(j.error || 'Could not save the channel.', 'Error'); setChannelUi(old); return; }
             setChannelUi(j.channel);
+            document.getElementById('update-btn').style.display = 'none';      // it belonged to the other channel
             toastr.success('This router follows ' + CH_NAMES[j.channel] + ' now.', 'Release channel');
             doCheck(); loadChangelog();
         })

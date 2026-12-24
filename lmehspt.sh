@@ -3777,7 +3777,8 @@ restart_stale_bot() {
 # Guard: if the admin UI stopped the hotspot, exit without starting.
 # Default is "1" (missing var → start normally) so the very first run,
 # before the admin page has ever saved anything, still works.
-if [ "${HOTSPOT_ENABLED:-1}" != "1" ] && [ "$1" != "--force" ] && [ -z "$LMEHSPT_LIB_ONLY" ]; then
+# --force too: only ota.sh uses it, and the ota.sh of 1.6.4 (M2) starts a hotspot that the admin switched off
+if [ "${HOTSPOT_ENABLED:-1}" != "1" ] && [ -z "$LMEHSPT_LIB_ONLY" ]; then
     exit 0
 fi
 
@@ -3793,7 +3794,7 @@ if ! mkdir $STARTING 2>/dev/null; then
 fi
 echo $$ > $STARTING/pid
 trap 'rm -f $STARTING/pid; rmdir $STARTING 2>/dev/null' EXIT
-_stopped_meanwhile() { [ "$1" != "--force" ] && $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null; }
+_stopped_meanwhile() { $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null; }
 nodemcu_fix_ip
 wait_for_wlan_ready
 _stopped_meanwhile "$1" && exit 0

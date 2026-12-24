@@ -195,6 +195,13 @@
 - **A repeater used as WAN** is the WAN again after switching it off and on.
 - **An unconfirmed WiFi change** also goes back completely while the hotspot is just starting.
 - **Debug logs in RAM** have a size limit.
+- **Updates: fixes from the bug check.**
+  - An update does not start a hotspot that you switched off.
+  - Roll back keeps the Hotspot pages when the module was installed after the update.
+  - "Update now" never installs a lower version, for example right after you changed the release channel.
+- **Uninstalling the Hotspot module cleans up at once.** Its firewall rules stayed until the next restart, so the hotspot WiFi had no internet.
+- **2.4 GHz repeater backup:** it works again after an update of the PGN6401V. A program it needs had lost its permission to run.
+- **OMCI settings:** the debug level is changed without a restart again, and the page no longer says that omcicli is missing.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
