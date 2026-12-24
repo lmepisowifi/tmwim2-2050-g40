@@ -2216,7 +2216,7 @@ function updateAvailCoinsRow(d) {
     if (amt > 0) {
       // Both types enabled: the row opens the choose view (4.4.4). Else read-only, as today.
       var tap = (coinMode() === 'both');
-      val.textContent = '\u20B1' + amt + (tap ? ' \u203a' : '');
+      val.textContent = LME_CUR + amt + (tap ? ' \u203a' : '');
       row.style.display = 'flex';
       setCoinRowTap(row, tap);
     } else {

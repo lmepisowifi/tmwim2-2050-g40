@@ -686,6 +686,10 @@ mf_reconcile() {
         # (free) time on the new MAC's paid time.
         [ "$_mf_time_moved" = 1 ] && type rv_reconcile_mac >/dev/null 2>&1 && rv_reconcile_mac "$PREV_MAC" "$CLIENT_MAC"
         [ "$MF_DATA_VERDICT" = "ok" ] && _mf_data_move "$PREV_MAC" "$CLIENT_MAC"
+        # paused by the router, not by the customer: that goes with the time, or Auto-Resume does not work on the new address
+        _mf_ap=/lmepisowifi/hotspot_data/auto_paused.txt
+        [ "$_mf_time_moved" = 1 ] && $BB grep -qx "$PREV_MAC" "$_mf_ap" 2>/dev/null \
+            && $BB sed "s/^$PREV_MAC\$/$CLIENT_MAC/" "$_mf_ap" > "$_mf_ap.tmp" 2>/dev/null && $BB mv "$_mf_ap.tmp" "$_mf_ap"
         _mf_coin_move "$PREV_MAC" "$CLIENT_MAC"
         # the upload mark of the old address: the watchdog gives the new one its own
         [ "$_mf_time_moved" = 1 ] && iptables -t mangle -S FORWARD 2>/dev/null | $BB grep -i -e "--mac-source $PREV_MAC " | $BB sed 's/^-A/-D/' \

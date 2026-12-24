@@ -490,17 +490,20 @@ function pollUntilBack() {
 // ===================================================================
 // Schedule: load from CGI
 // ===================================================================
+var schedLoaded = false;
 function loadSchedule() {
     setFormLocked(true);
     fetch('/cgi-bin/lme.cgi?action=reboot_sched_get', { cache: 'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(d) {
+            schedLoaded = true;
             applyScheduleToUI(d);
             setFormLocked(false);
         })
         .catch(function() {
             setFormLocked(false);
-            // non-fatal — schedule feature may not be wired yet
+            document.getElementById('sched-badge-txt').textContent = 'Unknown';
+            toastr['error']('The schedule could not be loaded.');
         });
 }
 
@@ -574,6 +577,7 @@ function updateSchedBadge(mode, d) {
 // Schedule: save
 // ===================================================================
 function saveSchedule() {
+    if (!schedLoaded) { toastr['error']('The settings did not load from the router, so nothing was saved. Loading them again.'); loadSchedule(); return; }
     var mode = currentTab;
     var body = 'mode=' + encodeURIComponent(mode);
 

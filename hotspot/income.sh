@@ -126,8 +126,10 @@ save() {
         echo "INCOME_DAY_ID=\"$INCOME_DAY_ID\""
         echo "INCOME_HOURS=\"$INCOME_HOURS\""
         [ -n "$INCOME_MONTH_FROM" ] && echo "INCOME_MONTH_FROM=\"$INCOME_MONTH_FROM\""
+        echo "INCOME_END=1"
     } > "$F.tmp" 2>/dev/null
-    mv "$F.tmp" "$F" 2>/dev/null
+    # On a full flash the file is cut short: then keep the old one (INCOME_END is its last line)
+    if bb grep -q '^INCOME_END=1' "$F.tmp" 2>/dev/null; then mv "$F.tmp" "$F" 2>/dev/null; else rm -f "$F.tmp" 2>/dev/null; fi
 }
 
 # SYNCED is set to 1 when the wall clock looks valid (NTP done)

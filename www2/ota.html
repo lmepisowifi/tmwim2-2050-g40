@@ -243,6 +243,7 @@
                 } else if (st === 'failed' || st === 'rolledback') {
                     clearInterval(pollTimer); pollTimer = null;
                     setBadge(st === 'rolledback' ? 'Rolled back' : 'Failed', 'badge-err');
+                    document.getElementById('update-btn').disabled = false;
                     toastr.error('Update did not complete — see the log. The device was restored.', 'Update failed');
                 } else {
                     setBadge(st === 'waiting' ? 'Waiting: a customer is inserting coins' : 'Working: ' + st, 'badge-busy');
@@ -304,7 +305,7 @@
             if (j.auto === '1') toastr.success('New versions install automatically during the 6-hour check.', 'Automatic updates on');
             else toastr.info('You will be notified of updates but choose when to install.', 'Automatic updates off');
         })
-        .catch(function(){ toastr.error('Could not save the setting.', 'Error'); });
+        .catch(function(){ toastr.error('Could not save the setting.', 'Error'); loadConfig(); });
     }
 
     var CH_NAMES = { stable:'Stable', lts:'Long-term', dev:'Dev' }, channel = 'stable';

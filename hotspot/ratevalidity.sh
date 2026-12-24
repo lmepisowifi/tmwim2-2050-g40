@@ -588,6 +588,7 @@ rv_snapshot_live() {
         return 1
     fi
 
+    _flash_room || return 1
     : > "${RV_FROZEN_FILE}.tmp"
 
     # Carry over every existing frozen row EXCEPT one whose MAC is also

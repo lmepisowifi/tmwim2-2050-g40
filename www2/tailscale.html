@@ -220,6 +220,7 @@ var currentRoutes = [];
 // and false again after a successful save / explicit Refresh. While true the
 // 5s status poll must NOT overwrite those fields, otherwise an unsaved change
 // snaps back to the server's value.
+var cfgLoaded = false;       // the fields were filled from an answer at least once
 var cfgDirty = false;
 var _statusSeq = 0;   // drop out-of-order status responses
 function markDirty(){ cfgDirty = true; }
@@ -266,7 +267,8 @@ function applyStatus(d){
     // Config fields (toggles, hostname, tags, routes) are only synced from the
     // server while the user has no unsaved edits, so a slow "Save & Apply"
     // doesn't get its toggles reverted by the background poll.
-    if (!cfgDirty) {
+    if (!cfgDirty || !cfgLoaded) {
+        cfgLoaded = true; cfgDirty = false;
         document.getElementById('ts-ssh').classList.toggle('on', !!d.ssh);
         document.getElementById('ts-exit').classList.toggle('on', !!d.exit_node);
         document.getElementById('ts-accept-routes').classList.toggle('on', !!d.accept_routes);
@@ -450,6 +452,7 @@ function toggleEnabled(){
 }
 
 function saveConfig(){
+    if (!cfgLoaded) { toastr.error('The settings did not load from the router, so nothing was saved. Loading them again.'); loadStatus(); return; }
     var routes = currentRoutes.join(',');
     var ssh = document.getElementById('ts-ssh').classList.contains('on') ? '1' : '0';
     var exit_node = document.getElementById('ts-exit').classList.contains('on') ? '1' : '0';

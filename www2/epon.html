@@ -260,6 +260,7 @@
     // ---------------------------------------------------------------
     // Load current values
     // ---------------------------------------------------------------
+    var loaded = false;
     function loadStatus() {
         setFormLocked(true);
         showOverlay('Loading\u2026');
@@ -274,6 +275,7 @@
                     overlayTxt.textContent = 'EPON Settings are only available when the device is in EPON mode. Change the PON mode in System \u2192 Settings.';
                     return; // leave overlay up, form stays locked
                 }
+                loaded = true;
                 document.getElementById('loid').value        = d.loid        || '';
                 document.getElementById('loid-passwd').value = d.loid_passwd || '';
                 buildLlidTable(d.llids || []);
@@ -289,6 +291,7 @@
     // Apply settings
     // ---------------------------------------------------------------
     function applyEponSettings() {
+        if (!loaded) { toastr['error']('The settings did not load from the router, so nothing was saved. Loading them again.'); loadStatus(); return; }
         var loidVal   = document.getElementById('loid').value.trim();
         var loidPwVal = document.getElementById('loid-passwd').value.trim();
 

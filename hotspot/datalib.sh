@@ -33,7 +33,8 @@ DATA_BACKUP_B="${DATA_BACKUP_B:-${DATA_FILE}_backup_b}"
 DATA_BACKUP_GEN="${DATA_BACKUP_GEN:-${DATA_FILE}_backup_gen}"
 RVD_FROZEN_FILE="${RVD_FROZEN_FILE:-/lmepisowifi/hotspot_data/rate_validity_data.txt}"
 RVD_BOOT_ID_FILE="${RVD_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"   # same name and default as ratevalidity.sh: both must stamp the same boot
-DATA_EMPTY_MARK="${DATA_EMPTY_MARK:-/tmp/hotspot_data_empty_expected}"
+DATA_EMPTY_MARK="${DATA_EMPTY_MARK:-/lmepisowifi/hotspot_data/.data_empty}"      # on flash, as .users_empty: used-up data must not come back after a reboot
+[ ! -e /tmp/hotspot_data_empty_expected ] || { [ -s "$DATA_FILE" ] || : > "$DATA_EMPTY_MARK"; $BB rm -f /tmp/hotspot_data_empty_expected; } 2>/dev/null   # where it was before
 DATA_METER_PID="${DATA_METER_PID:-/tmp/hotspot_data_meter.pid}"
 DATA_BEAT="${DATA_BEAT:-/tmp/hotspot_data_beat}"
 DATA_CONFLICTS="${DATA_CONFLICTS:-/tmp/data_conflicts.txt}"
@@ -159,7 +160,7 @@ _data_file_stage_excl() {   # $1 = MAC: stage "${DATA_FILE}.tmp" with every line
 _data_file_commit() {   # commit "${DATA_FILE}.tmp": one atomic mv, then sync (unless $1 = nosync), the empty-expected marker, chmod 600
     $BB mv "${DATA_FILE}.tmp" "$DATA_FILE" || return 1
     [ "$1" = nosync ] || sync
-    if [ -s "$DATA_FILE" ]; then $BB rm -f "$DATA_EMPTY_MARK" 2>/dev/null; else : > "$DATA_EMPTY_MARK" 2>/dev/null; fi
+    if [ -s "$DATA_FILE" ]; then $BB rm -f "$DATA_EMPTY_MARK" 2>/dev/null; else : > "$DATA_EMPTY_MARK" 2>/dev/null; sync; fi
     $BB chmod 600 "$DATA_FILE" 2>/dev/null
     return 0
 }
@@ -217,6 +218,7 @@ data_flush_all() {
     DATA_FLUSH_WROTE=0
     [ -s "$DATA_ACTIVE_FILE" ] || return 0
     [ -f "$DATA_FILE" ] || return 0                     # no data file, so nothing a live row could be mirrored into (I-3 writes it first)
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || return 1      # a full flash cuts the new file short, without an error
     _data_lock_held || { data_lock $DATA_LOCK_POLLS || return 1; _tk=1; }
     read -r _dup _dx < /proc/uptime; _dnow=${_dup%%.*}
     { read -r _dboot < "$RVD_BOOT_ID_FILE"; } 2>/dev/null

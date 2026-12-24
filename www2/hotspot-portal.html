@@ -501,6 +501,7 @@ toastr.options = { positionClass:'toast-top-right', timeOut:3000, progressBar:tr
 
 var _promos = {};          // slotId → {src, filename} or null
 var _pendingLogo = null;
+var _cfgOk = false;         // portal_get was answered: only then do the fields show what the router has
 var _diskInfo = null;      // latest portal_disk_space response
 
 /* ── Disk space ── */
@@ -577,7 +578,8 @@ function loadConfig(keepText) {
     fetch('/cgi-bin/hotspot.cgi?action=portal_get', { cache:'no-store' })
         .then(function(r) { return r.json(); })
         .then(function(d) {
-            if (!d.ok) return;
+            if (!d.ok) throw 0;
+            _cfgOk = true;
             if (!keepText) {
                 document.getElementById('r-title').value = d.title || '';
                 document.getElementById('r-brand').value = d.brand || '';
@@ -602,10 +604,15 @@ function syncPreview() {
 }
 
 /* ── Save branding ── */
+function notLoaded() {
+    if (_cfgOk) return false;
+    toastr.error('The settings did not load from the router, so nothing was saved. Loading them again.'); loadConfig(); return true;
+}
 function saveBranding() {
+    if (notLoaded()) return;
     var title  = document.getElementById('r-title').value.trim();
     var brand  = document.getElementById('r-brand').value.trim();
-    var footer = document.getElementById('r-footer').value;   // allow empty
+    var footer = document.getElementById('r-footer').value.replace(/\s*[\r\n]+\s*/g, ' ');   // one line: the router keeps only the first; empty is allowed
     var cur    = document.getElementById('r-currency').value.trim();   // empty = back to ₱
     if (!title) { toastr.warning('Title cannot be empty.'); return; }
     fetch('/cgi-bin/hotspot.cgi?action=portal_set', {
@@ -614,6 +621,7 @@ function saveBranding() {
     }).then(function(r){return r.json();}).then(function(d){
         if (d.ok) {
             toastr.success('Branding saved.');
+            loadConfig();             // shows what is stored: some characters are left out
             reloadPreview();
             try { sessionStorage.setItem('lme_cur', d.currency || '₱'); } catch (e) {}
         }
@@ -687,6 +695,7 @@ function uploadLogo() {
 }
 
 async function resetLogo() {
+    if (notLoaded()) return;
     if (!(await lmeConfirm('Reset logo back to the default favicon.ico?', {title:'Reset logo', okText:'Reset'}))) return;
     fetch('/cgi-bin/hotspot.cgi?action=portal_set', {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'},

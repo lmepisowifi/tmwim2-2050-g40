@@ -359,6 +359,12 @@ printf '%s' "$AMOUNT" | grep -qE '^[0-9]+$'        || _err "Invalid amount"
 
 SESSION_PATH="/tmp/coin_sessions/${SID}"
 RESULT_PATH="/tmp/coin_sessions/${SID}.result"
+GOT_PATH="/tmp/coin_sessions/${SID}.got.result"      # how many pesos of this session were credited (the .result has what was spent, with saved coins)
+# More coins in the signed recovery report than were credited: the router restarted while the customer was inserting.
+_more_coins() {
+    _GOT=$(cat "$GOT_PATH" 2>/dev/null); case "$_GOT" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$RECOVER" = 1 ] && [ "$AMOUNT" -gt "$_GOT" ]
+}
 NOW=$(awk '{print int($1)}' /proc/uptime)
 
 if [ "$RECOVER" = "1" ]; then
@@ -377,7 +383,7 @@ if [ "$RECOVER" = "1" ]; then
 
     # Idempotency: if this exact recovery SID was already credited (NodeMCU
     # retried on a later boot before clearing its flash), don't double-grant.
-    if [ -f "$RESULT_PATH" ]; then
+    if [ -f "$RESULT_PATH" ] && ! _more_coins; then
         PREV_MIN=$(awk '{print $2}' "$RESULT_PATH")
         _clear_pending "$SID"   # already credited → mirror no longer needed
         _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
@@ -482,7 +488,10 @@ fi
 _lock
 # Again, now that nobody else can write it: a NodeMCU that got no answer in time sends the report a second time, and the page's rescue may run at the
 # same moment. Both passed the test above, and the coins were credited twice.
-if [ -f "$RESULT_PATH" ]; then
+_REPORTED=$AMOUNT
+if [ -f "$RESULT_PATH" ] && _more_coins; then
+    AMOUNT=$(( AMOUNT - _GOT ))
+elif [ -f "$RESULT_PATH" ]; then
     _unlock
     PREV_MIN=$(awk '{print $2+0}' "$RESULT_PATH")
     _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
@@ -545,7 +554,11 @@ elif [ "${MINUTES:-0}" -eq 0 ] && [ "${DBYTES:-0}" = 0 ]; then _strike_add; fi
 # REPLACES the pre-top-up balance rather than adding to it — BANKED was
 # already folded into TOTAL_FOR_TIME above, so re-adding it here would
 # double-count it.
-_bank_set "$CLIENT_MAC" "$BANK_AFTER"
+if ! _bank_set "$CLIENT_MAC" "$BANK_AFTER" && [ "$BANK_AFTER" != "$BANKED" ]; then
+    # Nothing is credited yet: the NodeMCU keeps the coins and asks again
+    _unlock
+    _err "try_again"
+fi
 
 # Total pesos that actually earned THIS grant — the pre-existing banked
 # balance plus whatever landed this session, minus whatever still didn't
@@ -567,6 +580,11 @@ if [ "${MINUTES:-0}" -gt 0 ]; then
     EXISTING=$(grep "^$CLIENT_MAC " "$SESSION_FILE" 2>/dev/null | head -1)
     [ -n "$EXISTING" ] || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
     PAUSED=$(grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | head -1)
+    # Paused time whose "Valid" limit has passed is gone, as with a voucher or a Resume (login.sh). rv_grant below drops its row.
+    if [ -n "$PAUSED" ] && [ -z "$EXISTING" ] && type rv_peek_forfeit >/dev/null 2>&1; then
+        rv_peek_forfeit "$CLIENT_MAC" "$NOW"
+        [ "${RV_FORFEITABLE:-0}" -gt 0 ] && PAUSED=$(printf '%s' "$PAUSED" | awk -v f="$RV_FORFEITABLE" '{ r = $3 - f; t = ($4 == "" ? $3 : $4) - f; if (r > 0) printf "%s paused %d %d", $1, r, (t < r ? r : t) }')
+    fi
     # A customer who is running DATA keeps running data: a time purchase is balance-only (A-19, D-8). Only reachable when a data session exists.
     BALANCE_ONLY=0
     [ -s "$DATA_ACTIVE_FILE" ] && [ -z "$EXISTING" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null && BALANCE_ONLY=1
@@ -711,6 +729,7 @@ esac
 # would credit these coins again.
 # AMOUNT MINUTES BYTES MODE (A-18). A time-only install keeps the two-field marker exactly as before; coin.sh reads a missing field as 0 / grant.
 if [ "$DATA_ON" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
+printf '%s\n' "$_REPORTED" > "$GOT_PATH"
 _clear_pending "$SID"
 _unlock
 

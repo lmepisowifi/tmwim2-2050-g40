@@ -200,6 +200,7 @@ function fmtWindow(t){
 var BAD_WHY={fields:'malformed row',duration:'bad duration',type:'unknown type',amount:'bad amount',validity:'bad window'};
 var ERR_TEXT={
     missing_code:'Enter a voucher code',
+    flash_full:'The router storage is full. Remove uploaded sounds or pictures first.',
     missing_duration:'Enter a valid duration (minutes)',
     bad_duration:'The duration is not valid (1 minute or more)',
     bad_type:'Unknown voucher type',
@@ -269,7 +270,9 @@ function loadVouchers(){
 /* Whole number of digits only (the server stays authoritative); returns the integer or null. */
 function digitsToInt(str){ str=String(str).trim(); return /^\d{1,7}$/.test(str) ? parseInt(str,10) : null; }
 
+var _adding=false;       // a double click made two vouchers
 function addVoucher(){
+    if (_adding) return;
     var code   = document.getElementById('v-code').value.trim().toUpperCase();
     var isData = document.getElementById('v-type').value==='data' && document.getElementById('v-type-wrap').style.display!=='none';
     if (!code) code=randomCode();
@@ -292,6 +295,7 @@ function addVoucher(){
         if (vmin===null||vmin<1||vmin>999999){ toastr.warning(ERR_TEXT.bad_validity); return; }
         body+='&validity='+vmin;
     }
+    _adding=true;
     fetch('/cgi-bin/hotspot.cgi?action=voucher_add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
           body:body})
     .then(function(r){ return r.json(); })
@@ -304,7 +308,8 @@ function addVoucher(){
             loadVouchers();
         } else { toastr.error('Add failed: '+(ERR_TEXT[d.error]||d.error||'')); }
     })
-    .catch(function(){ toastr.error('Network error'); });
+    .catch(function(){ toastr.error('Network error'); })
+    .then(function(){ _adding=false; });
 }
 
 function randomCode(){

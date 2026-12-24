@@ -77,7 +77,7 @@ elif [ "$_ACT_PRE" = "portal_css_save" ] || [ "$_ACT_PRE" = "portal_css_draft" ]
     # %-encoded). Anything cut short by this cap fails the css_len cross-check
     # in _pcss_read_post instead of being saved as a truncated stylesheet.
     [ "$CONTENT_LENGTH" -gt 61440   ] && CONTENT_LENGTH=61440
-elif [ "$_ACT_PRE" = "users_import" ] || [ "$_ACT_PRE" = "data_import" ]; then
+elif [ "$_ACT_PRE" = "users_import" ] || [ "$_ACT_PRE" = "data_import" ] || [ "$_ACT_PRE" = "coins_import" ]; then
     # A url-encoded users.txt (colons/spaces expand to %XX) needs more room
     # than the default cap for any deployment beyond a handful of users.
     [ "$CONTENT_LENGTH" -gt 1048576  ] && CONTENT_LENGTH=1048576
@@ -2104,6 +2104,7 @@ fi
 # other paused row.
 # ================================================================
 if qs_has "action=users_import"; then
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || err_json "flash_full"
     read_body
 
     fget() {
@@ -2246,6 +2247,7 @@ fi
 # answer is data_unavailable and nothing is touched.
 # ================================================================
 if qs_has "action=data_import"; then
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || err_json "flash_full"
     read_body
 
     fget() {
@@ -2363,6 +2365,7 @@ if qs_has "action=coins_export"; then
 fi
 
 if qs_has "action=coins_import"; then
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || err_json "flash_full"
     read_body
     _ci() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | urldecode; }
     MODE=$(_ci mode | $BB tr -cd 'a-z')
@@ -2614,6 +2617,7 @@ if qs_has "action=voucher_add"; then
     # change (e.g. resurrecting a code a customer just redeemed).
     # Staged BESIDE the file (flash, like voucher_del and login.sh), not in
     # /tmp: the mv is then a rename, not a copy and a delete (spec 6.3.1, O6-1).
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || err_json "flash_full"
     _lock
     VCH_RC=0
     $BB grep -v "^$CODE " "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" 2>/dev/null || VCH_RC=$?

@@ -464,8 +464,9 @@ _rescue_sid() {
     [ -n "$_rs_m" ] || return 0
     _lock
     if [ -f "/tmp/coin_sessions/$1.result" ]; then _unlock; return 0; fi
-    _bank_add "$_rs_m" "$_rs_a"
-    printf '%s 0\n' "$_rs_a" > "/tmp/coin_sessions/$1.result"
+    # Not written (flash full): then it is not done either, and the coin slot's own report still counts
+    _bank_add "$_rs_m" "$_rs_a" || { _unlock; return 1; }
+    printf '%s 0\n' "$_rs_a" > "/tmp/coin_sessions/$1.result"; printf '%s\n' "$_rs_a" > "/tmp/coin_sessions/$1.got.result"
     _clear_pending "$1"
     _unlock
     /lmepisowifi/hotspot/income.sh add "$_rs_a" >/dev/null 2>&1
@@ -687,6 +688,12 @@ _cv_grant_time() {
     if [ -n "$_pl" ]; then
         _pr=$(printf '%s' "$_pl" | $BB awk '{print $3+0}'); _pt=$(printf '%s' "$_pl" | $BB awk '{print $4+0}')
         [ "$_pt" -ge "$_pr" ] || _pt=$_pr
+        # Paused time whose "Valid" limit has passed is gone (login.sh does the same). rv_grant below drops its row.
+        if [ "$_gmode" != EXTEND ] && type rv_peek_forfeit >/dev/null 2>&1; then
+            rv_peek_forfeit "$CLIENT_MAC" "$_CV_NOW"
+            _pr=$(( _pr - ${RV_FORFEITABLE:-0} )); [ "$_pr" -gt 0 ] || _pr=0
+            _pt=$(( _pt - ${RV_FORFEITABLE:-0} )); [ "$_pt" -ge "$_pr" ] || _pt=$_pr
+        fi
     fi
     case "$_gmode" in
     EXTEND)
@@ -759,6 +766,7 @@ if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
     [ "$_CV_RT" = 1 ] || ! type users_orphan_to_paused >/dev/null 2>&1 || users_orphan_to_paused "$CLIENT_MAC"
     [ -s "$DATA_ACTIVE_FILE" ] && $BB grep -q "^$CLIENT_MAC " "$DATA_ACTIVE_FILE" 2>/dev/null && _CV_RD=1
     _cvp=$($BB grep "^$CLIENT_MAC paused " "$USERS_FILE" 2>/dev/null | $BB head -1 | $BB awk '{print $3+0}')
+    [ "${_cvp:-0}" = 0 ] || ! type rv_peek_forfeit >/dev/null 2>&1 || { rv_peek_forfeit "$CLIENT_MAC" "$_CV_NOW"; _cvp=$(( _cvp - ${RV_FORFEITABLE:-0} )); [ "$_cvp" -gt 0 ] || _cvp=0; }
     case "${_cvp:-0}" in 0) ;; *) _CV_BT=1 ;; esac
     [ -f "$DATA_FILE" ] && _cvd=$($BB awk -v m="$CLIENT_MAC" '$1==m{printf "%.0f",$2; exit}' "$DATA_FILE" 2>/dev/null)
     case "${_cvd:-0}" in 0|*[!0-9]*) ;; *) _CV_BD=1 ;; esac
@@ -1066,9 +1074,12 @@ start)
                         # requests can both pass through.
                         if [ -f "/tmp/coin_sessions/${LOCK_SID}.result" ]; then
                             _unlock
+                        elif ! _bank_add "$CLIENT_MAC" "$R_STALE_AMT"; then
+                            _unlock
+                            _err "The router storage is full. Please tell the owner."       # flash full: the coins stay where they are, and the coin slot's own report still counts
                         else
-                            _bank_add "$CLIENT_MAC" "$R_STALE_AMT"
                             printf '%s 0\n' "$R_STALE_AMT" > "/tmp/coin_sessions/${LOCK_SID}.result"
+                            printf '%s\n' "$R_STALE_AMT" > "/tmp/coin_sessions/${LOCK_SID}.got.result"
                             _unlock
                             # This rescue bypasses coin_result.sh entirely, which is
                             # normally the only place a physically-inserted coin gets
@@ -1118,8 +1129,7 @@ start)
             # already cleared its mirror), but drop it here too in case it's
             # somehow still sitting on flash, for the same reason as above.
             # Coins of a customer who closed the page and whose NodeMCU never reported go to their saved coins first.
-            _rescue_sid "$LOCK_SID" "$NODE_ID"
-            _clear_pending "$LOCK_SID"
+            _rescue_sid "$LOCK_SID" "$NODE_ID" && _clear_pending "$LOCK_SID"
             rm -f "$LOCK_FILE" "/tmp/coin_sessions/${LOCK_SID}" \
                 "/tmp/coin_sessions/${LOCK_SID}.miss" "/tmp/coin_sessions/${LOCK_SID}.amt" \
                 "/tmp/coin_sessions/${LOCK_SID}.rem"
@@ -1224,6 +1234,9 @@ _log "[start] NodeMCU raw reply: '$RESP'"
         _ok "{\"sid\":\"$SID\",\"timeout\":$COIN_TIMEOUT,\"amount\":$BANKED,\"minutes\":${_MIN}${PSFX}}"
     else
         _coin_alert "NODEMCU_OFFLINE" "SID=${SID} no response from NodeMCU (node ${NODE_ID}) at ${_N_IP}:${_N_PORT}/start"
+        # Perhaps only its answer got lost: then the coin slot is open for a session that nobody has, and refuses everybody for minutes
+        _md5 "${_N_PSK}:${SID}:cancel"
+        ( wget -q -T 5 -O /dev/null "http://${_N_IP}:${_N_PORT}/cancel?sid=${SID}&sig=${_MD5}" >/dev/null 2>&1 </dev/null & )
         rm -f "/tmp/coin_sessions/${SID}" "$LOCK_FILE"
         _err "Coinslot Offline, notify the vendo owner if this persists."
     fi

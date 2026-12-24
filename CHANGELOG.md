@@ -178,6 +178,16 @@
 - **The Telegram page is much shorter.** It has four tabs now: Alerts, Alert Texts, Commands and Bot Replies. The switch of the bot is at the top of every tab, and each setting is one line. Press Edit beside a text to change it: its placeholders and the preview open under that line. A dot on a tab shows changes that are not saved yet, and "Use default" brings back the built-in text for one message. All functions and saved settings are the same as before.
 - **Telegram: Save does nothing while the page could not load.** Before, pressing Save after a failed load replaced the token or all your texts with nothing.
 - **WAN Profiles: choose the default route from a list.** The new "Default route" list above the profiles shows every routed connection with its address. Pick one and press Apply: it gets the default route, the others lose it, and only the connections that change are reconnected. Before, you had to edit two profiles, with no internet in between.
+- **Coins, time and data: fixes from a bug check.**
+  - Time whose "Valid" limit had passed came back without a limit when the customer paid the next coin. It is gone now, as with a voucher.
+  - Used-up data came back after a reboot when nobody else had data.
+  - Coins that fell while only the router restarted are credited when the coin slot reports them.
+  - When the router storage is full, data balances, income and vouchers are kept as they are instead of being emptied, and the page says why nothing was saved.
+  - A speed limit like 12.5 Mbit/s left customers almost nothing for games and small packets.
+  - Auto-Resume also works when the phone came back with a new address.
+  - When the answer of the coin slot gets lost at the start, the slot is closed again, instead of saying "offline" to everybody for minutes.
+- **Admin pages: Save does nothing for settings that did not load.** After a failed load a page showed empty fields, and Save stored exactly that. Fixed on Hotspot Controls, Internet Rates, Portal, Tailscale, GPON, EPON, Reboot and Dashboard Layout.
+- **Smaller page fixes.** A portal footer in several lines is kept (as one line). A tab character in a Telegram text no longer blocks the texts. 1.5 hours in a time rate is refused instead of saved as 1 hour. Speed limits with a decimal point are shown and saved as they are. The Update button works again after a failed update. A double click makes one voucher, not two. The import of saved coins takes large files.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

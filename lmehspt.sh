@@ -1705,15 +1705,10 @@ get_ip_for_mac() {
 # Convert a tc-normalised rate string (mbit/kbit/gbit/bit — see _norm_rate)
 # into an integer kbit value, for arithmetic like the equal-share divide
 # below. Unrecognised input yields 0.
-_rate_to_kbit() {
-    local r="$1" num
-    case "$r" in
-        *gbit) num=${r%gbit}; echo $(( num * 1000000 )) ;;
-        *mbit) num=${r%mbit}; echo $(( num * 1000 )) ;;
-        *kbit) num=${r%kbit}; echo $(( num )) ;;
-        *bit)  num=${r%bit};  echo $(( num / 1000 )) ;;
-        *) echo 0 ;;
-    esac
+_rate_to_kbit() {      # awk: the shell cannot count with "12.5"
+    $BB awk -v r="$1" 'BEGIN { n = r + 0; k = 0
+        if (r ~ /gbit$/) k = n * 1000000; else if (r ~ /mbit$/) k = n * 1000; else if (r ~ /kbit$/) k = n; else if (r ~ /bit$/) k = n / 1000
+        printf "%.0f\n", k }'
 }
 
 # Cached result of the tc -batch capability probe below (empty = not yet

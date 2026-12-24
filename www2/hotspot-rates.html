@@ -272,6 +272,7 @@ function collectRates(){
     for(i=0;i<rows.length;i++){
         entry=rows[i]; p=entry.querySelector('.cr-peso').value.trim(); v=entryValidity(entry);
         t=dhmToMins(entry.querySelector('.cr-days').value,entry.querySelector('.cr-hours').value,entry.querySelector('.cr-mins').value);
+        if([].some.call(entry.querySelectorAll('.cr-duration input'),function(x){ return /[^0-9]/.test(x.value.trim())||x.validity.badInput; })) return {err:'Time rate row '+(i+1)+': days, hours and minutes are whole numbers (1.5 hours = 1 h 30 m)'};
         if(!p && !(t>0) && !(v>0)) continue;
         if(!/^\d{1,6}$/.test(p)||parseInt(p,10)<1) return {err:'Time rate row '+(i+1)+': '+(p?'the peso must be a whole number from 1 to 999999':'enter how many pesos')};
         if(!(t>0)) return {err:'Time rate row '+(i+1)+': enter the time'};
@@ -408,13 +409,14 @@ function showHwnatWarn(state){
 }
 
 /* ── Config load ── */
+var _cfgOk=false;
 var SRV={time:'',data:''};   // the lists as the server last reported/accepted them
 function loadConfig(){
     fetch('/cgi-bin/hotspot.cgi?action=config_get',{cache:'no-store'})
         .then(function(r){return r.json();})
         .then(function(d){
             if(!d.ok){toastr.error('Failed to load config');return;}
-            SRV.time=d.coin_rates||''; SRV.data=d.data_rates||'';
+            _cfgOk=true; SRV.time=d.coin_rates||''; SRV.data=d.data_rates||'';
             buildRateRows(SRV.time);
             buildDataRows(SRV.data);
             showHwnatWarn(d.hwnat_state);
@@ -427,6 +429,7 @@ function loadConfig(){
    A list that is meant to be empty goes through the clear mechanism (<list>_clear=1): an empty
    field alone can never clear anything on the server. */
 async function saveRates(kind){
+    if(!_cfgOk){ toastr.error('The settings did not load from the router, so nothing was saved. Loading them again.'); loadConfig(); return; }
     var tokens, other, label, field;
     if(kind==='data'){
         var d=collectDataRates();

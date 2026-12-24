@@ -227,6 +227,7 @@
     // ---------------------------------------------------------------
     // Load current values
     // ---------------------------------------------------------------
+    var loaded = false;
     function loadStatus() {
         setFormLocked(true);
         showOverlay('Loading\u2026');
@@ -242,6 +243,7 @@
                     document.getElementById('omci-card').style.display = 'none';
                     return; // leave overlay up, form stays locked
                 }
+                loaded = true;
                 document.getElementById('gpon-sn').value      = d.gpon_sn     || '';
                 document.getElementById('loid').value         = d.loid        || '';
                 document.getElementById('loid-passwd').value  = d.loid_passwd || '';
@@ -259,6 +261,7 @@
     // Apply settings
     // ---------------------------------------------------------------
     function applyGponSettings() {
+        if (!loaded) { toastr['error']('The settings did not load from the router, so nothing was saved. Loading them again.'); loadStatus(); return; }
         var snVal    = document.getElementById('gpon-sn').value.trim().toUpperCase();
         var loidVal  = document.getElementById('loid').value.trim();
         var loidPwVal = document.getElementById('loid-passwd').value.trim();

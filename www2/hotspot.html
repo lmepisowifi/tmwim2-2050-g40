@@ -356,7 +356,7 @@ function parseRateStr(s){
     if(unit==='k')                  unit='kbit';
     if(unit==='mbps')              { val=val*8; unit='mbit'; }  // bytes→bits
     if(unit==='kbps')              { val=val*8; unit='kbit'; }
-    return {val:Math.round(val), unit:unit};
+    return {val:Math.round(val*1000)/1000, unit:unit};
 }
 function setRateField(numId, unitId, rateStr){
     var p=parseRateStr(rateStr);
@@ -375,7 +375,8 @@ function getRateStr(numId, unitId){
 }
 
 /* ── Config load / apply ── */
-var _cfg={};
+var _cfg=null;      // the last answer; without one the switches show nothing true, so nothing is saved
+function notLoaded(){ if(_cfg) return false; toastr.error('The settings did not load from the router, so nothing was saved. Loading them again.'); loadConfig(); return true; }
 function loadConfig(){
     fetch('/cgi-bin/hotspot.cgi?action=config_get',{cache:'no-store'})
         .then(function(r){return r.json();})
@@ -420,6 +421,7 @@ function loadConfig(){
 
 /* ── Save rates ── */
 function saveRates(){
+    if(notLoaded()) return;
     var gr  = getRateStr('r-global-val','r-global-unit');
     var pur = getRateStr('r-user-val','r-user-unit');
     var pub = getRateStr('r-burst-val','r-burst-unit');
@@ -487,6 +489,7 @@ function refreshQdiscStatus(){
 
 /* ── Save session settings ── */
 function saveSessionSettings(){
+    if(notLoaded()) return;
     var ina = document.getElementById('r-inactivity').value.trim();
     var apOn = document.getElementById('ap-toggle').classList.contains('on');
     var arOn = document.getElementById('ar-toggle').classList.contains('on');

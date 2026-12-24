@@ -121,13 +121,16 @@ function loadLayout() {
     fetch('/cgi-bin/lme.cgi?action=get_layout', {cache:'no-store'})
         .then(function(r){ return r.json(); })
         .then(function(d){
+            _layoutOk = true;
             _layout = Array.isArray(d) ? _mergeDefaults(d) : _defaultLayout();
         })
         .catch(function(){ _layout = _defaultLayout(); })
         .then(function(){ render(); });
 }
 
+var _layoutOk = false;       // the router answered: before that the default order is shown, and must not replace the saved one
 function saveLayout() {
+    if (!_layoutOk) { toastr['error']('Your layout did not load from the router, so nothing was saved. Loading it again.'); loadLayout(); return; }
     fetch('/cgi-bin/lme.cgi?action=save_layout', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},

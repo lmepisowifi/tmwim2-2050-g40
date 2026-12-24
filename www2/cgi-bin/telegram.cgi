@@ -57,7 +57,7 @@ HDATA="/lmepisowifi/hotspot_data"
 
 ok_json()  { printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n%s" "$1"; exit 0; }
 err_json() { printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":false,\"error\":\"%s\"}" "$1"; exit 0; }
-esc_json() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
+esc_json() { printf '%s' "$1" | $BB tr '\001-\037\177' ' ' | $BB sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 # Refuses what would break out of an env file that a root shell sources later (same rule as hotspot.cgi).
 env_val_safe() {
