@@ -730,7 +730,8 @@ nm_migrate_legacy_bind() {
     mkdir -p /lmepisowifi/www2/data
     printf '1|%s|%s|%s\n' "$_le" "$_lb" "$_li" > "$NODEMCU_IFACES_FILE"
 }
-nm_migrate_legacy_bind
+# It can switch on that the WiFi password goes to a coin slot: not because somebody who may not decide that looks at the page
+[ "$LME_ROLE" = user ] && ! user_changes wlansecurity || nm_migrate_legacy_bind
 
 # nm_unit_ids  → every configured NodeMCU unit id, space-separated: #1
 # first (only if it has ever been set up), then every row in the extras file.
@@ -876,19 +877,38 @@ nm_user_check() {
     http_err "403 Forbidden" "A coin slot uses this WiFi, and the new name would be sent to it with the password. Your login needs Change on the Security page for that. Nothing was changed."
 }
 
+# in_hotspot BAND IDX: is this WiFi one of the hotspot's right now? Only while the hotspot really runs: when it is off, still starting or has
+# crashed, its WiFis are part of the home network. Read from the files, because the timers below ask minutes after this program was started.
+in_hotspot() {
+    busybox grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null && return 1
+    _ih_p=""; { read -r _ih_p < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+    [ -n "$_ih_p" ] && kill -0 "$_ih_p" 2>/dev/null || return 1
+    _ih_l=$(busybox sed -n 's/^HOTSPOT_INTERFACES="\([^"]*\)".*/\1/p' /lmepisowifi/globals.env /lmepisowifi/lmehspt.sh 2>/dev/null | busybox head -n 1)
+    case " $_ih_l " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
+    return 1
+}
+
+# open_home BAND IDX: would this WiFi, when it is on, be one without a password in the home network? No answer from the mib counts as yes.
+open_home() {
+    case "$(mib_field "$(tbl_pfx_for "$1").$2.encrypt")" in 0|'') ;; *) return 1 ;; esac
+    ! in_hotspot "$1" "$2"
+}
+
+# open_home_list BAND: the numbers of all such WiFis that come on with this radio: the main one, and the extra ones that are not switched off
+open_home_list() {
+    for _ol in 0 1 2 3 4; do
+        [ "$_ol" = 0 ] || [ "$(mib_field "$(tbl_pfx_for "$1").$_ol.wlanDisabled")" != 1 ] || continue
+        open_home "$1" "$_ol" && printf '%s ' "$_ol"
+    done
+}
+
 # open_wifi_check BAND IDX: a regular user without the Security page cannot switch on a WiFi that has no password and leads into the home
-# network. One of the hotspot's is fine, it is open on purpose, but only while the hotspot is on: without it they are in the home network too.
-# (idx 5 is the repeater: it connects to a WiFi and does not offer one.)
+# network. One of the hotspot's is fine, it is open on purpose. (idx 5 is the repeater: it connects to a WiFi and does not offer one.)
 open_wifi_check() {
     [ "$LME_ROLE" = user ] && [ "$2" != 5 ] && ! user_changes wlansecurity || return 0
-    _ow_t=$(tbl_pfx_for "$1").$2
-    [ "$(mib_field "$_ow_t.wlanDisabled")" != 0 ] || return 0
-    case "$(mib_field "$_ow_t.encrypt")" in 0|'') ;; *) return 0 ;; esac
-    _ow_h="${HOTSPOT_INTERFACES:-$(busybox sed -n 's/^HOTSPOT_INTERFACES="\([^"]*\)".*/\1/p' /lmepisowifi/globals.env /lmepisowifi/lmehspt.sh 2>/dev/null | busybox head -n 1)}"
-    if ! busybox grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null; then
-        case " $_ow_h " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
-    fi
-    http_err "403 Forbidden" "This WiFi has no password and leads into the home network. Your login needs Change on the Security page to switch it on. Nothing was changed."
+    [ "$(mib_field "$(tbl_pfx_for "$1").$2.wlanDisabled")" != 0 ] || return 0
+    if [ "$2" = 0 ]; then [ -n "$(open_home_list "$1")" ] || return 0; else open_home "$1" "$2" || return 0; fi
+    http_err "403 Forbidden" "This would switch on a WiFi without a password in the home network. Your login needs Change on the Security page for that. Nothing was changed."
 }
 
 # nm_sync_iface BAND IDX NEW_SSID NEW_PASS
@@ -1385,12 +1405,12 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # again: a way to set the password of this WiFi, or to leave it without one
         if [ "$LME_ROLE" = user ] && ! user_changes wlansecurity; then
             CUR_MODE=$(mib_field "${TBL_PFX}.0.wlanMode")
-            [ "$FORM_MODE" = "${CUR_MODE:-0}" ] || http_err "403 Forbidden" "Changing between access point and client needs Change on the Security page. Nothing was changed."
+            [ -n "$CUR_MODE" ] || http_err "503 Service Unavailable" "The router is busy. Try again."
+            [ "$FORM_MODE" = "$CUR_MODE" ] || http_err "403 Forbidden" "Changing between access point and client needs Change on the Security page. Nothing was changed."
         fi
 
-        if [ "$FORM_DIS" = 0 ] && [ "$FORM_MODE" = 0 ]; then
-            open_wifi_check "$BAND" 0; resolve_partner "$BAND" 0; [ -z "$PART_PFX" ] || open_wifi_check "$PART_BAND" "$PART_IDX"
-        fi
+        # (a merged partner only gets the new name here, it is not switched on)
+        if [ "$FORM_DIS" = 0 ]; then open_wifi_check "$BAND" 0; fi
 
         # Capture rollback values BEFORE applying changes
         RV_SSID=$(mib_field  "${TBL_PFX}.0.ssid")
@@ -1607,6 +1627,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # Write revert files
         printf '%s' "$RV_SSID"  > "${RV_PFX}_ssid"
         printf '%s' "$RV_DIS"   > "${RV_PFX}_dis"
+        # which WiFis without a password were in the home network already: see the way back
+        open_home_list "$BAND" > "${RV_PFX}_open"
         printf '%s' "$RV_MODE"  > "${RV_PFX}_mode"
         printf '%s' "$RV_WBD"   > "${RV_PFX}_wband"
         printf '%s' "$RV_CH"    > "${RV_PFX}_ch"
@@ -1642,7 +1664,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 nm_sync_iface "$BAND" 0 "$_RB_SSID" "$_RB_PASS" \
                     || dbg "save_ap: revert - NodeMCU(s)${NM_FAILED_UNITS} did not ACK rollback SSID (continuing anyway)"
                 mib set "${TBL_PFX}.0.ssid"         "$_RB_SSID"
-                mib set "${TBL_PFX}.0.wlanDisabled" "$(cat ${RV_PFX}_dis)"
+                # Meanwhile the hotspot can have been stopped, or this WiFi taken out of it, which was fine while the radio was off.
+                # A WiFi without a password that was the hotspot's does not come back into the home network: the radio stays off.
+                _RB_DIS=$(cat "${RV_PFX}_dis")
+                if [ "$_RB_DIS" != 1 ] && [ "$(mib_field "${TBL_PFX}.0.wlanDisabled")" != 0 ]; then
+                    for _rb_i in $(open_home_list "$BAND"); do
+                        case " $(cat "${RV_PFX}_open" 2>/dev/null)" in *" $_rb_i "*) ;; *) _RB_DIS=1; dbg "save_ap: revert - WiFi $_rb_i has no password and is not in the hotspot any more, the radio stays off" ;; esac
+                    done
+                fi
+                mib set "${TBL_PFX}.0.wlanDisabled" "$_RB_DIS"
                 mib set "${TBL_PFX}.0.wlanMode"     "$(cat ${RV_PFX}_mode)"
                 mib set "${TBL_PFX}.0.wlanBand"     "$(cat ${RV_PFX}_wband)"
                 mib set "$CH_KEY"                    "$(cat ${RV_PFX}_ch)"
@@ -2261,6 +2291,7 @@ rs2Password=$FORM_RS2KEY"
         printf '%s' "$SV_WKEY_FIELD" > "${SP}_wkey_field"
         printf '%s' "$SV_WKEY_VAL"   > "${SP}_wkey_val"
         printf '%s\n' "$SV_RS" > "${SP}_radius"
+        in_hotspot "$BAND" "$IDX" && echo 1 > "${SP}_hs"
         # Merged partner security rollback (only present when a mirror happened)
         if [ -n "$SVP_PFX" ]; then
             printf '%s' "$SVP_ENC" > "${SP}_p_enc"
@@ -2278,6 +2309,7 @@ rs2Password=$FORM_RS2KEY"
             printf '%s' "$SVP_WKEY_FIELD" > "${SP}_p_wkey_field"
             printf '%s' "$SVP_WKEY_VAL"   > "${SP}_p_wkey_val"
             printf '%s\n' "$SVP_RS" > "${SP}_p_radius"
+            in_hotspot "$PART_BAND" "$PART_IDX" && echo 1 > "${SP}_p_hs"
         fi
         echo $$ > "${SP}_pending"
         date +%s > "${SP}_start"
@@ -2315,6 +2347,10 @@ rs2Password=$FORM_RS2KEY"
                 mib set "${TBL_PFX}.${IDX}.authType"         "$(cat ${SP}_authtype)"
                 mib set "${TBL_PFX}.${IDX}.$(cat ${SP}_wkey_field)" "$(cat ${SP}_wkey_val)"
                 rs_put "${TBL_PFX}.${IDX}" < "${SP}_radius"
+                # Open again, but not in the hotspot any more as it was then: it would be a WiFi without a password in the home network
+                if [ "$IDX" != 5 ] && [ -f "${SP}_hs" ] && open_home "$BAND" "$IDX"; then
+                    mib set "${TBL_PFX}.${IDX}.wlanDisabled" 1; dbg "save_security idx=$IDX: revert - no password and not in the hotspot any more, switched off"
+                fi
                 # Roll back the mirrored security on the merged partner too
                 if [ -f "${SP}_p_pfx" ]; then
                     _pp=$(cat ${SP}_p_pfx); _pi=$(cat ${SP}_p_idx)
@@ -2338,6 +2374,7 @@ rs2Password=$FORM_RS2KEY"
                     mib set "${_pp}.${_pi}.authType"         "$(cat ${SP}_p_authtype)"
                     mib set "${_pp}.${_pi}.$(cat ${SP}_p_wkey_field)" "$(cat ${SP}_p_wkey_val)"
                     rs_put "${_pp}.${_pi}" < "${SP}_p_radius"
+                    if [ "$_pi" != 5 ] && [ -f "${SP}_p_hs" ] && open_home "$_p_band" "$_pi"; then mib set "${_pp}.${_pi}.wlanDisabled" 1; fi
                 fi
                 mib commit
                 wlan_apply restart

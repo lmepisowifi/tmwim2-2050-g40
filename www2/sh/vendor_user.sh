@@ -32,13 +32,14 @@ NL='
 '
 umask 077
 
-val() { mib get "$1" 2>/dev/null | $BB sed -n "s/^$1[[:space:]]*=//p" | $BB head -n 1 | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+val() { mib get "$1" 2>/dev/null | pick "$1"; }
+pick() { $BB sed -n "s/^$1[[:space:]]*=//p" | $BB head -n 1 | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
 
 # The two names into U and A; 1 when the mib does not answer. An account without a name gives "USER_NAME=", no answer gives nothing: taken
 # for "no such account", the known password would stay until the next start.
 names() {
     A=$(val SUSER_NAME); U=$(mib get USER_NAME 2>/dev/null)
-    case "$U" in *USER_NAME*=*) U=$(val USER_NAME) ;; *) A=""; U="" ;; esac
+    case "$U" in *USER_NAME*=*) U=$(printf '%s\n' "$U" | pick USER_NAME) ;; *) A=""; U="" ;; esac
     [ -n "$A" ]
 }
 
@@ -65,9 +66,10 @@ scramble() {
     [ "${#n}" -eq $LEN ] || return 1
     o=$(val USER_PASSWORD)
     case "$o" in *[!A-Za-z0-9]*) o="" ;; esac
+    # Before the check: when only the check gets no answer, the next try finds a random password here and would not write the flash
+    [ "${#o}" -eq $LEN ] || COMMIT=1
     mib set USER_PASSWORD "$n" >/dev/null 2>&1
     [ "$(val USER_PASSWORD)" = "$n" ] || return 1
-    [ "${#o}" -eq $LEN ] || COMMIT=1
 }
 
 # close_lines FILE: its text into ALL, the same with the account closed into TEXT, OPEN=1 when that is a difference. Everything in the shell

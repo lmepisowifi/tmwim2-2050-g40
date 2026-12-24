@@ -913,7 +913,8 @@ open_wifi_leaves() {
         case " $2 " in *" $i "*) continue ;; esac
         case "$i" in wlan0*) t=WLAN_MBSSIB_TBL ;; wlan1*) t=WLAN1_MBSSIB_TBL ;; *) continue ;; esac
         case "$i" in *-vap[0-3]) t=$t.$((${i##*-vap} + 1)) ;; *-*) continue ;; *) t=$t.0 ;; esac
-        [ "$(wlan_iface_disabled "$i")" = 1 ] && continue
+        # only a clear "it is off": no answer from the mib is not one
+        [ "$(mib get "$t.wlanDisabled" 2>/dev/null | $BB sed -n 's/^[^=]*=[[:space:]]*//p' | $BB tr -d '\r\n ')" = 1 ] && continue
         case "$(mib get "$t.encrypt" 2>/dev/null | $BB sed -n 's/^[^=]*=[[:space:]]*//p' | $BB tr -d '\r\n ')" in 0|'') return 0 ;; esac
     done
     return 1
