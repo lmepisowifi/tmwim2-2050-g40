@@ -29,6 +29,7 @@ BROWSER_SESSION=$(echo "$HTTP_COOKIE" \
 BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" \
     | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=domainblk; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     printf "Status: 302 Found\r\nLocation: /login.html\r\n\r\n"

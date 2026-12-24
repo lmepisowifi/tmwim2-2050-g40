@@ -155,7 +155,17 @@
                 if (status.trim() === 'authenticated') {
                     overlayTxt.textContent = 'Redirecting…';
                     window.location.href = '/index.html';
+                } else if (status.trim() === 'user') {      // a regular user: to the first page that is open to them
+                    overlayTxt.textContent = 'Redirecting…';
+                    return fetch('/cgi-bin/webuser.cgi?action=me', { cache: 'no-store' })
+                        .then(function (r) { return r.json(); })
+                        .then(function (d) {
+                            // these pages are in the menu only while the hotspot runs
+                            var p = Object.keys(d.pages), q = d.hotspot ? p : p.filter(function (x) { return !/^hotspot-(leases|rates|nodemcus|sessions|vouchers|whitelist)$/.test(x); });
+                            window.location.href = '/' + (p.indexOf('index') >= 0 ? 'index' : q[0] || p[0] || 'index') + '.html';
+                        });
                 } else {
+                    document.cookie = 'lme_role=; path=/; max-age=0';       // nobody is logged in: forget who it was (js/nav.js)
                     overlay.classList.remove('visible');
                 }
             })

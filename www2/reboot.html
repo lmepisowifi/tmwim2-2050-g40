@@ -473,7 +473,7 @@ function pollUntilBack() {
         fetch('/cgi-bin/check_auth.cgi', { cache: 'no-store' })
             .then(function(r) { return r.text(); })
             .then(function(t) {
-                if (t.trim() === 'authenticated' || t.trim() === 'ok') {
+                if (t.trim() === 'authenticated' || t.trim() === 'user') {
                     clearInterval(poll);
                     window.location.reload();
                 }

@@ -20,6 +20,7 @@ BROWSER_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/
 # path traversal (e.g. Cookie: session=../../config/foo) into rm/mv/cat.
 BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=lme; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 # 2. Security gate — validate session and timestamp
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
@@ -1280,6 +1281,7 @@ EOF_OMCI_FIELDS
         MAC=$(echo "$MAC_RAW" \
             | busybox sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1:\2:\3:\4:\5:\6/' \
             | busybox tr 'a-z' 'A-Z')
+        [ "$LME_ROLE" != user ] || GPON_SN=""      # with it another device can take over the line, so it stays with the GPON page
         HW_SN=$(mib get HW_SERIAL_NO 2>/dev/null \
             | busybox grep "=" \
             | busybox cut -d'=' -f2- \
@@ -1721,6 +1723,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
     [ "$__CL" -gt 65536 ] && __CL=65536
     POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
+    [ "$LME_ROLE" != user ] || user_fields "$POST_DATA"
 
     # --- action=save_layout: persist dashboard card layout to data dir ---
     if qs_has "action=save_layout"; then
@@ -1975,6 +1978,24 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             exit 0
         fi
 
+        # A new name must not be one that another login has. The regular user: the admin's name is compared first, that person could not log in any
+        # more. The vendor's second account: port 80 compares its name first, and its password is random (sh/vendor_user.sh).
+        _acc() { mib get "$1" 2>/dev/null | busybox grep "^$1[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+        if [ "$FORM_SUSER" != "$(_acc SUSER_NAME)" ]; then
+            _taken=""
+            if [ -f /lmepisowifi/www2/sh/webuser_lib.sh ]; then
+                . /lmepisowifi/www2/sh/webuser_lib.sh; wu_read
+                [ "$WU_ON" = 1 ] && wu_same "$FORM_SUSER" "$WU_NAME" && _taken="This is the regular user's name. Choose another one."
+            fi
+            [ "$FORM_SUSER" = "$(_acc USER_NAME)" ] && _taken="The router uses this name itself. Choose another one."
+            if [ -n "$_taken" ]; then
+                printf "Status: 400 Bad Request\r\n"
+                printf "Content-Type: text/plain\r\n\r\n"
+                printf '%s' "$_taken"
+                exit 0
+            fi
+        fi
+
         # Validate new password: 4-29 chars, no spaces (only if a new one is given)
         if [ -n "$FORM_SPASS" ]; then
             SPASS_LEN=$(echo -n "$FORM_SPASS" | busybox wc -c | busybox tr -d ' ')
@@ -1995,7 +2016,6 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
 
         # Apply changes, then read them back: what the router stored is what the next login is compared with
-        _acc() { mib get "$1" 2>/dev/null | busybox grep "^$1[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
         REAL_SUSER=$(_acc SUSER_NAME)
         mib set SUSER_NAME "$FORM_SUSER"
         [ -n "$FORM_SPASS" ] && mib set SUSER_PASSWORD "$FORM_SPASS"
@@ -2007,7 +2027,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             exit 0
         fi
         mib commit
-        # Whoever is logged in with the old password has to log in again, except this browser
+        # Whoever is logged in with the old password has to log in again, except this browser. A regular user stays: that login has its own
+        # password, and saving the regular user ends it.
         for _sf in /tmp/sessions/*; do [ "$_sf" = "$SESSION_FILE" ] || rm -f "$_sf"; done
 
         printf "Status: 200 OK\r\n"
@@ -2445,6 +2466,13 @@ PLAN_EOT
             printf "Content-Type: text/plain\r\n\r\n"
             printf "Domain must not be empty"
             exit 0
+        fi
+        # programs of the firmware get this text too, and what they do with odd characters is not known
+        if [ "$LME_ROLE" = user ]; then
+            case "$FORM_DOMAIN" in *[!A-Za-z0-9._-]*)
+                printf "Status: 400 Bad Request\r\nContent-Type: text/plain\r\n\r\nThe domain can have letters, digits, dots, dashes and underscores"
+                exit 0 ;;
+            esac
         fi
 
         # DNS opt: 0/1 only
@@ -3339,6 +3367,8 @@ PLAN_EOT
     fi
 
     # --- Main WLAN save ---
+    # A POST without an action is a LAN port (above) or, here, the old WiFi form. A regular user gets only the first one.
+    [ "$LME_ROLE" != user ] || user_no
     FORM_SSID=$(echo "$POST_DATA" \
         | busybox sed -n 's/.*ssid=\([^&]*\).*/\1/p')
     FORM_SSID=$(busybox httpd -d "$FORM_SSID" \

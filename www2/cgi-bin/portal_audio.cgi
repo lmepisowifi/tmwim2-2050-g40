@@ -18,6 +18,7 @@ SESSION_TIMEOUT=600
 BROWSER_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/\1/p' | busybox tr -d '\r\n')
 BROWSER_SESSION=$(echo "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=portal_audio; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     printf "Status: 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nForbidden"

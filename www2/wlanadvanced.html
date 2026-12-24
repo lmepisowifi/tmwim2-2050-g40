@@ -955,14 +955,27 @@
                     });
                     return;
                 }
-                // Interface is live — needs wlan_apply, use countdown + poll-until-back
+                // Interface is live — needs wlan_apply, use countdown + poll-until-back.
+                // A refusal comes before any restart: show it and do not wait.
+                let aborted = false;
                 startCountdown();
                 fetch(postUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
                     body: body
-                }).catch(() => {});
-                setTimeout(() => pollUntilBack(), 4000);
+                })
+                .then(r => {
+                    if (r && !r.ok) { aborted = true; return r.text().then(t => { throw new Error(t || ('HTTP ' + r.status)); }); }
+                })
+                .catch(err => {
+                    if (!aborted) return;       // the expected connection drop during the restart
+                    if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+                    hideOverlay();
+                    setFormEnabled(true);
+                    updateAllBandGating();
+                    toastr["warning"](err.message || 'Apply failed', "Error");
+                });
+                setTimeout(() => { if (!aborted) pollUntilBack(); }, 4000);
             }
         }
 

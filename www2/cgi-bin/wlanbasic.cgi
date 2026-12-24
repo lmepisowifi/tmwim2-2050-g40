@@ -34,6 +34,7 @@ BROWSER_SESSION=$(echo "$HTTP_COOKIE" \
 # path traversal (e.g. Cookie: session=../../config/foo) into rm/mv/cat.
 BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=wlanbasic; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     printf "Status: 302 Found\r\n"
@@ -178,13 +179,14 @@ rs_json() {
         _rr=0; _rp=$(busybox tr -cd '0-9' < "/var/run/auth-$2.pid" 2>/dev/null)
         [ -n "$_rp" ] && busybox grep -q auth "/proc/$_rp/cmdline" 2>/dev/null && _rr=1
     fi
-    rs_get "$1" | busybox awk -v enc="$3" -v run="$_rr" '
+    rs_get "$1" | busybox awk -v enc="$3" -v run="$_rr" -v hide="${RS_HIDE:-0}" '
         function esc(s,   i, c, o) { for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); o = o (c == "\\" || c == "\"" ? "\\" c : c < " " ? " " : c) } return o }
         function port(v) { return v ~ /^[0-9]+$/ && v > 0 && v < 65536 ? v + 0 : 1812 }
         function ip(v) { return v ~ /^[0-9.]+$/ && v != "0.0.0.0" ? v : "" }
         { p = index($0, "="); v[substr($0, 1, p - 1)] = substr($0, p + 1) }
         END {
             on = v["wpaAuth"] == 1 && (enc == 2 || enc == 4 || enc == 6)
+            if (hide == 1) v["rsPassword"] = v["rs2Password"] = ""
             printf ",\"radius\":%d,\"rsRun\":%d,\"rsOk\":%d,\"rs2Ok\":%d", on, (on ? run : -1), ("rsIpAddr" in v), ("rs2IpAddr" in v)
             printf ",\"rsIp\":\"%s\",\"rsPort\":%d,\"rsKey\":\"%s\"", ip(v["rsIpAddr"]), port(v["rsPort"]), esc(v["rsPassword"])
             printf ",\"rs2Ip\":\"%s\",\"rs2Port\":%d,\"rs2Key\":\"%s\"", ip(v["rs2IpAddr"]), port(v["rs2Port"]), esc(v["rs2Password"])
@@ -1032,6 +1034,8 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
             else
                 WEPKEY=$(mib_field "${TBL_PFX}.${I}.wep64Key$((WDK + 1))")
             fi
+            # WiFi Basic, Security and Site Survey all read this answer; only somebody who can change the passwords needs them
+            RS_HIDE=0; [ "$LME_ROLE" != user ] || user_changes wlansecurity || { PSK=""; WEPKEY=""; RS_HIDE=1; }
 
             if [ -z "$SSID" ] && [ "$I" = "0" ]; then
                 dbg "WARN: ${TBL_PFX}.0.ssid is empty (main AP has no SSID set)"

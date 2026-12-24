@@ -148,6 +148,11 @@
   - It works only from the home network. Hotspot customers do not see the link, and the router refuses them.
   - 3 tries for a code, 5 codes an hour, 9 wrong codes a day. You get a Telegram or Discord alert when somebody asks for a code and when the password was changed.
   - Switch it off in *System > Accounts*.
+- **Regular user: a second login with only the pages you choose.** Switch it on in *System > Accounts*, set a name and a password, and pick for every page *Hidden*, *View* or *Change*.
+  - The router itself refuses everything else, not only the menu. Pages that give full control are never offered: Accounts, Terminal, Assistant, Telegram, Modules, Software Update, firmware pages, MIB Configuration, Services, TR-069, Tailscale, GPON and WAN.
+  - WiFi passwords, the WPS PIN, coin slot keys and the GPON serial number are hidden from this user, unless the page for changing them is open to them.
+  - Saving logs the regular user out at once.
+- **The vendor's old `User` account is closed.** Its password was the same on every router (User / User). It opened FTP, on the M2 with root rights, and the login page on port 80. It gets a random password at every start and is locked in the router's account file. This also happens while the regular user is switched on: that login works only on this page.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

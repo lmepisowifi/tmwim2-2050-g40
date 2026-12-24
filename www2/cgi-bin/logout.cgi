@@ -18,7 +18,7 @@ BROWSER_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/
 # path traversal (e.g. Cookie: session=../../config/foo) into rm -f.
 BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 if [ -n "$BROWSER_SESSION" ]; then
-    rm -f "/tmp/sessions/$BROWSER_SESSION"
+    rm -f "/tmp/sessions/$BROWSER_SESSION" "/tmp/sessions_user/$BROWSER_SESSION"
     [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login notice "logout from ${REMOTE_ADDR:-?}"
 fi
 

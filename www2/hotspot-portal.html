@@ -482,6 +482,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
 
 <!-- ═══════════════ The operator's own portal page ═══════════════ -->
 <div class="card mb-3" id="own-card">
+    <script>if (window.lmeUser) document.getElementById('own-card').style.display = 'none';</script>
     <div class="card-header d-flex align-items-center justify-content-between">
         <span>Your Own Page</span>
         <div class="form-check form-switch m-0 d-flex align-items-center gap-2">
@@ -1421,6 +1422,7 @@ loadConfig();
     function pushDraft() {
         var my = ++seq, text = ed.value, n = utf8len(text);
         if (n > MAX) { showErrors(['CSS is ' + n + ' bytes; the limit is ' + MAX]); return Promise.resolve({ ok: false }); }
+        if (window.lmeViewOnly) return Promise.resolve({ ok: true });      // js/nav.js: this user may not put a draft on the router
         return api('portal_css_draft', enc(text)).then(function (d) {
             if (my !== seq) return d;                       // a newer edit is already on its way
             if (d.ok) { showErrors([]); if (pv.ready) post({ cmd: 'reload' }); }
@@ -1513,7 +1515,7 @@ loadConfig();
             if (!ip) throw new Error('no portal ip');
             var base = 'http://' + ip + ((port && String(port) !== '80') ? ':' + port : '');
             pv.base = base; openLink();
-            frame.src = base + '/?cssprev=1&cssdraft=1';
+            frame.src = base + '/?cssprev=1' + (window.lmeViewOnly ? '' : '&cssdraft=1');
             setTimeout(function () {
                 if (!pv.ready) frameMsg.textContent = 'Preview unavailable from this connection (the portal is only reachable from the hotspot network). Your CSS is still validated here; use \u201cOpen portal\u201d from a hotspot device to see it.';
             }, 9000);

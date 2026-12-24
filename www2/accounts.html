@@ -35,6 +35,25 @@
         .wlan-toggle.busy{ opacity:.4;pointer-events:none; }
         .wlan-toggle-knob{ position:absolute;width:20px;height:20px;border-radius:50%;background:var(--lme-toggle-knob, #fff);top:4px;left:4px;transition:left .25s,background .25s;box-shadow:0 1px 4px rgba(0,0,0,.5); }
         .wlan-toggle.on .wlan-toggle-knob{ left:26px;background:var(--lme-toggle-knob-on, #555); }
+        /* Regular User: one row per group of pages, a tap on its name opens the single pages */
+        .ru-hint { margin: 0 !important; }
+        #ru-pages { margin-top: 12px; border: 1px solid var(--border-color); border-radius: 6px; overflow: hidden; }
+        .ru-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 3px 6px 3px 10px; font-size: 13px; }
+        .ru-group > .ru-row, #ru-pages > .ru-row { border-top: 1px solid var(--border-color); }
+        #ru-pages > :first-child > .ru-row, #ru-pages > .ru-row:first-child { border-top: 0; }
+        .ru-sub { background: var(--lme-tint-1, rgba(255,255,255,.04)); }
+        .ru-sub .ru-row { min-height: 32px; padding-left: 26px; }
+        .ru-name { flex: 1 1 auto; min-width: 0; padding: 4px 0; border: 0; background: none; color: var(--text-primary); font: inherit; text-align: left; overflow-wrap: anywhere; }
+        .ru-name small { color: var(--text-secondary); font-size: 11.5px; white-space: nowrap; }
+        button.ru-name::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 9px 2px 1px; border: solid var(--text-secondary); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+        button.ru-name[aria-expanded="true"]::before { transform: rotate(45deg); }
+        .ru-seg { display: grid; grid-template-columns: repeat(3, 54px); flex: none; }
+        .ru-seg button { height: 26px; padding: 0; border: 1px solid var(--border-color); background: var(--bg-input); color: var(--text-secondary); font-size: 12px; }
+        .ru-seg button + button { margin-left: -1px; }
+        .ru-seg button:first-child { border-radius: 5px 0 0 5px; }
+        .ru-seg button:last-child { border-radius: 0 5px 5px 0; }
+        .ru-seg button.on { position: relative; border-color: var(--accent-color); background: var(--accent-color); color: var(--accent-contrast); }
+        .ru-seg button.on.off { border-color: var(--lme-border-strong, #666); background: var(--lme-tint-3, rgba(255,255,255,.14)); color: var(--text-primary); }
         .acc-foot .form-check { min-height: 0; margin: 0; font-size: 13px; }
     </style>
     <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
@@ -85,6 +104,42 @@
                             <label class="form-check-label" for="show-pw">Show passwords</label>
                         </div>
                         <button type="submit" class="btn btn-primary" id="apply-btn">Save</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        <div class="card mt-3 d-none" id="ru-card">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <span>Regular User</span>
+                <div id="ru-toggle" class="wlan-toggle" role="switch" tabindex="0" aria-checked="false" aria-label="Regular user" onclick="ruSwitch()" onkeydown="if(event.key===' '||event.key==='Enter'){event.preventDefault();ruSwitch();}"><div class="wlan-toggle-knob"></div></div>
+            </div>
+            <div class="card-body">
+                <div class="field-hint ru-hint">A second login for this web page only, with the pages you choose. The old vendor account (User) is always locked, so nobody can use it for FTP, Telnet or SSH.</div>
+                <form onsubmit="ruSave(); return false;">
+                    <div id="ru-set" class="d-none">
+                        <div class="acc mt-3">
+                            <div style="grid-column: 1 / -1;">
+                                <label for="ru-name" class="form-label">Username</label>
+                                <input type="text" class="form-control" id="ru-name" maxlength="29" autocomplete="off" autocapitalize="none" spellcheck="false">
+                                <div class="invalid-feedback" id="ru-name-err" style="display:none"></div>
+                            </div>
+                            <div>
+                                <label for="ru-pw" class="form-label">Password</label>
+                                <input type="password" class="form-control" id="ru-pw" maxlength="29" autocomplete="new-password">
+                                <div class="invalid-feedback" id="ru-pw-err" style="display:none"></div>
+                            </div>
+                            <div>
+                                <label for="ru-pw2" class="form-label">Repeat password</label>
+                                <input type="password" class="form-control" id="ru-pw2" maxlength="29" autocomplete="new-password">
+                                <div class="invalid-feedback" id="ru-pw2-err" style="display:none"></div>
+                            </div>
+                        </div>
+                        <div id="ru-pages"></div>
+                        <div class="invalid-feedback" id="ru-pages-err" style="display:none;font-size:11.5px;"></div>
+                    </div>
+                    <div class="acc-foot d-none" id="ru-foot">
+                        <span class="field-hint ru-hint" id="ru-note"></span>
+                        <button type="submit" class="btn btn-primary" id="ru-save">Save</button>
                     </div>
                 </form>
             </div>
@@ -254,6 +309,120 @@
             toastr['warning']('Request failed.', 'Error');
         });
     }
+
+    // ---------------------------------------------------------------
+    // Regular user: a second login that sees only the chosen pages (webuser.cgi)
+    // ---------------------------------------------------------------
+    var RU = null, ruOn = false, ruDraw = [];      // RU: the last answer of the router; every page in it carries the chosen level
+    var RU_LEVELS = [['', 'Hidden'], ['r', 'View'], ['w', 'Change']];
+
+    function ruSeg(label, pages) {
+        var box = document.createElement('div'), max = pages.some(function(p) { return p.max === 'rw'; }) ? 3 : 2;
+        box.className = 'ru-seg'; box.setAttribute('role', 'group'); box.setAttribute('aria-label', label);
+        RU_LEVELS.slice(0, max).forEach(function(l) {
+            var b = document.createElement('button');
+            b.type = 'button'; b.textContent = l[1];
+            // a page that can only be viewed gets "View" when its whole group is set to "Change"
+            function level(p) { return l[0] === 'w' && p.max !== 'rw' ? 'r' : l[0]; }
+            b.onclick = function() { pages.forEach(function(p) { p.level = level(p); }); ruShow(); };
+            ruDraw.push(function() {
+                var on = pages.every(function(p) { return p.level === level(p); });
+                b.className = (on ? 'on' : '') + (l[0] ? '' : ' off'); b.setAttribute('aria-pressed', on);
+            });
+            box.appendChild(b);
+        });
+        return box;
+    }
+    function ruRow(label, pages, open) {      // open: this row opens the pages below it
+        var r = document.createElement('div'), n = document.createElement(open ? 'button' : 'span');
+        r.className = 'ru-row'; n.className = 'ru-name'; n.textContent = label;
+        if (open) {
+            var c = document.createElement('small');
+            n.type = 'button'; n.appendChild(document.createTextNode(' ')); n.appendChild(c);
+            n.setAttribute('aria-expanded', 'false');
+            n.onclick = function() { n.setAttribute('aria-expanded', !open.classList.toggle('d-none')); };
+            ruDraw.push(function() { c.textContent = pages.filter(function(p) { return p.level; }).length + ' of ' + pages.length; });
+        }
+        r.appendChild(n); r.appendChild(ruSeg(label, pages));
+        return r;
+    }
+    function ruBuild() {
+        var box = document.getElementById('ru-pages'), groups = [];
+        RU.pages.forEach(function(p) {
+            var name = p.group === 'General' ? '' : p.group;       // Home and Domain Blocking stand alone, as in the menu
+            var g = name && groups.filter(function(x) { return x.name === name; })[0];
+            if (!g) groups.push(g = { name: name, pages: [] });
+            g.pages.push(p);
+        });
+        box.textContent = ''; ruDraw = [];
+        groups.forEach(function(g) {
+            if (!g.name) { box.appendChild(ruRow(g.pages[0].label, g.pages)); return; }
+            var d = document.createElement('div'), sub = document.createElement('div');
+            d.className = 'ru-group'; sub.className = 'ru-sub d-none';
+            g.pages.forEach(function(p) { sub.appendChild(ruRow(p.label, [p])); });
+            d.appendChild(ruRow(g.name, g.pages, sub)); d.appendChild(sub); box.appendChild(d);
+        });
+    }
+    // The settings are folded away while the switch is off. Save is there when it is on, or was just switched off.
+    function ruShow() {
+        var t = document.getElementById('ru-toggle');
+        t.classList.toggle('on', ruOn); t.setAttribute('aria-checked', ruOn);
+        document.getElementById('ru-set').classList.toggle('d-none', !ruOn);
+        document.getElementById('ru-foot').classList.toggle('d-none', !ruOn && !RU.on);
+        document.getElementById('ru-note').textContent = !ruOn ? 'Not saved yet: this login still works.' : RU.on ? 'Saving logs the regular user out.' : 'Not saved yet.';
+        if (RU.pages.some(function(p) { return p.level; })) setFieldError('ru-pages', 'ru-pages-err', null);
+        ruDraw.forEach(function(f) { f(); });
+    }
+    function ruSwitch() { ruOn = !ruOn; ruShow(); }
+    function ruLoad() {
+        return fetch('/cgi-bin/webuser.cgi?action=cfg', { cache: 'no-store' }).then(function(r) { return r.json(); }).then(function(d) {
+            if (!d.ok) return;      // without an answer (older scripts) there is no card
+            RU = d; ruOn = d.on;
+            document.getElementById('ru-name').value = d.name || '';
+            ['ru-pw', 'ru-pw2'].forEach(function(id) { document.getElementById(id).value = ''; document.getElementById(id).placeholder = d.has_password ? 'empty = keep' : 'required'; });
+            ruBuild(); ruShow();
+            document.getElementById('ru-card').classList.remove('d-none');
+        });
+    }
+    function ruSave() {
+        var btn = document.getElementById('ru-save'), name = document.getElementById('ru-name').value.trim(), pw = document.getElementById('ru-pw').value, pw2 = document.getElementById('ru-pw2').value;
+        var perm = RU.pages.filter(function(p) { return p.level; }).map(function(p) { return p.id + ':' + p.level; });
+        if (btn.disabled) return;
+        if (ruOn) {
+            var nameErr = validateUsername(name);
+            var pwErr = !pw && !RU.has_password ? 'Choose a password' : pw && (/\s/.test(pw) ? 'Spaces are not allowed' : new TextEncoder().encode(pw).length > 29 || pw.length < 4 ? 'Must be 4\u201329 characters' : null);
+            var pw2Err = pw !== pw2 && !pwErr ? 'The passwords do not match' : null;
+            setFieldError('ru-name', 'ru-name-err', nameErr);
+            setFieldError('ru-pw', 'ru-pw-err', pwErr);
+            setFieldError('ru-pw2', 'ru-pw2-err', pw2Err);
+            setFieldError('ru-pages', 'ru-pages-err', perm.length ? null : 'Choose at least one page to view or change');
+            if (nameErr || pwErr || pw2Err || !perm.length) return;
+        } else {                    // switched off: the fields are folded away, so nothing in them can stop it
+            pw = '';
+            if (validateUsername(name)) name = RU.name || '';
+        }
+        btn.disabled = true;
+        showOverlay('Saving\u2026');
+        fetch('/cgi-bin/webuser.cgi?action=save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: 'on=' + (ruOn ? 1 : 0) + '&name=' + encodeURIComponent(name) + '&password=' + encodeURIComponent(pw) + '&perm=' + perm.join(',')
+        })
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+            if (d.error === 'login') { window.location.href = '/login.html'; return; }
+            if (!d.ok) { toastr['warning'](d.error || 'Could not save. Try again.', 'Error'); return; }
+            toastr['success'](ruOn ? 'This login works now: ' + name : 'The regular user is switched off', 'Saved');
+            // show what is stored now; the opened groups stay open
+            RU.on = ruOn; RU.name = name; RU.has_password = RU.has_password || !!pw;
+            ['ru-pw', 'ru-pw2'].forEach(function(id) { document.getElementById(id).value = ''; if (RU.has_password) document.getElementById(id).placeholder = 'empty = keep'; });
+            ruShow();
+        })
+        .catch(function() { toastr['warning']('Could not save. Try again.', 'Error'); })
+        .then(function() { btn.disabled = false; hideOverlay(); });
+    }
+    ['ru-name', 'ru-pw', 'ru-pw2'].forEach(function(id) { document.getElementById(id).addEventListener('input', function() { setFieldError(id, id + '-err', null); }); });
+    ruLoad().catch(function() {});
 
     // ---------------------------------------------------------------
     // Password reset at the router: on or off

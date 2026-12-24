@@ -824,6 +824,11 @@ do_apply() {
 # do_apply, so a device nobody can walk up to heals itself within one
 # cron tick of receiving this fix, with no further release required.
 self_heal() {
+    # The update that brings vendor_user.sh does not restart the router: close the vendor's second account now, not only at the next start. Once.
+    if [ ! -f "$ROOT/.ota_heal_vuser" ] && [ -f "$ROOT/www2/sh/vendor_user.sh" ]; then
+        ( sh "$ROOT/www2/sh/vendor_user.sh" save >/dev/null 2>&1 </dev/null & )
+        : > "$ROOT/.ota_heal_vuser"
+    fi
     # Unified SSID was missing in PRESERVE until now: the update that brings this script reset it to the shipped setting. Once.
     if [ ! -f "$ROOT/.ota_heal_merged" ]; then
         [ -f "$ROOT/www2$BAK_SUFFIX/data/merged_ssid.json" ] && cp -a "$ROOT/www2$BAK_SUFFIX/data/merged_ssid.json" "$ROOT/www2/data/merged_ssid.json" 2>/dev/null \

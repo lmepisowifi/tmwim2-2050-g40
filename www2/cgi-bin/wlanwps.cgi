@@ -20,6 +20,7 @@ BROWSER_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/
 # path traversal (e.g. Cookie: session=../../config/foo) into rm/mv/cat.
 BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=wlanwps; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     printf "Status: 302 Found\r\n"
@@ -392,6 +393,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         _pin=$(mib_field "WSC_PIN")
         case "$_pin" in *[!0-9]*) _pin="" ;; esac
         if [ -n "$_pin" ] && pin_valid "$_pin"; then _pv=true; else _pv=false; fi
+        [ "$LME_ROLE" != user ] || user_changes wlanwps || _pin=""      # whoever has it can join the WiFi
         _vv=$(mib_field "WSC_VERSION")
         if [ "$_vv" = "0" ]; then _wps2=false; else _wps2=true; fi
 

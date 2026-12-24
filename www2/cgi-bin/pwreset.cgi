@@ -168,7 +168,8 @@ if qs set; then
     fi
     mib commit >/dev/null 2>&1
     over
-    rm -f /tmp/sessions/* /tmp/pwreset.fail          # whoever was logged in with the old one has to log in again
+    # Whoever was logged in with the old one has to log in again. The regular user too: someone who knew the old password can have made that one
+    rm -f /tmp/sessions/* /tmp/sessions_user/* /tmp/pwreset.fail
     ( . "$SH/auth_lockout.sh" --lib; lockout_reset ) >/dev/null 2>&1
     say warning "The admin password was reset from $ADDR with the code from the router's lights."
     json '{"ok":true}'

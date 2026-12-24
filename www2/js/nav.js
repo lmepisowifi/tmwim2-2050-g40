@@ -181,20 +181,88 @@
     // Only the clear answer "anonymous" leads to the login page: a busy router can also give an empty answer or an error page.
     // The CGIs check the login themselves, so the page shows nothing without one.
     // ----------------------------------------------------------------
-    fetch('/cgi-bin/check_auth.cgi')
+    // Who is it, the admin or a regular user (System > Accounts)? The cookie lme_role=user, set at the login, says it before
+    // anything is asked, so the admin's menu waits for nothing. It is only a hint: the CGIs know the real answer from the
+    // session. Without it this is the admin, also on a router whose scripts do not know regular users yet.
+    var rawFetch = window.fetch.bind(window);
+    function hint(user) { document.cookie = 'lme_role=' + (user ? 'user; path=/; SameSite=Strict' : '; path=/; max-age=0'); }
+    function hinted()   { return /(?:^|;\s*)lme_role=user(?:;|$)/.test(document.cookie); }
+    var isUser = hinted();
+
+    // The answer of check_auth.cgi. true: the page is left.
+    function onAuth(s) {
+        s = s.trim();
+        if (s === 'anonymous') { hint(false); window.location.href = '/login.html'; return true; }
+        // The hint was wrong, for example because another account logged in with this browser: put it right, start again.
+        if (s === 'user' && !isUser)          { hint(true);  if (hinted())  { window.location.reload(); return true; } }
+        if (s === 'authenticated' && isUser)  { hint(false); if (!hinted()) { window.location.reload(); return true; } }
+        return false;
+    }
+    // A regular user's page asks "me" instead, see startUser()
+    if (!isUser) rawFetch('/cgi-bin/check_auth.cgi')
         .then(r => r.text())
-        .then(s => { if (s.trim() === 'anonymous') window.location.href = '/login.html'; })
+        .then(onAuth)
         .catch(function () {});
 
-    window.logout = function () { window.location.href = '/cgi-bin/logout.cgi'; };
+    window.logout = function () { hint(false); window.location.href = '/cgi-bin/logout.cgi'; };
 
 // Keepalive — ping check_auth every 1 minute to prevent session expiry
 setInterval(function () {
-    fetch('/cgi-bin/check_auth.cgi', { cache: 'no-store', keepalive: true })
+    rawFetch('/cgi-bin/check_auth.cgi', { cache: 'no-store', keepalive: true })
         .then(r => r.text())
-        .then(s => { if (s.trim() === 'anonymous') window.location.href = '/login.html'; })
+        .then(onAuth)
         .catch(function () {}); // ignore network errors silently
 }, 1 * 60 * 1000); // 1 minute * 60 seconds * 1000 milliseconds
+
+    // ================================================================
+    // REGULAR USER — nothing of the page is shown, and nothing it asks for is sent, until it is known what is open to them.
+    // window.lmeUser: a promise with the answer of webuser.cgi?action=me. It does not exist for the admin.
+    // ================================================================
+    var userReady, waitStyle, userLevel = '', muteUntil = 0, lastNote = 0, hiddenNoted = false;
+    if (isUser) {
+        waitStyle = document.createElement('style');
+        waitStyle.textContent = 'body>*:not(#lme-wait){opacity:0!important;pointer-events:none!important}';
+        document.head.appendChild(waitStyle);
+        window.lmeUser = new Promise(function (resolve) { userReady = resolve; });
+
+        window.fetch = function (input, init) {
+            return window.lmeUser.then(function () {
+                var url    = typeof input === 'string' ? input : (input && input.url) || String(input);
+                var change = !/^(GET|HEAD)$/i.test((init && init.method) || (input && input.method) || 'GET');
+                // "confirm" tells the router to keep a change; the pages send it by themselves while one is waiting
+                if (userLevel === 'r' && /\/cgi-bin\//.test(url) && (change || /[?&]action=\w*confirm\b/.test(url))) {
+                    if (change) refused('You can only view this page.');
+                    // the same answer as from the router, so every page ends its waiting screen in the usual way
+                    return new Response('{"ok":false,"error":"not_allowed"}', { status: 403, headers: { 'Content-Type': 'application/json' } });
+                }
+                return rawFetch(input, init).then(function (r) {
+                    if (r.status !== 403) return r;
+                    return r.clone().text().then(function (t) {
+                        if (t.indexOf('not_allowed') < 0) return r;
+                        if (change) refused('You are not allowed to do this.');
+                        else if (!hiddenNoted) { hiddenNoted = true; refused('Some parts of this page are not open to you.'); }     // once: pages ask again and again
+                        return r;
+                    }, function () { return r; });
+                });
+            });
+        };
+    }
+
+    // One message, in place of what the page itself would say about it a moment later ("Error: not_allowed", or even "Saved").
+    function refused(msg) {
+        var t = window.toastr, now = Date.now();
+        muteUntil = now + 900;
+        if (t && !t.lmeNote) {
+            t.lmeNote = t.info;
+            ['success', 'info', 'warning', 'error'].forEach(function (k) {
+                var f = t[k];
+                t[k] = function () { if (Date.now() >= muteUntil) return f.apply(t, arguments); };
+            });
+        }
+        if (now - lastNote < 1500) return;
+        lastNote = now;
+        if (t) t.lmeNote(msg); else window.lmeAlert(msg);
+    }
 
     // ================================================================
     // SITE META — singular favicon + title prefix for every page
@@ -343,15 +411,16 @@ setInterval(function () {
     // Capture before any async so it stays valid inside .then() callbacks
     var _script = document.currentScript;
 
-    function buildNavHtml(filteredNAV, hotspotRunning, aiOn) {
+    function buildNavHtml(filteredNAV, hotspotRunning, aiOn, user) {      // user: the answer for a regular user, nothing for the admin
         return [
             '<nav class="navbar navbar-expand-xl bg-body-tertiary">',
             '  <div class="container-fluid">',
-            '    <a class="navbar-brand d-flex align-items-center" href="/index.html">',
+            '    <a class="navbar-brand d-flex align-items-center" href="' + esc(user ? '/' + (user.first || 'index') + '.html' : '/index.html') + '">',
             '      <img src="/img/logo.png" alt="Icon" class="header-icon">',
             '      <div class="header-divider"></div>',
             '      <span class="brand-text">M2-2050-G40</span>',
             '    </a>',
+            (user && user.level === 'r' ? '    <span id="lme-viewonly" title="You can look at this page, but not change anything on it">View only</span>' : ''),
             '    <button class="navbar-toggler" type="button"',
             '            data-bs-toggle="collapse" data-bs-target="#navbarNav">',
             '      <span class="navbar-toggler-icon"></span>',
@@ -362,8 +431,8 @@ setInterval(function () {
             '      </ul>',
             '      <div class="nav-actions">',
             '        <span id="lme-theme-slot"></span>',
-            '        <button type="button" class="btn btn-outline-light" id="lme-ai-btn"' + (aiOn ? '' : ' style="display:none"') + '>Assistant</button>',
-            '        <button type="button" class="btn btn-outline-light" id="lme-quicksetup-btn">Quick Setup</button>',
+            user ? '' : '        <button type="button" class="btn btn-outline-light" id="lme-ai-btn"' + (aiOn ? '' : ' style="display:none"') + '>Assistant</button>',
+            user ? '' : '        <button type="button" class="btn btn-outline-light" id="lme-quicksetup-btn">Quick Setup</button>',
             '        <button class="btn btn-outline-danger" onclick="logout()">Logout</button>',
             '      </div>',
             '    </div>',
@@ -394,7 +463,11 @@ setInterval(function () {
                 });
                 return { label: item.label, href: item.href, module: item.module, children: fc };
             });
-        _script.insertAdjacentHTML('beforebegin', buildNavHtml(filteredNAV, hotspotRunning, aiOn));
+        mountNav(filteredNAV, hotspotRunning, aiOn);
+    }
+
+    function mountNav(filteredNAV, hotspotRunning, aiOn, user) {
+        _script.insertAdjacentHTML('beforebegin', buildNavHtml(filteredNAV, hotspotRunning, aiOn, user));
         var qsBtn = document.getElementById('lme-quicksetup-btn');
         if (qsBtn) qsBtn.addEventListener('click', openQuickSetup);
         var aiBtn = document.getElementById('lme-ai-btn');
@@ -453,11 +526,72 @@ setInterval(function () {
         var timer = setTimeout(function () { if (ctl) ctl.abort(); }, NAV_FETCH_TIMEOUT_MS);
         var opts = { cache: 'no-store' };
         if (ctl) opts.signal = ctl.signal;
-        return fetch(url, opts)
+        return rawFetch(url, opts)
             .then(function (r) { return r.json(); })
             .catch(function () { return fallback; })
             .then(function (v) { clearTimeout(timer); return v; });
     }
+
+    // Regular user: one question instead of the four below. The answer also says whether this page is open to them.
+    function startUser(tries) {
+        navFetchJson('/cgi-bin/webuser.cgi?action=me', null).then(function (d) {
+            if (d && d.role === 'user')  return showUser(d);
+            if (d && d.role === 'admin') return onAuth('authenticated');
+            if (d && d.role === '')      return onAuth('anonymous');
+            return rawFetch('/cgi-bin/check_auth.cgi', { cache: 'no-store' }).then(function (r) { return r.text(); }).catch(function () { return ''; }).then(function (s) {
+                if (onAuth(s)) return;
+                if (tries > 1) setTimeout(function () { startUser(tries - 1); }, 1500);
+                else waitText('The router did not answer. Reload the page to try again.');
+            });
+        });
+    }
+
+    // The page stays empty, with one sentence
+    function waitText(msg) {
+        var d = document.createElement('div');
+        d.id = 'lme-wait';
+        d.style.cssText = 'position:fixed;left:0;right:0;top:35%;z-index:1900;padding:16px;text-align:center;font-size:14px;color:var(--text-primary)';
+        d.textContent = msg + ' ';
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn btn-sm btn-outline-secondary d-block mx-auto mt-3'; b.textContent = 'Logout'; b.onclick = window.logout;
+        d.appendChild(b);
+        document.body.appendChild(d);
+    }
+
+    function showUser(me) {
+        me.pages = me.pages || {}; me.modules = me.modules || {};
+        function id(href) { return href.replace(/^.*\//, '').replace(/\.html$/, '') || 'index'; }
+        function open(x)  { return !!x.href && !!me.pages[id(x.href)]; }
+        var menu = NAV.filter(function (g) { return !g.module || me.modules[g.module] !== false; }).map(function (g) {
+            if (!g.children) return open(g) ? g : null;
+            var c = g.children.filter(function (x) { return open(x) && (x.hotspot !== 'enabled' || me.hotspot === true); });
+            return c.length ? { label: g.label, children: c } : null;
+        }).filter(Boolean);
+        me.page  = id(path);
+        me.level = me.pages[me.page] || '';
+        // the first page of the menu; with an empty menu (only pages that need the running hotspot) the first one at all
+        me.first = menu.length ? id((menu[0].children || menu)[0].href) : Object.keys(me.pages)[0] || '';
+        if (!me.level) {
+            if (me.first) window.location.replace('/' + me.first + '.html');
+            else waitText('No page is open to you. Ask the owner of the router.');
+            return;
+        }
+        // Links in the pages: to a page that is not open to them, a button goes away and a link becomes plain text.
+        var css = '@media (min-width:1200px){#lme-viewonly{margin-right:10px!important}}#lme-viewonly{margin-right:auto;padding:1px 8px;border:1px solid var(--lme-warn,#ffb74d);border-radius:999px;color:var(--lme-warn,#ffb74d);font-size:11px;line-height:18px;white-space:nowrap}';
+        var closed = 'a[href^="/"][href$=".html"]' + Object.keys(me.pages).map(function (p) { return ':not([href="/' + p.replace(/[^\w-]/g, '') + '.html"])'; }).join('');
+        css += closed + '{pointer-events:none!important;color:inherit!important;text-decoration:none!important}' + closed + '.btn{display:none!important}';
+        waitStyle.textContent = css;
+
+        userLevel = me.level;
+        if (me.level === 'r') {       // do not ask "Really delete?" first and refuse afterwards
+            window.lmeViewOnly = true;
+            window.lmeConfirm = function () { refused('You can only view this page.'); return Promise.resolve(false); };
+        }
+        mountNav(menu, me.hotspot === true, false, me);
+        userReady(me);
+    }
+
+    if (isUser) { startUser(3); return; }
 
     // Fetch system_status (for GPON/EPON visibility), hotspot status (for Hotspot sub-items)
     // and the module list in parallel — render nav only after all resolve so items are

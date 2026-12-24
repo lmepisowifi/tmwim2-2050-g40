@@ -24,6 +24,7 @@ case "$HTTP_COOKIE" in *session=*) BROWSER_SESSION=${HTTP_COOKIE##*session=}; BR
 # path traversal (e.g. Cookie: session=../../config/foo) into rm/mv/cat.
 case "$BROWSER_SESSION" in *[!a-fA-F0-9]*) BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9') ;; esac
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
+GATE_CGI=hotspot; [ -f "$SESSION_FILE" ] || [ ! -f /lmepisowifi/www2/sh/user_gate.sh ] || . /lmepisowifi/www2/sh/user_gate.sh      # the regular user: only what user_perms.txt allows
 
 if [ -z "$BROWSER_SESSION" ] || [ ! -f "$SESSION_FILE" ]; then
     printf "Status: 302 Found\r\n"
@@ -686,7 +687,7 @@ rule_off() {
     iptables -t nat    -D HOTSPOT     -m mac --mac-source "$1" -j RETURN 2>/dev/null
     iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$1" -j ACCEPT 2>/dev/null
 }
-env_text_san() { printf '%s' "$1" | $BB tr -d '|"\\$\140\000-\037\177'; }
+env_text_san() { printf '%s' "$1" | $BB tr -d '|"\\$\140\000-\037\177'"${LME_ROLE:+<>&}"; }      # from a regular user also no HTML: messages show it to the admin
 
 # Per-key format check for config_set. $1 = KEY, $2 = non-empty value.
 cfg_val_ok() {
@@ -1026,6 +1027,7 @@ if qs_has "action=config_get"; then
     TIME_EN="false"; rates_on "$CR" && TIME_EN="true"
     DATA_EN="false"; rates_on "$DR" && DATA_EN="true"
     CPSK="${COIN_PSK:-$(read_lmehspt_var COIN_PSK)}"
+    [ "$LME_ROLE" != user ] || CPSK=""      # no page of a regular user needs it here
     CST="${COIN_STRIKE_THRESHOLD:-$(read_lmehspt_var COIN_STRIKE_THRESHOLD)}"
     CCD="${COIN_COOLDOWN:-$(read_lmehspt_var COIN_COOLDOWN)}"
     CSE="${COIN_STRIKE_ENABLED:-$(read_lmehspt_var COIN_STRIKE_ENABLED)}"
@@ -1145,6 +1147,7 @@ fi
 # ================================================================
 if qs_has "action=config_set"; then
     read -n "$CONTENT_LENGTH" POST_DATA
+    [ "$LME_ROLE" != user ] || user_fields "$POST_DATA"      # Controls and Internet Rates both save here: only the fields of the page that is open to the user
 
     # form-encoded field extractor — uses urldecode() for full %XX support
     fget() {
@@ -2635,6 +2638,7 @@ if qs_has "action=nodemcus_get"; then
     N1_PORT="${NODEMCU_PORT:-$(read_lmehspt_var NODEMCU_PORT)}"
     N1_PSK="${COIN_PSK:-$(read_lmehspt_var COIN_PSK)}"
     N1_EN_BOOL="true"; [ "${N1_EN:-1}" = "0" ] && N1_EN_BOOL="false"
+    [ "$LME_ROLE" != user ] || { user_key "$N1_PSK" hotspot-nodemcus; N1_PSK=$USER_KEY; }
 
     # Build "id<TAB>{json}" rows for every unit, then emit them in the saved
     # display order (nodemcus_order.txt). The primary (#1) is only included
@@ -2652,6 +2656,7 @@ if qs_has "action=nodemcus_get"; then
         while IFS='|' read -r nid ntitle nip nmac nport npsk nen; do
             case "$nid" in ''|*[!0-9]*) continue ;; esac
             EN_BOOL="true"; [ "${nen:-1}" = "0" ] && EN_BOOL="false"
+            [ "$LME_ROLE" != user ] || { user_key "$npsk" hotspot-nodemcus; npsk=$USER_KEY; }
             printf '%s\t{"id":%s,"title":"%s","ip":"%s","mac":"%s","port":"%s","psk":"%s","enabled":%s,"primary":false,"iface":"%s","group":"%s"}\n' \
                 "$nid" "$nid" "$(esc_json "$ntitle")" "$(esc_json "$nip")" "$(esc_json "$nmac")" "$(esc_json "$nport")" "$(esc_json "$npsk")" "$EN_BOOL" "$(esc_json "$(_unit_iface "$nmac")")" "$(esc_json "$(_unit_group "$nmac")")" >> "$NM_MAP"
         done < "$NODEMCU_EXTRA_FILE"
@@ -2870,6 +2875,8 @@ if qs_has "action=nodemcu_edit"; then
     NENV=$(printf '%s'   "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
 
     NTITLE=$(env_text_san "$NTITLE"); NTITLE=$(printf '%s' "$NTITLE" | $BB cut -c1-64)
+    # a regular user sees stars instead of the key: when they come back, the key stays
+    if [ "$LME_ROLE" = user ] && [ "$NPSKV" = "********" ]; then _nodemcu_conn "$NID"; NPSKV=$CPSK; fi
     printf '%s' "$NMACV" | grep -qE '^[0-9a-f]{12}$' || err_json "invalid_mac"
     [ -z "$NPSKV" ]  && err_json "missing_psk"
     env_val_safe "$NPSKV" && [ "${#NPSKV}" -le 127 ] || err_json "invalid_psk"
@@ -4268,6 +4275,7 @@ if qs_has "action=hotspot_stats"; then
     count_lines "$SESSION_DATA"; _sessions=$_LINES
     _income=$(/lmepisowifi/hotspot/income.sh get 2>/dev/null)
     [ -n "$_income" ] || _income='{"daily":0,"monthly":0,"yearly":0,"total":0,"synced":false}'
+    [ "$LME_ROLE" != user ] || user_sees hotspot-income || _income=null      # Home does not tell what the Income page is closed for
     # Data sessions (spec 2.6): "sessions" becomes time + data, and time_sessions / data_sessions are
     # added, only when data is relevant; otherwise this reply is byte-identical to today's.
     _dkeys_json=""

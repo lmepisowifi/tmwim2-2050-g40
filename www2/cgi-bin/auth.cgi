@@ -75,15 +75,29 @@ esac
 REAL_USER=$(mib get SUSER_NAME | grep "^SUSER_NAME[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 REAL_PASS=$(mib get SUSER_PASSWORD | grep "^SUSER_PASSWORD[[:space:]]*=" | busybox cut -d'=' -f2- | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
 
-# 4. Validate credentials
+# 4. Validate credentials: the admin's first, then the regular user's (System > Accounts) when there is one
+ROLE=""
 if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$REAL_PASS" ]; then
+    ROLE=admin; SESSION_DIR=/tmp/sessions; START_PAGE=index
+elif [ -f /lmepisowifi/www2/sh/webuser_lib.sh ]; then
+    . /lmepisowifi/www2/sh/webuser_lib.sh
+    wu_read
+    if [ "$WU_ON" = 1 ] && wu_check "$FORM_USER" "$FORM_PASS"; then
+        ROLE=user; SESSION_DIR=$WU_DIR; wu_first; START_PAGE=${WU_FIRST:-index}
+    fi
+fi
+
+if [ -n "$ROLE" ]; then
 
     # Correct password — clear the global failure/lockout cycle immediately,
     # server-side, right here. This (not a client-side reload of login.html,
     # which never happens on success) is what keeps the next wrong password
     # from anyone starting from a stale count.
-    lockout_reset
-    [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login notice "login from ${REMOTE_ADDR:-?}"
+    # Only the admin's password does that. A regular user could otherwise try four passwords of the admin, log in with the own
+    # one to get the count back to zero, and go on like that for ever.
+    WHO="login"
+    if [ "$ROLE" = admin ]; then lockout_reset; else WHO="login of the regular user"; fi
+    [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login notice "$WHO from ${REMOTE_ADDR:-?}"
 
     # Generate the session ID from 256 bits of kernel randomness. It used to be
     # sha256(date + $RANDOM + username): $RANDOM is only 15 bits, and the date
@@ -104,12 +118,18 @@ if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$
     fi
 
     # Ensure session directory exists and write timestamp for this session
-    mkdir -p /tmp/sessions
-    date +%s > "/tmp/sessions/$SESSION_ID"
+    mkdir -p "$SESSION_DIR"
+    [ "$ROLE" = admin ] || chmod 700 "$SESSION_DIR"
+    date +%s > "$SESSION_DIR/$SESSION_ID"
+
+    # The session this browser had until now ends, the admin's as well as a regular user's: its cookie is replaced below, and nobody would
+    # log it out any more
+    OLD_SESSION=$(echo "$HTTP_COOKIE" | busybox sed -n 's/.*session=\([^;]*\).*/\1/p' | busybox tr -cd 'a-fA-F0-9')
+    [ -n "$OLD_SESSION" ] && rm -f "/tmp/sessions/$OLD_SESSION" "/tmp/sessions_user/$OLD_SESSION"
 
     # Sweep expired sessions (older than 600s) to keep /tmp clean
     NOW=$(date +%s)
-    for f in /tmp/sessions/*; do
+    for f in /tmp/sessions/* /tmp/sessions_user/*; do
         [ -f "$f" ] || continue
         LAST=$(cat "$f" 2>/dev/null | busybox tr -d '\r\n')
         [ -z "$LAST" ] && rm -f "$f" && continue
@@ -119,7 +139,10 @@ if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$
 
     printf "Status: 302 Found\r\n"
     printf "Set-Cookie: session=%s; Path=/; HttpOnly; SameSite=Strict\r\n" "$SESSION_ID"
-    printf "Location: /index.html\r\n\r\n"
+    # a hint for js/nav.js, so that its menu asks the right questions at once; the session says who it really is
+    if [ "$ROLE" = user ]; then printf "Set-Cookie: lme_role=user; Path=/; SameSite=Strict\r\n"
+    else printf "Set-Cookie: lme_role=; Path=/; Max-Age=0; SameSite=Strict\r\n"; fi
+    printf "Location: /%s.html\r\n\r\n" "$START_PAGE"
 else
     _FAIL_RES=$(lockout_register_failure)
     [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_to login warning "wrong user name or password from ${REMOTE_ADDR:-?}, answer: ${_FAIL_RES%% *}"

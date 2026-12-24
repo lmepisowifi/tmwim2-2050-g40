@@ -391,6 +391,7 @@
     // likewise when the coin-slot PSK is a publicly-known default. Runs
     // once per page load; any failure just leaves the banner hidden.
     function checkDefaultPassword() {
+        if (window.lmeUser) return;      // a regular user (js/nav.js) could not change either of them
         fetch('/cgi-bin/lme.cgi?action=account_status', {cache:'no-store'})
             .then(function(r){ return r.json(); })
             .then(function(d){
@@ -1024,6 +1025,8 @@ if(d.disk_avail_mb !== undefined){
                 .then(function(r){ return r.json(); }).catch(function(){ return null; }),
             // local=1: only "installed" is used, so skip the registry download
             // (it stalls the whole dashboard when the device has no internet).
+            // A regular user may not ask for modules, and sees the Hotspot card (it shows the income) only together with the Income page.
+            window.lmeUser ? window.lmeUser.then(function(u){ return { module: { installed: u.modules.hotspot === true && !!u.pages['hotspot-income'] } }; }) :
             fetch('/cgi-bin/modules.cgi?action=status&id=hotspot&local=1', {cache:'no-store'})
                 .then(function(r){ return r.json(); }).catch(function(){ return null; })
         ]).then(function(res){

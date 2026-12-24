@@ -76,6 +76,11 @@ wait_for_iface() {
 # --- END_IPACL ---
 
 # ---------------------------------------------------------------------------
+# The vendor's second account ("User") opens FTP and a shell with a password everybody knows. Closed at every start, see the script.
+# ---------------------------------------------------------------------------
+sh /lmepisowifi/www2/sh/vendor_user.sh boot </dev/null >/dev/null 2>&1 &
+
+# ---------------------------------------------------------------------------
 # System log: the vendor's start-up starts slogd when it is switched on. This adds the kernel's messages if they are wanted, and starts
 # slogd in case the vendor did not (System > System Log).
 # ---------------------------------------------------------------------------

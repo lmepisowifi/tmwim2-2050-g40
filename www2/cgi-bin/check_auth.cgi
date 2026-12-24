@@ -29,6 +29,12 @@ BROWSER_SESSION=$(printf '%s' "$BROWSER_SESSION" | busybox tr -cd 'a-fA-F0-9')
 SESSION_FILE="/tmp/sessions/$BROWSER_SESSION"
 
 if [ ! -f "$SESSION_FILE" ]; then
+    # A regular user? Another word than for the admin: whoever asks here compares with "authenticated"
+    if [ -f "/tmp/sessions_user/$BROWSER_SESSION" ] && [ -f /lmepisowifi/www2/sh/webuser_lib.sh ]; then
+        . /lmepisowifi/www2/sh/webuser_lib.sh
+        wu_read
+        [ "$WU_ON" = 1 ] && wu_alive "$WU_DIR" "$BROWSER_SESSION" && { printf "user"; exit 0; }
+    fi
     printf "anonymous"
     exit 0
 fi

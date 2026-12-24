@@ -1,0 +1,246 @@
+# ---------------------------------------------------------------------------
+# lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+#
+# Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+# file — including by running it through an LLM — does not remove these
+# obligations: keep this notice, mark your changes, and offer Corresponding
+# Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+# presenting this as your own original work.
+# ---------------------------------------------------------------------------
+# user_perms.txt - what the regular user may be given (System > Accounts), read by user_gate.sh and webuser.cgi.
+#   @page|Label|Menu group|r or rw          a page that can be offered: only to look at, or also to change things on it
+#   page|r|cgi|METHOD|action                a request that the page needs to show itself
+#   page|w|cgi|METHOD|action|fields         a request that changes something. fields: the only names that the body may have
+# The action "-" is a request without one. A request that is not in this list is refused (also a HEAD, or a POST for a GET).
+# Every line opens a door. Before adding one, read what the CGI does with the values: a regular user must not be able to put
+# text into a file that is run or read as a script, nor HTML into something that the admin sees.
+#
+# Not here on purpose:
+#   lme.cgi account_status (Home)           tells the admin's name, and whether the password is still the factory one
+#   modules.cgi status (Home)               modules are for the admin; the page asks webuser.cgi?action=me
+#   hotspot.cgi own_put, own_set, own_del   (Portal > own page) HTML and scripts of the user's choice on the router's address:
+#                                           opened by the admin, they could act as the admin
+#   syslog_save, syslog_clear (System Log)  the log says who changed what, so the user cannot empty it or switch it off
+#   system_settings (Settings)              serial number, MAC, PON mode, WAN port: the line's identity, as on the GPON page
+common|r|webuser|GET|me
+common|r|check_auth|GET|-
+#
+@index|Home|General|r
+index|r|lme|GET|static
+index|r|lme|GET|dynamic
+index|r|lme|GET|lan_link_status
+index|r|lme|GET|lan_status
+index|r|lme|GET|wlan_card
+index|r|lme|GET|pon_transceiver
+index|r|lme|GET|wan_profile_status
+index|r|lme|GET|get_layout
+index|r|hotspot|GET|hotspot_stats
+#
+@wlanbasic|WiFi Basic|WLAN|rw
+wlanbasic|r|wlanbasic|GET|status
+wlanbasic|r|wlanbasic|GET|merge_status
+wlanbasic|r|wlanbasic|GET|nodemcu_status
+wlanbasic|r|wlanbasic|GET|rb_get
+# "confirm" keeps a change that would otherwise be taken back by itself, so it belongs to changing
+wlanbasic|w|wlanbasic|GET|confirm
+wlanbasic|w|wlanbasic|POST|save_ap
+wlanbasic|w|wlanbasic|POST|save_iface
+wlanbasic|w|wlanbasic|POST|save_bssid_lock
+wlanbasic|w|wlanbasic|POST|save_merge
+wlanbasic|w|wlanbasic|POST|save_nodemcu_bind
+wlanbasic|w|wlanbasic|POST|rb_set
+@wlansecurity|Security|WLAN|rw
+wlansecurity|r|wlanbasic|GET|status
+wlansecurity|r|wlanbasic|GET|merge_status
+wlansecurity|w|wlanbasic|GET|confirm
+wlansecurity|w|wlanbasic|POST|save_security
+@wlanwps|WPS|WLAN|rw
+wlanwps|r|wlanwps|GET|status
+wlanwps|r|wlanwps|GET|live
+wlanwps|w|wlanwps|POST|set_enabled
+wlanwps|w|wlanwps|POST|pbc
+wlanwps|w|wlanwps|POST|pin_router
+wlanwps|w|wlanwps|POST|pin_client
+wlanwps|w|wlanwps|POST|unlock
+wlanwps|w|wlanwps|POST|set_pin
+@wlanadvanced|Advanced|WLAN|rw
+wlanadvanced|r|wlanadvanced|GET|adv_status
+wlanadvanced|w|wlanadvanced|GET|adv_confirm
+wlanadvanced|w|wlanadvanced|POST|-
+wlanadvanced|w|wlanadvanced|POST|save_bandsteer
+wlanadvanced|w|wlanadvanced|POST|save_regdomain
+@sitesurvey|Site Survey|WLAN|rw
+sitesurvey|r|wlanbasic|GET|status
+sitesurvey|r|wlanbasic|GET|vxd_status
+sitesurvey|r|lme|GET|sitesurvey_load
+# a scan changes no setting, and without it the page has nothing to show
+sitesurvey|r|lme|GET|sitesurvey_scan
+sitesurvey|w|wlanbasic|POST|sta_connect
+@wlanlimit|Access Limit|WLAN|rw
+wlanlimit|r|lme|GET|devicelimit
+wlanlimit|w|lme|POST|devicelimit
+@wlanmac|MAC Filter|WLAN|rw
+wlanmac|r|wlanmac|GET|-
+wlanmac|r|wlanmac|GET|status
+wlanmac|r|wlanmac|GET|clientcheck
+wlanmac|w|wlanmac|POST|setmode
+wlanmac|w|wlanmac|POST|addmac
+wlanmac|w|wlanmac|POST|delmac
+@wlansta|STA Info|WLAN|rw
+wlansta|r|wlansta|GET|status
+wlansta|w|wlansta|POST|disconnect
+#
+@lan|LAN Settings|LAN|rw
+lan|r|lme|GET|lan_status
+lan|r|lme|GET|lan_link_status
+lan|r|lme|GET|lan_ip_status
+lan|r|lme|GET|lan_opts
+lan|r|lme|GET|dhcp_status
+lan|w|lme|GET|lan_confirm
+lan|w|lme|GET|dhcp_confirm
+lan|w|lme|POST|-|port,power,speed
+lan|w|lme|POST|lan_ip_save
+lan|w|lme|POST|lan_opts_save
+lan|w|lme|POST|dhcp_save
+lan|w|lme|POST|dhcp_mode_save
+@lan-leases|DHCP Leases|LAN|r
+lan-leases|r|lme|GET|lan_leases
+@arp|ARP Table|LAN|r
+arp|r|lme|GET|arp_table
+@bridge|Bridging|LAN|rw
+bridge|r|lme|GET|bridge_macs
+bridge|r|lme|GET|bridge_get
+bridge|w|lme|POST|bridge_save
+@loopdetect|Loop Detection|LAN|rw
+loopdetect|r|lme|GET|loop_get
+loopdetect|w|lme|POST|loop_save
+#
+@domainblk|Domain Blocking|General|rw
+domainblk|r|domainblk|GET|list
+domainblk|w|domainblk|POST|set_cap
+domainblk|w|domainblk|POST|add
+domainblk|w|domainblk|POST|del
+#
+@hotspot|Controls|Hotspot|rw
+hotspot|r|hotspot|GET|config_get
+hotspot|w|hotspot|POST|hotspot_start
+hotspot|w|hotspot|POST|hotspot_stop
+# config_set can also set the coin slot's key, the portal address and the rates: each page only its own fields
+hotspot|w|hotspot|POST|config_set|global_rate,per_user_rate,per_user_burst,unauth_rate,equal_sharing_enabled,qos_qdisc,inactivity_timeout,auto_pause_enabled,auto_resume_enabled,reload_after_time_added,coin_timeout,coin_strike_threshold,coin_cooldown,voucher_strike_threshold,voucher_cooldown
+hotspot|w|hotspot|POST|qos_apply
+hotspot|w|hotspot|POST|auto_switch_set
+hotspot|w|hotspot|POST|anti_tether_set
+hotspot|w|hotspot|POST|lan_isolate_set
+hotspot|w|hotspot|POST|router_access_set
+hotspot|w|hotspot|POST|mac_fix_set
+hotspot|w|hotspot|POST|hotspot_isolate_set
+hotspot|w|hotspot|POST|pause_on_boot_set
+hotspot|w|hotspot|POST|voucher_toggle
+hotspot|w|hotspot|POST|coin_toggle
+hotspot|w|hotspot|POST|coin_strike_set
+hotspot|w|hotspot|POST|coin_queue_set
+hotspot|w|hotspot|POST|coin_internet_set
+hotspot|w|hotspot|POST|voucher_strike_set
+hotspot|w|hotspot|POST|voucher_internet_set
+hotspot|w|hotspot|POST|free_wifi_set
+hotspot|w|hotspot|POST|free_wifi_reset
+@hotspot-ifaces|Interfaces|Hotspot|rw
+hotspot-ifaces|r|hotspot|GET|ifaces_get
+# asked before saving a new address
+hotspot-ifaces|w|hotspot|GET|nodemcu_portal_check
+hotspot-ifaces|w|hotspot|POST|ifaces_set
+@hotspot-dhcp|DHCP Settings|Hotspot|rw
+hotspot-dhcp|r|hotspot|GET|dhcp_get
+hotspot-dhcp|w|hotspot|GET|nodemcu_portal_check
+hotspot-dhcp|w|hotspot|POST|dhcp_set
+@hotspot-leases|DHCP Leases|Hotspot|rw
+hotspot-leases|r|hotspot|GET|dhcp_leases
+hotspot-leases|w|hotspot|POST|dhcp_lease_delete
+hotspot-leases|w|hotspot|POST|dhcp_lease_renew
+@hotspot-income|Income|Hotspot|rw
+hotspot-income|r|hotspot|GET|currency_get
+hotspot-income|r|hotspot|GET|income
+hotspot-income|r|hotspot|GET|income_days
+hotspot-income|w|hotspot|POST|income_reset
+@hotspot-portal|Portal|Hotspot|rw
+hotspot-portal|r|hotspot|GET|config_get
+hotspot-portal|r|hotspot|GET|portal_get
+hotspot-portal|r|hotspot|GET|portal_disk_space
+hotspot-portal|r|hotspot|GET|sound_catalog
+hotspot-portal|r|hotspot|GET|portal_theme_list
+hotspot-portal|r|hotspot|GET|portal_css_info
+hotspot-portal|r|hotspot|GET|portal_css_get
+hotspot-portal|r|hotspot|GET|own_info
+hotspot-portal|r|hotspot|GET|own_get
+hotspot-portal|r|portal_img|GET|-
+hotspot-portal|r|portal_audio|GET|-
+hotspot-portal|w|hotspot|POST|portal_set
+hotspot-portal|w|hotspot|POST|portal_upload
+hotspot-portal|w|hotspot|POST|portal_clear_promo
+hotspot-portal|w|hotspot|POST|portal_audio_upload
+hotspot-portal|w|hotspot|POST|portal_audio_clear
+hotspot-portal|w|hotspot|POST|sound_select
+hotspot-portal|w|hotspot|POST|portal_theme_set
+hotspot-portal|w|hotspot|POST|portal_css_draft
+hotspot-portal|w|hotspot|POST|portal_css_save
+hotspot-portal|w|hotspot|POST|portal_css_revert
+hotspot-portal|w|hotspot|POST|portal_css_reset
+hotspot-portal|w|hotspot|POST|portal_css_enable
+@hotspot-rates|Internet Rates|Hotspot|rw
+hotspot-rates|r|hotspot|GET|currency_get
+hotspot-rates|r|hotspot|GET|config_get
+hotspot-rates|w|hotspot|POST|config_set|coin_rates,data_rates,coin_rates_clear,data_rates_clear
+@hotspot-nodemcus|NodeMCUs|Hotspot|rw
+hotspot-nodemcus|r|hotspot|GET|nodemcus_get
+hotspot-nodemcus|r|hotspot|GET|nodemcu_status
+hotspot-nodemcus|w|hotspot|POST|nodemcu_auto_set
+hotspot-nodemcus|w|hotspot|POST|nodemcu_reorder
+hotspot-nodemcus|w|hotspot|POST|nodemcu_add
+hotspot-nodemcus|w|hotspot|POST|nodemcu_edit
+hotspot-nodemcus|w|hotspot|POST|nodemcu_ifgroup_set
+hotspot-nodemcus|w|hotspot|POST|nodemcu_del
+hotspot-nodemcus|w|hotspot|POST|nodemcu_setfreq
+hotspot-nodemcus|w|hotspot|POST|nodemcu_reboot
+hotspot-nodemcus|w|hotspot|POST|nodemcu_reset
+@hotspot-sessions|Sessions|Hotspot|rw
+hotspot-sessions|r|hotspot|GET|currency_get
+hotspot-sessions|r|hotspot|GET|config_get
+hotspot-sessions|r|hotspot|GET|sessions
+# the exports hold what the list shows, nothing more
+hotspot-sessions|r|hotspot|GET|users_export
+hotspot-sessions|r|hotspot|GET|data_export
+hotspot-sessions|r|hotspot|GET|coins_export
+hotspot-sessions|w|hotspot|POST|kick
+hotspot-sessions|w|hotspot|POST|add_time
+hotspot-sessions|w|hotspot|POST|remove_time
+hotspot-sessions|w|hotspot|POST|add_data
+hotspot-sessions|w|hotspot|POST|remove_data
+hotspot-sessions|w|hotspot|POST|create_session
+hotspot-sessions|w|hotspot|POST|remove_user
+hotspot-sessions|w|hotspot|POST|users_import
+hotspot-sessions|w|hotspot|POST|data_import
+hotspot-sessions|w|hotspot|POST|coins_import
+@hotspot-vouchers|Vouchers|Hotspot|rw
+hotspot-vouchers|r|hotspot|GET|config_get
+hotspot-vouchers|r|hotspot|GET|vouchers_get
+hotspot-vouchers|w|hotspot|POST|voucher_add
+hotspot-vouchers|w|hotspot|POST|voucher_del
+@hotspot-whitelist|Whitelist|Hotspot|rw
+hotspot-whitelist|r|hotspot|GET|whitelist_get
+hotspot-whitelist|w|hotspot|POST|whitelist_add
+hotspot-whitelist|w|hotspot|POST|whitelist_del
+#
+@sysinfo|System Information|System|r
+sysinfo|r|lme|GET|sysinfo
+@system|Settings|System|r
+system|r|lme|GET|system_status
+@syslog|System Log|System|r
+syslog|r|lme|GET|syslog_get
+syslog|r|lme|GET|syslog_lines
+@reboot|Reboot|System|rw
+reboot|r|lme|GET|dynamic
+reboot|r|lme|GET|reboot_sched_get
+reboot|w|lme|POST|reboot
+reboot|w|lme|POST|reboot_sched_set

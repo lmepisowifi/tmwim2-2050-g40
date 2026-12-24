@@ -532,7 +532,7 @@ function saveOrder(){
         body:'order='+encodeURIComponent(order)
     })
     .then(function(r){ return r.json(); })
-    .then(function(d){ if(d.ok) toastr.success('Order saved'); else toastr.error('Save failed'); })
+    .then(function(d){ if(d.ok) toastr.success('Order saved'); else { toastr.error('Save failed'); refresh(); } })
     .catch(function(){ toastr.error('Network error'); });
 }
 

@@ -1327,13 +1327,13 @@ function saveMerge() {
         body
     })
     .then(r => {
-        if (r.status === 400) {
+        if (r.status === 400 || r.status === 403) {
             validationFailed = true;
             return r.text().then(t => { throw new Error(t || 'Invalid selection'); });
         }
     })
     .catch(err => {
-        // A 400 is a fast, pre-restart validation error → surface it and stop.
+        // A 400 (not valid) or 403 (not allowed) comes fast, before any restart → surface it and stop.
         // Any other rejection is the expected connection drop from wlan_apply.
         if (validationFailed) {
             if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
