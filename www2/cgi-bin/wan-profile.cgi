@@ -101,7 +101,10 @@ $BB mv "$_STMP" "$SESSION_FILE"
 [ -f /lmepisowifi/www2/sh/syslog.sh ] && . /lmepisowifi/www2/sh/syslog.sh && log_request
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-json_esc() { printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g' | $BB tr -d '\r\n'; }
+json_esc() {
+    case "$1" in *[[:cntrl:]]*) set -- "$(printf '%s' "$1" | $BB tr -d '\001-\037\177')" ;; esac      # JSON.parse stops at them
+    printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g' | $BB tr -d '\r\n'
+}
 
 err_json() {
     printf 'Status: 400 Bad Request\r\nContent-Type: application/json\r\n\r\n'

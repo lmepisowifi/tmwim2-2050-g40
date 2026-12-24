@@ -77,7 +77,8 @@ REAL_PASS=$(mib get SUSER_PASSWORD | grep "^SUSER_PASSWORD[[:space:]]*=" | busyb
 
 # 4. Validate credentials: the admin's first, then the regular user's (System > Accounts) when there is one
 ROLE=""
-if [ -n "$FORM_USER" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$REAL_PASS" ]; then
+# (an empty REAL_PASS: the settings did not answer, and an empty password would fit)
+if [ -n "$FORM_USER" ] && [ -n "$REAL_PASS" ] && [ "$FORM_USER" = "$REAL_USER" ] && [ "$FORM_PASS" = "$REAL_PASS" ]; then
     ROLE=admin; SESSION_DIR=/tmp/sessions; START_PAGE=index
 elif [ -f /lmepisowifi/www2/sh/webuser_lib.sh ]; then
     . /lmepisowifi/www2/sh/webuser_lib.sh

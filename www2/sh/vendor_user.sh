@@ -34,8 +34,13 @@ umask 077
 
 val() { mib get "$1" 2>/dev/null | $BB sed -n "s/^$1[[:space:]]*=//p" | $BB head -n 1 | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
 
-# The two names into U and A; 1 when the mib does not answer
-names() { A=$(val SUSER_NAME); U=$(val USER_NAME); [ -n "$A" ]; }
+# The two names into U and A; 1 when the mib does not answer. An account without a name gives "USER_NAME=", no answer gives nothing: taken
+# for "no such account", the known password would stay until the next start.
+names() {
+    A=$(val SUSER_NAME); U=$(mib get USER_NAME 2>/dev/null)
+    case "$U" in *USER_NAME*=*) U=$(val USER_NAME) ;; *) A=""; U="" ;; esac
+    [ -n "$A" ]
+}
 
 take() {
     local i=0 p

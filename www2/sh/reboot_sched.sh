@@ -140,7 +140,7 @@ while true; do
                         | busybox cut -d'=' -f2- | busybox tr -d '\r\n')
             if [ -n "$THRESHOLD" ] && [ -n "$(get_uptime_secs)" ]; then
                 CUR=$(get_uptime_secs)
-                if [ "$CUR" -ge "$THRESHOLD" ]; then
+                if [ "$CUR" -ge "$THRESHOLD" ] && [ "$CUR" -ge "$MIN_UPTIME" ]; then      # an old file can hold less than the 1 hour of today
                     do_reboot "Uptime ${CUR}s >= threshold ${THRESHOLD}s"
                     exit 0
                 fi

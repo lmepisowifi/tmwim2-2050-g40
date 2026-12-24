@@ -323,6 +323,7 @@ async function saveIfaces(){
         hideOverlay();
         if (d.ok) { _origPort = pport || _origPort; toastr.success('Interface config saved to lmehspt.sh'); }
         else if (d.error === 'wan_port_in_use') toastr.error('Save failed: that port is in use as the WAN (PON mode: RJ45 Ethernet).');
+        else if (d.error === 'iface_not_offered') toastr.error('Save failed: one of these interfaces cannot be used for the hotspot. Reload this page and try again.');
         else      toastr.error('Save failed: '+(d.error||''));
     })
     .catch(function(){ hideOverlay(); toastr.error('Network error'); });

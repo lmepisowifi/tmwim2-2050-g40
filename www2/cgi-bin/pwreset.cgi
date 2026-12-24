@@ -160,7 +160,7 @@ if qs set; then
     [ "$N" -ge 4 ] && [ "$N" -le 29 ] || no "The password must have 4 to 29 characters."
     [ "$(printf '%s' "$P" | $BB tr -d '\001-\040\177' | $BB wc -c | $BB tr -d ' ')" = "$N" ] || no "Spaces are not allowed in the password."
     getp() { mib get SUSER_PASSWORD 2>/dev/null | $BB sed -n 's/^SUSER_PASSWORD[[:space:]]*=//p' | $BB head -n 1 | $BB tr -d '\r\n' | $BB sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
-    OLD=$(getp)
+    OLD=$(getp); [ -n "$OLD" ] || no "The router is busy. Try again."
     mib set SUSER_PASSWORD "$P" >/dev/null 2>&1
     if [ "$(getp)" != "$P" ]; then
         mib set SUSER_PASSWORD "$OLD" >/dev/null 2>&1

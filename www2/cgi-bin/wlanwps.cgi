@@ -105,6 +105,7 @@ mib_field() {
 }
 
 json_esc() {
+    case "$1" in *[[:cntrl:]]*) set -- "$(printf '%s' "$1" | busybox tr -d '\001-\037\177')" ;; esac      # JSON.parse stops at them
     printf '%s' "$1" | busybox sed 's/\\/\\\\/g; s/"/\\"/g'
 }
 

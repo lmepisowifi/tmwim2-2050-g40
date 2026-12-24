@@ -807,6 +807,7 @@ hotspot_running() {
 }
 
 esc_json() {
+    case "$1" in *[[:cntrl:]]*) set -- "$(printf '%s' "$1" | $BB tr -d '\001-\037\177')" ;; esac      # JSON.parse stops at them
     case "$1" in *\\*|*\"*) printf '%s' "$1" | $BB sed 's/\\/\\\\/g; s/"/\\"/g' ;; *) printf '%s' "$1" ;; esac
 }
 # How many lines of file $1 are not empty: sets _LINES
@@ -1079,6 +1080,16 @@ if qs_has "action=config_get"; then
     COIN_ON="false"; [ -f /tmp/coin_enabled ] && COIN_ON="true"
     VOUCHER_ON="true"; [ "${VE:-1}" = "0" ] && VOUCHER_ON="false"
     INET_UP="false"; [ -f "${INTERNET_UP_FILE:-/tmp/internet_up}" ] && INET_UP="true"
+
+    # Portal, Internet Rates, Sessions and Vouchers ask here too. A regular user without Controls gets what these pages show, not the settings
+    if [ "$LME_ROLE" = user ] && ! user_sees hotspot; then
+        _cg_x=""
+        user_sees hotspot-rates && _cg_x="$_cg_x,\"coin_rates\":\"$(esc_json "$CR")\",\"data_rates\":\"$(esc_json "$DR")\",\"hwnat_state\":\"$HWV\""
+        user_sees hotspot-portal && _cg_x="$_cg_x,\"portal_ip\":\"$(esc_json "$PIP")\",\"portal_port\":\"$(esc_json "$PPT")\""
+        ok_json "{\"ok\":true,\"time_enabled\":$TIME_EN,\"data_enabled\":$DATA_EN,\"hotspot_running\":$HSP_RUNNING$_cg_x}"
+    fi
+    # Controls shows no NodeMCU
+    [ "$LME_ROLE" != user ] || user_sees hotspot-nodemcus || { NIP=""; NMC=""; NPT=""; NTL=""; }
 
     ok_json "{\"ok\":true,
 \"global_rate\":\"$(esc_json "$GR")\",
@@ -2692,6 +2703,25 @@ if qs_has "action=nodemcus_get"; then
     ok_json "{\"ok\":true,\"nodemcus\":${OUT},\"max_nodemcus\":$NMAX,\"auto_iface\":$AIF_B,\"iface_detect\":$IFD_B,\"ports\":[${PORTS_J}]}"
 fi
 
+# nm_sync_off ID: a regular user without the Security page puts another device in the place of this unit, or a new one. The router would send
+# it the WiFi's password at the next change (WiFi Basic > NodeMCU), so that is switched off until somebody with Security switches it on.
+# Sets NM_NOTE for the answer; 1 = could not be written. Without the file wlanbasic.cgi would make one with unit 1 switched on, so unit 1 always gets its line.
+nm_sync_off() {
+    NM_NOTE=""
+    [ "$LME_ROLE" = user ] && ! user_changes wlansecurity || return 0
+    local f=/lmepisowifi/www2/data/nodemcu_ifaces.txt t
+    [ "$1" = 1 ] || [ -f "$f" ] || return 0
+    if [ -f "$f" ] && ! $BB grep -q "^$1|1|" "$f"; then
+        [ "$1" = 1 ] && ! $BB grep -q '^1|' "$f" || return 0
+    fi
+    mkdir -p "${f%/*}"; t=$f.tmp.$$
+    { [ ! -f "$f" ] || $BB grep -v "^$1|" "$f"; printf '%s|0|24|0\n' "$1"; } > "$t" 2>/dev/null
+    $BB grep -q "^$1|0|" "$t" && $BB mv "$t" "$f" || { rm -f "$t"; return 1; }
+    NM_NOTE=",\"wifi_sync_off\":true"
+    log_to hotspot notice "NodeMCU #$1 was changed by the regular user: it does not get WiFi changes any more until WiFi Basic > NodeMCU switches that on" 2>/dev/null
+    return 0
+}
+
 # ================================================================
 # POST ?action=nodemcu_auto_set  body: enabled=1|0
 # "Pick the coin slot by interface" master switch (coin.sh _node_list_json).
@@ -2819,6 +2849,7 @@ if qs_has "action=nodemcu_add"; then
         err_json "pool_full"
     fi
     NEXT_ID=$(_nodemcu_next_id)
+    nm_sync_off "$NEXT_ID" || { _unlock; err_json "write_error"; }
 
     printf '%s|%s|%s|%s|%s|%s|%s\n' "$NEXT_ID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> "$NODEMCU_EXTRA_FILE"
     sync
@@ -2860,7 +2891,7 @@ if qs_has "action=nodemcu_add"; then
     kick_sta_mac "$NMACV"
     ping -c 1 -W 1 "$NIPV" >/dev/null 2>&1
 
-    ok_json "{\"ok\":true,\"id\":$NEXT_ID}"
+    ok_json "{\"ok\":true,\"id\":$NEXT_ID$NM_NOTE}"
 fi
 
 # ================================================================
@@ -2888,6 +2919,7 @@ if qs_has "action=nodemcu_edit"; then
 
     # The IP is auto-assigned (from the DHCP pool at add time) and is NOT
     # user-editable, so an edit keeps whatever IP the unit already holds.
+    NM_NOTE=""
 
     # ---- Primary (#1): config vars, not the extras file ----
     if [ "$NID" = "1" ]; then
@@ -2898,6 +2930,7 @@ if qs_has "action=nodemcu_edit"; then
         if [ "$NMACV" != "$OLD_NMC" ] && _nodemcu_mac_in_use "$NMACV" 1; then
             err_json "mac_in_use"
         fi
+        [ "$NMACV" = "$OLD_NMC" ] || nm_sync_off 1 || err_json "write_error"
 
         # The unit keeps its address. It has none when the hotspot never started with it, or (up to 1.6.8 / 1.6.4) when a shipped entry was
         # edited before the first start: then it gets the lowest free one. Always written, or the next start finds no address for it.
@@ -2929,7 +2962,7 @@ if qs_has "action=nodemcu_edit"; then
             ping -c 1 -W 1 "$NIPV" >/dev/null 2>&1
         fi
         touch /tmp/hotspot_qos_reload
-        ok_json "{\"ok\":true}"
+        ok_json "{\"ok\":true$NM_NOTE}"
     fi
 
     # ---- Additional units (#2+): rows in NODEMCU_EXTRA_FILE ----
@@ -2947,6 +2980,8 @@ if qs_has "action=nodemcu_edit"; then
         _unlock
         err_json "mac_in_use"
     fi
+
+    [ "$OLD_MACV" = "$NMACV" ] || nm_sync_off "$NID" || { _unlock; err_json "write_error"; }
 
     # Temp file lives NEXT TO the target (same filesystem) so the mv is an
     # atomic rename; /tmp -> flash is copy+unlink and a power cut mid-copy
@@ -2976,7 +3011,7 @@ if qs_has "action=nodemcu_edit"; then
     fi
     ping -c 1 -W 1 "$NIPV" >/dev/null 2>&1
 
-    ok_json "{\"ok\":true}"
+    ok_json "{\"ok\":true$NM_NOTE}"
 fi
 
 # ================================================================
@@ -3290,6 +3325,7 @@ if qs_has "action=nodemcu_del"; then
 
         load_coin_env
         OLD_NIP=$(read_lmehspt_var NODEMCU_IP)
+        nm_sync_off 1 && { [ -z "$PROMO_ID" ] || nm_sync_off "$PROMO_ID"; } || err_json "write_error"
         if [ -n "$PROMO_ID" ]; then
             # Take the unit out of the extras file first: that is the one step
             # that can refuse (read error), and it refuses before anything has
@@ -3353,6 +3389,7 @@ if qs_has "action=nodemcu_del"; then
         ok_json "{\"ok\":true,\"id\":1}"
     fi
 
+    nm_sync_off "$NID" || err_json "write_error"
     _lock
     if [ -f "$NODEMCU_EXTRA_FILE" ] && ! _nodemcu_file_replace_excl "$NID"; then
         _unlock
@@ -4066,6 +4103,24 @@ wan_claimed_lan_iface() {
     return 0
 }
 
+# hs_iface_ok NAME: one that the hotspot can have (no WAN, no repeater, no part of the router itself)
+hs_iface_ok() {
+    case "$1" in
+        lo|br*|sit*|ip6*|ppp*|tunl*|gre*|dummy*|mon.*|nas*|eth0|pwlan0) return 1 ;;
+        eth0.*)
+            case "$1" in
+                eth0.2.0|eth0.3.0) ;;
+                *) return 1 ;;
+            esac
+            ;;
+        wlan*)
+            [ "$(wlan_iface_disabled "$1")" = "1" ] && return 1
+            [ "$(wlan_iface_is_client "$1")" = "1" ] && return 1
+            ;;
+    esac
+    return 0
+}
+
 # ================================================================
 # GET ?action=ifaces_get
 # Returns available network interfaces + current config + live bridge members
@@ -4103,19 +4158,7 @@ if qs_has "action=ifaces_get"; then
     IF_SEP=""
     for ifpath in /sys/class/net/*; do
         iface=$(basename "$ifpath")
-        case "$iface" in
-            lo|br*|sit*|ip6*|ppp*|tunl*|gre*|dummy*|mon.*|nas*|eth0|pwlan0) continue ;;
-            eth0.*)
-                case "$iface" in
-                    eth0.2.0|eth0.3.0) ;;
-                    *) continue ;;
-                esac
-                ;;
-            wlan*)
-                [ "$(wlan_iface_disabled "$iface")" = "1" ] && continue
-                [ "$(wlan_iface_is_client "$iface")" = "1" ] && continue
-                ;;
-        esac
+        hs_iface_ok "$iface" || continue
         mac=$(cat "/sys/class/net/$iface/address" 2>/dev/null)
         op=$(cat  "/sys/class/net/$iface/operstate" 2>/dev/null)
         type_f=$(cat "/sys/class/net/$iface/type" 2>/dev/null)
@@ -4171,6 +4214,12 @@ if qs_has "action=ifaces_set"; then
         || err_json "invalid_hotspot_br"
     env_val_safe "$IF" && printf '%s' "$IF" | $BB grep -qE '^[A-Za-z0-9._-]{1,15}( [A-Za-z0-9._-]{1,15})*$' \
         || err_json "invalid_hotspot_interfaces"
+    # Only what ifaces_get offers, or what is in the list already (a WiFi that is switched off for now, for example)
+    _if_old=" $(read_lmehspt_var HOTSPOT_INTERFACES) "
+    for _if in $IF; do
+        case "$_if_old" in *" $_if "*) continue ;; esac
+        [ -e "/sys/class/net/$_if" ] && hs_iface_ok "$_if" || err_json "iface_not_offered"
+    done
     # Refuse to newly bind the RJ45 port the vendor WAN is running on — the
     # hotspot and the system would fight over it. A port that was already
     # configured before it became the WAN is allowed through unchanged: the
@@ -4360,7 +4409,7 @@ if qs_has "action=portal_set"; then
             | urldecode \
             | head -1
     }
-    san_txt() { printf '%s' "$1" | $BB tr -d '\r\n"\\`$<>'; }      # what a quoted value of a sourced file cannot hold; "&" and ";" can
+    san_txt() { printf '%s' "$1" | $BB tr -d '\001-\037\177"\\`$<>'; }      # what a quoted value of a sourced file cannot hold; "&" and ";" can
 
     PCFG="$HDATA/portal.env"
     PORTAL_TITLE="lmepisowifi"; PORTAL_BRAND="beta"; PORTAL_LOGO="/img/favicon.ico"

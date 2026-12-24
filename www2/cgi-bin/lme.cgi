@@ -457,7 +457,7 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         CURRENT_TP=$(get_txpower)
         [ -z "$CURRENT_TP" ] && CURRENT_TP=0
         CHANNEL_LIST=$(get_channel_list)
-        ESCAPED=$(printf '%s' "$CURRENT_SSID" \
+        ESCAPED=$(printf '%s' "$CURRENT_SSID" | busybox tr -d '\001-\037\177' \
             | busybox sed 's/\\/\\\\/g; s/"/\\"/g')
         if [ -f "$REVERT_PENDING" ] && [ -f "$REVERT_START" ]; then
             START=$(cat "$REVERT_START")
@@ -1956,7 +1956,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             | busybox grep "^SUSER_PASSWORD[[:space:]]*=" \
             | busybox cut -d'=' -f2- \
             | busybox tr -d '\r\n' | busybox sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-        if [ "$FORM_CURPASS" != "$REAL_PASS" ]; then
+        if [ -z "$REAL_PASS" ] || [ "$FORM_CURPASS" != "$REAL_PASS" ]; then      # empty: the settings did not answer
             printf "Status: 403 Forbidden\r\n"
             printf "Content-Type: text/plain\r\n\r\n"
             printf "Current password is incorrect"
@@ -3298,10 +3298,11 @@ PLAN_EOT
                     exit 0
                     ;;
             esac
-            if [ "$FORM_UPSECS" -lt 60 ]; then
+            # An hour at least: this goes on at every start, and shorter ones left no time to switch it off again
+            if [ "${#FORM_UPSECS}" -gt 9 ] || [ "$FORM_UPSECS" -lt 3600 ]; then
                 printf "Status: 400 Bad Request\r\n"
                 printf "Content-Type: text/plain\r\n\r\n"
-                printf "uptime_secs must be >= 60"
+                printf "The uptime must be at least 1 hour"
                 exit 0
             fi
 

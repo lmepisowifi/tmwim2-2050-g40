@@ -616,6 +616,7 @@ function submitNodemcu(){
         if (d.ok){
             var finish = function(){
                 toastr.success(_editingId ? 'NodeMCU updated' : 'NodeMCU added');
+                if (d.wifi_sync_off) toastr.info('This unit does not get WiFi name and password changes until the admin turns that on in WLAN > WiFi Basic.');
                 if (_nmModal) _nmModal.hide();
                 refresh();
             };

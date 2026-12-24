@@ -582,8 +582,8 @@ function saveSchedule() {
         var hours = parseInt(document.getElementById('uptime-hours').value) || 0;
         var mins  = parseInt(document.getElementById('uptime-mins').value)  || 0;
         var total_secs = (days * 86400) + (hours * 3600) + (mins * 60);
-        if (total_secs < 60) {
-            toastr['warning']('Uptime threshold must be at least 1 minute.', 'Validation');
+        if (total_secs < 3600) {
+            toastr['warning']('The uptime must be at least 1 hour.', 'Validation');
             return;
         }
         body += '&uptime_secs=' + total_secs;

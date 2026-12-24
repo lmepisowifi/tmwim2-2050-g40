@@ -241,6 +241,7 @@ cw_mib_set() {
 }
 
 json_esc() {
+    case "$1" in *[[:cntrl:]]*) set -- "$(printf '%s' "$1" | busybox tr -d '\001-\037\177')" ;; esac      # JSON.parse stops at them
     printf '%s' "$1" \
         | busybox sed 's/\\/\\\\/g; s/"/\\"/g'
 }
@@ -869,6 +870,24 @@ nm_any_here() {
     return 1
 }
 
+# nm_user_check BAND IDX PASS: a regular user without the Security page cannot have the password of this WiFi sent anywhere
+nm_user_check() {
+    [ "$LME_ROLE" = user ] && [ -n "$3" ] && ! user_changes wlansecurity && nm_any_here "$1" "$2" || return 0
+    http_err "403 Forbidden" "A coin slot uses this WiFi, and the new name would be sent to it with the password. Your login needs Change on the Security page for that. Nothing was changed."
+}
+
+# open_wifi_check BAND IDX: a regular user without the Security page cannot switch on a WiFi that has no password and leads into the home
+# network. One of the hotspot's is fine: it is open on purpose. (idx 5 is the repeater: it connects to a WiFi and does not offer one.)
+open_wifi_check() {
+    [ "$LME_ROLE" = user ] && [ "$2" != 5 ] && ! user_changes wlansecurity || return 0
+    _ow_t=$(tbl_pfx_for "$1").$2
+    [ "$(mib_field "$_ow_t.wlanDisabled")" != 0 ] || return 0
+    case "$(mib_field "$_ow_t.encrypt")" in 0|'') ;; *) return 0 ;; esac
+    _ow_h="${HOTSPOT_INTERFACES:-$(busybox sed -n 's/^HOTSPOT_INTERFACES="\([^"]*\)".*/\1/p' /lmepisowifi/globals.env /lmepisowifi/lmehspt.sh 2>/dev/null | busybox head -n 1)}"
+    case " $_ow_h " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
+    http_err "403 Forbidden" "This WiFi has no password and leads into the home network. Your login needs Change on the Security page to switch it on. Nothing was changed."
+}
+
 # nm_sync_iface BAND IDX NEW_SSID NEW_PASS
 #   → 0 if no unit is bound here (nothing to do) OR every unit bound here ACKed
 #   → 1 if at least one unit bound here failed to acknowledge (caller must abort)
@@ -877,6 +896,8 @@ nm_any_here() {
 # than one — is notified independently with its own IP/PSK.
 nm_sync_iface() {
     _sb="$1"; _si="$2"; _sssid="$3"; _spass="$4"
+    # The password travels in clear text. The callers have said no already (nm_user_check); this also covers the way back after 60 s
+    if [ "$LME_ROLE" = user ] && [ -n "$_spass" ] && ! user_changes wlansecurity && nm_any_here "$_sb" "$_si"; then NM_FAILED_UNITS=""; return 1; fi
     NM_FAILED_UNITS=""
     _sfail=0
     for _suid in $(nm_unit_ids); do
@@ -901,8 +922,9 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
 
     # ── action=confirm: cancel the revert timer ──────────────────────────────
     if echo "$QUERY_STRING" | busybox grep -q "action=confirm"; then
-        rm -f "${RV_PFX}_"*
-        rm -f "${SEC_PFX}_"*
+        # each page keeps its own change; a regular user only that of a page that is open for changes
+        if [ "$LME_ROLE" != user ] || user_changes wlanbasic; then rm -f "${RV_PFX}_"*; fi
+        if [ "$LME_ROLE" != user ] || user_changes wlansecurity; then rm -f "${SEC_PFX}_"*; fi
         printf "Status: 200 OK\r\n"
         printf "Content-Type: text/plain\r\n\r\n"
         printf "confirmed"
@@ -1306,6 +1328,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ "$NB_EN" = "1" ] && rs_on "$(tbl_pfx_for "$NB_BAND").$NB_IFACE"; then
             rs_refuse "409 Conflict" "This WiFi uses a RADIUS server, and a NodeMCU cannot sign in there. Choose another one."
         fi
+        # Switching it on, or to another WiFi, hands that WiFi's password to the unit at the next change
+        if [ "$NB_EN" = 1 ] && [ "$LME_ROLE" = user ] && ! user_changes wlansecurity \
+            && ! busybox grep -qxF "$NB_ID|$NB_EN|$NB_BAND|$NB_IFACE" "$NODEMCU_IFACES_FILE" 2>/dev/null; then
+            http_err "403 Forbidden" "With this the coin slot gets the password of the WiFi. Your login needs Change on the Security page for that."
+        fi
         mkdir -p /lmepisowifi/www2/data
         touch "$NODEMCU_IFACES_FILE"
         NB_TMP="${NODEMCU_IFACES_FILE}.tmp.$$"
@@ -1350,6 +1377,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
 
         CUR_DIS=$(mib_field "${TBL_PFX}.0.wlanDisabled")
+
+        if [ "$FORM_DIS" = 0 ] && [ "$FORM_MODE" = 0 ]; then
+            open_wifi_check "$BAND" 0; resolve_partner "$BAND" 0; [ -z "$PART_PFX" ] || open_wifi_check "$PART_BAND" "$PART_IDX"
+        fi
 
         # Capture rollback values BEFORE applying changes
         RV_SSID=$(mib_field  "${TBL_PFX}.0.ssid")
@@ -1449,9 +1480,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ "$FORM_SSID" != "$RV_SSID" ]; then
             NM_PASS=$(nm_effective_pass "$TBL_PFX" 0)
             NM_FAIL=0
+            resolve_partner "$BAND" 0
+            nm_user_check "$BAND" 0 "$NM_PASS"
+            [ -z "$PART_PFX" ] || nm_user_check "$PART_BAND" "$PART_IDX" "$(nm_effective_pass "$PART_PFX" "$PART_IDX")"
             nm_sync_iface "$BAND" 0 "$FORM_SSID" "$NM_PASS" || NM_FAIL=1
             # Cover the merged partner too — the mirror will rename it as well
-            resolve_partner "$BAND" 0
             if [ -n "$PART_PFX" ]; then
                 NM_PPASS=$(nm_effective_pass "$PART_PFX" "$PART_IDX")
                 nm_sync_iface "$PART_BAND" "$PART_IDX" "$FORM_SSID" "$NM_PPASS" || NM_FAIL=1
@@ -1726,6 +1759,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         CUR_DIS=$(mib_field "${TBL_PFX}.${IDX}.wlanDisabled")
         CUR_SSID=$(mib_field "${TBL_PFX}.${IDX}.ssid")
+        if [ "$FORM_DIS" = 0 ]; then
+            open_wifi_check "$BAND" "$IDX"; resolve_partner "$BAND" "$IDX"; [ -z "$PART_PFX" ] || open_wifi_check "$PART_BAND" "$PART_IDX"
+        fi
 
         # Both repeaters in the LAN, both connected to the same network: every broadcast goes round for ever.
         if [ "$IDX" = "5" ]; then
@@ -1740,8 +1776,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
             NM_PASS=$(nm_effective_pass "$TBL_PFX" "$IDX")
             NM_FAIL=0
-            nm_sync_iface "$BAND" "$IDX" "$FORM_SSID" "$NM_PASS" || NM_FAIL=1
             resolve_partner "$BAND" "$IDX"
+            nm_user_check "$BAND" "$IDX" "$NM_PASS"
+            [ -z "$PART_PFX" ] || nm_user_check "$PART_BAND" "$PART_IDX" "$(nm_effective_pass "$PART_PFX" "$PART_IDX")"
+            nm_sync_iface "$BAND" "$IDX" "$FORM_SSID" "$NM_PASS" || NM_FAIL=1
             if [ -n "$PART_PFX" ]; then
                 NM_PPASS=$(nm_effective_pass "$PART_PFX" "$PART_IDX")
                 nm_sync_iface "$PART_BAND" "$PART_IDX" "$FORM_SSID" "$NM_PPASS" || NM_FAIL=1

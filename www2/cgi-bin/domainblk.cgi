@@ -54,7 +54,10 @@ busybox mv "$_STMP" "$SESSION_FILE"
 # ── Shared logic (functions only — see domainblk.sh for the actual rules) ────
 . /lmepisowifi/www2/sh/domainblk.sh --lib
 
-json_esc() { printf '%s' "$1" | busybox sed 's/\\/\\\\/g; s/"/\\"/g'; }
+json_esc() {
+    case "$1" in *[[:cntrl:]]*) set -- "$(printf '%s' "$1" | busybox tr -d '\001-\037\177')" ;; esac      # JSON.parse stops at them
+    printf '%s' "$1" | busybox sed 's/\\/\\\\/g; s/"/\\"/g'
+}
 
 TABLE_KEY="DOMAIN_BLOCKING_TBL"
 
