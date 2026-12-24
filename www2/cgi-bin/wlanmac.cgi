@@ -347,7 +347,6 @@ CLIENT_IP=$(echo "$RAW_IP" | busybox sed 's/.*[: \[]//; s/\]//g')
                 fi
             fi
         fi
-        echo "MAC: $CLIENT_MAC_FMT IP: $CLIENT_IP" > /tmp/debug.txt
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
         printf '{"mac":"%s","ip":"%s","found":%s}' \
@@ -372,6 +371,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
     [ "$__CL" -gt 65536 ] && __CL=65536
     POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
+    [ "$LME_ROLE" != user ] || user_still
     ACTION=$(echo "$QUERY_STRING" \
         | busybox sed -n 's/.*action=\([^&]*\).*/\1/p' \
         | busybox tr -d '\r\n')

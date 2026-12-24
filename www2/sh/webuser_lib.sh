@@ -13,6 +13,7 @@
 # webuser_lib.sh - the regular user of these pages: one more name and password that sees only what the admin picked in System > Accounts
 # Sourced by auth.cgi, check_auth.cgi, webuser.cgi and lme.cgi. The settings are in $WU_CONF (mode 600, outside the folder the web server
 # shows): ENABLED=0|1, NAME=, HASH= (sha512 crypt), PERM=page:r page:w ... It is read line by line and never run.
+# GEN= is new at every save, and every session of the regular user starts with it: older ones end at once, whoever still writes them.
 # The sessions are in a folder of their own: whatever knows only /tmp/sessions keeps refusing a regular user.
 WU_CONF=/lmepisowifi/webuser.conf
 WU_TABLE=/lmepisowifi/www2/sh/user_perms.txt
@@ -30,7 +31,7 @@ wu_hash_ok() {
 
 # wu_read: WU_ON=1 only when the user is switched on AND name and password are complete. No process is started.
 wu_read() {
-    local l on=0; WU_ON=0; WU_NAME=""; WU_HASH=""; WU_PERM=""; WU_SALT=""
+    local l on=0; WU_ON=0; WU_NAME=""; WU_HASH=""; WU_PERM=""; WU_SALT=""; WU_GEN=""
     [ -f "$WU_CONF" ] || return 0
     # a last line without its end was cut off: read does not hand it over
     while IFS= read -r l; do
@@ -39,6 +40,7 @@ wu_read() {
             NAME=*) WU_NAME=${l#NAME=} ;;
             HASH=*) WU_HASH=${l#HASH=} ;;
             PERM=*) WU_PERM=${l#PERM=} ;;
+            GEN=*) WU_GEN=${l#GEN=} ;;
         esac
     done < "$WU_CONF"
     wu_name_ok "$WU_NAME" || WU_NAME=""
@@ -94,6 +96,7 @@ wu_alive() {
     local f="$1/$2" t
     case "$2" in ''|*[!0-9a-fA-F]*) return 1 ;; esac
     [ -f "$f" ] || return 1
+    [ "$1" != "$WU_DIR" ] || case "$2" in "$WU_GEN"*) ;; *) rm -f "$f"; return 1 ;; esac
     LAST=""; { read -r LAST < "$f"; } 2>/dev/null
     NOW=$(date +%s)
     case "$LAST" in *[!0-9]*) LAST=0 ;; '') LAST=$NOW ;; esac      # empty: another request is writing it right now

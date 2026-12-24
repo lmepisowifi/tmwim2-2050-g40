@@ -133,7 +133,7 @@ hotspot|w|hotspot|POST|qos_apply
 hotspot|w|hotspot|POST|auto_switch_set
 hotspot|w|hotspot|POST|anti_tether_set
 hotspot|w|hotspot|POST|lan_isolate_set
-hotspot|w|hotspot|POST|router_access_set
+# not router_access_set: Telnet, SSH and FTP stay with the admin, like the Services page
 hotspot|w|hotspot|POST|mac_fix_set
 hotspot|w|hotspot|POST|hotspot_isolate_set
 hotspot|w|hotspot|POST|pause_on_boot_set
@@ -242,5 +242,5 @@ syslog|r|lme|GET|syslog_lines
 @reboot|Reboot|System|rw
 reboot|r|lme|GET|dynamic
 reboot|r|lme|GET|reboot_sched_get
-reboot|w|lme|POST|reboot
-reboot|w|lme|POST|reboot_sched_set
+reboot|w|lme|POST|reboot|confirm
+reboot|w|lme|POST|reboot_sched_set|mode,uptime_secs,tod_time,days

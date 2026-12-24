@@ -1723,7 +1723,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
     [ "$__CL" -gt 65536 ] && __CL=65536
     POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
-    [ "$LME_ROLE" != user ] || user_fields "$POST_DATA"
+    [ "$LME_ROLE" != user ] || { user_still; user_fields "$POST_DATA"; }
 
     # --- action=save_layout: persist dashboard card layout to data dir ---
     if qs_has "action=save_layout"; then
@@ -3060,8 +3060,10 @@ PLAN_EOT
         exit 0
     fi
 
-    # --- LAN port set: detected by presence of 'port=' in POST data ---
-    if echo "$POST_DATA" | busybox grep -q "port="; then
+    # --- LAN port set: a POST without an action that has 'port=' in its body ---
+    # Only without one: the actions further down would otherwise become a port change when their body has "port=" in it, and a
+    # regular user who may only restart the router could switch a LAN port off.
+    if ! qs_has "action=" && echo "$POST_DATA" | busybox grep -q "port="; then
         PORT=$(echo "$POST_DATA" | busybox sed -n 's/.*port=\([^&]*\).*/\1/p' | busybox tr -d '\r\n')
         POWER=$(echo "$POST_DATA" | busybox sed -n 's/.*power=\([^&]*\).*/\1/p' | busybox tr -d '\r\n')
         SPEED_RAW=$(echo "$POST_DATA" | busybox sed -n 's/.*speed=\([^&]*\).*/\1/p' | busybox tr -d '\r\n')

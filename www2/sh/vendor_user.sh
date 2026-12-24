@@ -67,9 +67,11 @@ scramble() {
 
 # close_lines FILE: its text into ALL, the same with the account closed into TEXT, OPEN=1 when that is a difference. Everything in the shell
 # itself, because this runs every few seconds after a start. 1 = half a file: the vendor empties it first and writes it a moment later.
+# LAX=1: a last line without its end is taken as a whole one, for a file that stays like that.
+LAX=0
 close_lines() {
     local l r n adm=0; ALL=""; TEXT=""; OPEN=0; l=""
-    while IFS= read -r l; do
+    while IFS= read -r l || { [ "$LAX" = 1 ] && [ -n "$l" ]; }; do
         ALL="$ALL$l$NL"
         case "$l" in
             "$A:"*) adm=1 ;;
@@ -89,11 +91,11 @@ close_lines() {
 # one, read back and put in its place in one step. The vendor could open the old file just before that and write into it just after: it would
 # be lost, with a new password of the admin in it. So the old file is kept under a second name for a second and looked at again.
 shut_passwd() {
-    local n=0 i was want
+    local n=0 i was want; LAX=0
     [ -n "$U" ] && [ "$U" != "$A" ] || return 0
     case "$U$A" in *:*) return 1 ;; esac
     while [ "$n" -lt 5 ]; do
-        n=$((n + 1))
+        n=$((n + 1)); [ "$n" -lt 4 ] || LAX=1
         [ -f "$P" ] && [ ! -L "$P" ] || return 1
         close_lines "$P" || { $BB sleep 1; continue; }
         [ "$OPEN" = 1 ] || return 0
@@ -128,7 +130,7 @@ work() {
     return $R
 }
 # look: is there anything to do? No process is started for this
-look() { [ -f "$P" ] && close_lines "$P" && [ "$OPEN" = 0 ]; }
+look() { LAX=0; [ -f "$P" ] && close_lines "$P" && [ "$OPEN" = 0 ]; }
 
 BADRND=0
 case "$1" in
@@ -138,8 +140,17 @@ case "$1" in
         ;;
     boot)
         # The password first: the vendor's start-up may still be about to write /var/passwd, and then it writes this one
-        I=0; until names || [ "$I" -ge 30 ]; do I=$((I + 1)); $BB sleep 2; done
-        work scramble; R=$?
+        # Without a limit: giving up would leave the account open until the next start, and nobody would know
+        I=0; until names; do
+            I=$((I + 1)); [ "$I" -ne 30 ] || log_to login warning "the router's settings do not answer yet, so the vendor's second account is still open"
+            if [ "$I" -lt 30 ]; then $BB sleep 2; else $BB sleep 10; fi
+        done
+        I=0; while :; do
+            BADRND=0; work scramble; R=$?; I=$((I + 1))
+            [ "$BADRND" = 1 ] || [ -z "$A" ] || break
+            [ "$I" -lt 10 ] || break
+            $BB sleep 2
+        done
         [ -n "$U" ] && [ "$U" != "$A" ] || exit 0
         # It can also have read the old password already and write the file later. Watched until it is gone, and for two minutes more
         # (on the M2 another program writes the file for it).

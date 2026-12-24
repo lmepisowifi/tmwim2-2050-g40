@@ -59,6 +59,8 @@ fi
 # Clamp body size once for every action below: reject non-numeric and cap
 # to 64KB so a malicious Content-Length can't force an oversized read (DoS).
 case "${CONTENT_LENGTH:-0}" in *[!0-9]*|"") CONTENT_LENGTH=0 ;; esac
+# The body into POST_DATA. It can come long after the check at the top: a regular user who was switched off meanwhile gets nothing done
+read_body() { read -n "$CONTENT_LENGTH" POST_DATA; [ "$LME_ROLE" != user ] || user_still; }
 # portal_upload and portal_audio_upload allow larger base64 payloads (up to ~15 MB)
 _ACT_PRE=""
 case "$QUERY_STRING" in *action=*)
@@ -1146,7 +1148,7 @@ fi
 # wlanmac.cgi — instead of hand-rolled JSON regex that breaks on " or \ in PSK.
 # ================================================================
 if qs_has "action=config_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     [ "$LME_ROLE" != user ] || user_fields "$POST_DATA"      # Controls and Internet Rates both save here: only the fields of the page that is open to the user
 
     # form-encoded field extractor — uses urldecode() for full %XX support
@@ -1527,7 +1529,7 @@ fi
 # POST ?action=kick   body: mac=xx:xx:xx:xx:xx:xx
 # ================================================================
 if qs_has "action=kick"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     # The browser sends mac=encodeURIComponent("aa:bb:..") so the colons arrive
     # as %3A. Decode it (urldecode) before matching, otherwise the literal
     # "aa%3abb%3a.." never matches the colon-form MAC stored in the session
@@ -1650,7 +1652,7 @@ fi
 # no session, a fresh active one is created and its firewall rules opened.
 # ================================================================
 if qs_has "action=add_time"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     MINS=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*minutes=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$MAC" ]  && err_json "missing_mac"
@@ -1742,7 +1744,7 @@ fi
 # paused session - use +Time on the existing row for that instead.
 # ================================================================
 if qs_has "action=create_session"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     MINS=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*minutes=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     # New optional fields (spec 2.6): mode=time|data (default time) and mb (data). Anchored extractor.
@@ -1836,7 +1838,7 @@ fi
 # (datalib.sh) does the guarded writes, the active row and the rules.
 # ================================================================
 if qs_has "action=add_data"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mac=' | $BB sed 's/^mac=//' | head -1 | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     ADD_MB=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mb=' | $BB sed 's/^mb=//' | head -1)
     [ -z "$MAC" ] && err_json "missing_mac"
@@ -1887,7 +1889,7 @@ fi
 # All byte arithmetic is awk; _lock then DATA_LOCK.
 # ================================================================
 if qs_has "action=remove_data"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mac=' | $BB sed 's/^mac=//' | head -1 | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     RM_MB=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^mb=' | $BB sed 's/^mb=//' | head -1)
     [ -z "$MAC" ] && err_json "missing_mac"
@@ -1936,7 +1938,7 @@ fi
 # wiped accidentally — use Kick if you want to end it outright.
 # ================================================================
 if qs_has "action=remove_time"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     MINS=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*minutes=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$MAC" ]  && err_json "missing_mac"
@@ -1999,7 +2001,7 @@ fi
 # session table AND the persistent database. Cannot be undone.
 # ================================================================
 if qs_has "action=remove_user"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     [ -z "$MAC" ] && err_json "missing_mac"
     RM_ACTIVITY="/tmp/hotspot_activity.txt"
@@ -2075,7 +2077,7 @@ fi
 # other paused row.
 # ================================================================
 if qs_has "action=users_import"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -2217,7 +2219,7 @@ fi
 # answer is data_unavailable and nothing is touched.
 # ================================================================
 if qs_has "action=data_import"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -2334,7 +2336,7 @@ if qs_has "action=coins_export"; then
 fi
 
 if qs_has "action=coins_import"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     _ci() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | urldecode; }
     MODE=$(_ci mode | $BB tr -cd 'a-z')
     case "$MODE" in overwrite|merge) ;; *) err_json "bad_mode" ;; esac
@@ -2420,7 +2422,7 @@ wl_rules() {
 # POST ?action=whitelist_add  body: mac=aabbccddeeff
 # ================================================================
 if qs_has "action=whitelist_add"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
     [ "${#MAC}" -eq 12 ] || err_json "invalid_mac"
@@ -2446,7 +2448,7 @@ fi
 # POST ?action=whitelist_del  body: mac=aabbccddeeff
 # ================================================================
 if qs_has "action=whitelist_del"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     MAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9')
     [ -z "$MAC" ] && err_json "missing_mac"
     [ "${#MAC}" -eq 12 ] || err_json "invalid_mac"
@@ -2548,7 +2550,7 @@ fi
 # exists. This action never calls rv_* / rvd_*: redemption applies the numbers.
 # ================================================================
 if qs_has "action=voucher_add"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     # Expiry (valid_until) removed. Sanitize CODE to alnum and DUR to digits
     # so they're safe in the grep regex / file write and never break the row.
     CODE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*code=\([^&]*\).*/\1/p'     | urldecode | $BB tr 'a-z' 'A-Z' | $BB tr -cd 'A-Z0-9')
@@ -2605,7 +2607,7 @@ fi
 # POST ?action=voucher_del  body: code=XX
 # ================================================================
 if qs_has "action=voucher_del"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     CODE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*code=\([^&]*\).*/\1/p' | urldecode | $BB tr 'a-z' 'A-Z' | $BB tr -cd 'A-Z0-9')
     [ -z "$CODE" ] && err_json "missing_code"
     # Locked: see the identical note in voucher_add above - login.sh's
@@ -2697,7 +2699,7 @@ fi
 # restart / reboot; coin.sh picks it up from coin_config.env on its next call.
 # ================================================================
 if qs_has "action=nodemcu_auto_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in 0|1) ;; *) err_json "bad_value" ;; esac
     save_coin_env_var "NODEMCU_AUTO_IFACE" "$VAL"
@@ -2717,7 +2719,7 @@ fi
 # configured unit are dropped on every save.
 # ================================================================
 if qs_has "action=nodemcu_ifgroup_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     type nm_ifgroup >/dev/null 2>&1 || err_json "unsupported"
     GMAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
     GRAW=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*ifaces=\([^&]*\).*/\1/p' | urldecode)
@@ -2768,7 +2770,7 @@ fi
 # extras file), so a partial list can never drop a unit.
 # ================================================================
 if qs_has "action=nodemcu_reorder"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     ORD=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*order=\([^&]*\).*/\1/p' | urldecode)
     mkdir -p "$HDATA"
     printf '%s' "$ORD" | $BB tr ',' '\n' | $BB tr -cd '0-9\n' | $BB grep -v '^$' > "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null
@@ -2782,7 +2784,7 @@ fi
 # through action=config_set above, not here.
 # ================================================================
 if qs_has "action=nodemcu_add"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NTITLE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*title=\([^&]*\).*/\1/p' | urldecode | $BB tr -d '|\r\n')
     NMACV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p'   | urldecode | $BB tr 'A-F' 'a-f' | $BB tr -cd '0-9a-f')
     NPSKV=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*psk=\([^&]*\).*/\1/p'   | urldecode | $BB tr -d '\r\n')
@@ -2865,7 +2867,7 @@ fi
 # POST ?action=nodemcu_edit  body: id,title,ip,mac,port,psk,enabled
 # ================================================================
 if qs_has "action=nodemcu_edit"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NID=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && err_json "missing_id"
 
@@ -3001,7 +3003,7 @@ fi
 # range/DNS-only change uses the lighter hotspot_dhcp_reload path.
 # ================================================================
 if qs_has "action=dhcp_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     dget() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | urldecode | head -1; }
     D_GW=$(dget gateway    | $BB tr -cd '0-9.')
     D_S=$(dget dhcp_start  | $BB tr -cd '0-9.')
@@ -3128,7 +3130,7 @@ fi
 # the server-side timer for its lease resets.
 # ================================================================
 if qs_has "action=dhcp_lease_renew"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     RMAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     RMIN=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*minutes=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     case "$RMAC" in
@@ -3186,7 +3188,7 @@ fi
 # no-header lease format.
 # ================================================================
 if qs_has "action=dhcp_lease_delete"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     DMAC=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*mac=\([^&]*\).*/\1/p' | urldecode | $BB tr 'A-Z' 'a-z' | $BB tr -cd 'a-f0-9:')
     case "$DMAC" in
         [0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) ;;
@@ -3240,7 +3242,7 @@ fi
 # POST ?action=nodemcu_del  body: id
 # ================================================================
 if qs_has "action=nodemcu_del"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NID=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && err_json "missing_id"
     FORCE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*force=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
@@ -3380,7 +3382,7 @@ fi
 # actually survives a hotspot restart/reboot.
 # ================================================================
 if qs_has "action=voucher_toggle"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     VAL=$($BB echo "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     if [ "$VAL" = "1" ]; then
         save_coin_env_var "VOUCHER_ENABLED" "1"
@@ -3401,7 +3403,7 @@ fi
 # POST ?action=coin_toggle  body: enabled=1|0
 # ================================================================
 if qs_has "action=coin_toggle"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     VAL=$($BB echo "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     if [ "$VAL" = "1" ]; then
         touch /tmp/coin_enabled
@@ -3427,7 +3429,7 @@ fi
 # the watchdog picks it up on its next tick.
 # ================================================================
 if qs_has "action=lan_isolate_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     load_coin_env
     HBR="${HOTSPOT_BR:-$(read_lmehspt_var HOTSPOT_BR)}"
@@ -3491,7 +3493,7 @@ fi
 # accepted even when only one rate type exists (inert then). Same three stores as every toggle.
 # ================================================================
 if qs_has "action=auto_switch_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep '^enabled=' | $BB sed 's/^enabled=//' | head -1)
     case "$VAL" in
         1|0)
@@ -3514,7 +3516,7 @@ fi
 # config tiers, same as every other simple on/off toggle.
 # ================================================================
 if qs_has "action=mac_fix_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3541,7 +3543,7 @@ fi
 # (ACC_TBL) keeps it closed for the home network, and so for customers.
 # ================================================================
 if qs_has "action=router_access_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     SVC=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB sed -n 's/^service=//p')
     VAL=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB sed -n 's/^enabled=//p')
     case "$SVC" in telnet) _RA=TELNET ;; ssh) _RA=SSH ;; ftp) _RA=FTP ;; *) err_json "invalid_service" ;; esac
@@ -3574,7 +3576,7 @@ fi
 # applied rather than assuming.
 # ================================================================
 if qs_has "action=hotspot_isolate_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     load_coin_env
     HBR="${HOTSPOT_BR:-$(read_lmehspt_var HOTSPOT_BR)}"
@@ -3638,7 +3640,7 @@ fi
 # sequence does the *next* time the box actually reboots.
 # ================================================================
 if qs_has "action=pause_on_boot_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3673,7 +3675,7 @@ fi
 # rate-validity bucket, see freewifi.sh's fw_validity_mins / login.sh.
 # ================================================================
 if qs_has "action=free_wifi_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     _fwf() { printf '&%s' "$POST_DATA" | $BB sed -n "s/.*&$1=\([^&]*\).*/\1/p"; }
     _FW_EN=$(_fwf enabled);  _FW_MIN=$(_fwf minutes)
     _FW_CD=$(_fwf cooldown); _FW_RI=$(_fwf require_internet)
@@ -3784,7 +3786,7 @@ fi
 # other on/off toggle here.
 # ================================================================
 if qs_has "action=coin_internet_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3810,7 +3812,7 @@ fi
 # instead. Resuming an already-paused session is unaffected.
 # ================================================================
 if qs_has "action=voucher_internet_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3839,7 +3841,7 @@ fi
 # every other on/off toggle here.
 # ================================================================
 if qs_has "action=voucher_strike_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3868,7 +3870,7 @@ fi
 # behavior. Same simple three-tier persistence as every other toggle.
 # ================================================================
 if qs_has "action=coin_strike_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3896,7 +3898,7 @@ fi
 # queued. Same simple three-tier persistence as every other on/off toggle.
 # ================================================================
 if qs_has "action=coin_queue_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     case "$VAL" in
         1)
@@ -3922,7 +3924,7 @@ fi
 #   2. GET /reset?token   → token = md5(PSK:nonce:reset)
 # ================================================================
 if qs_has "action=nodemcu_reset" || qs_has "action=coin_reset"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NID=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && NID="1"
 
@@ -3951,7 +3953,7 @@ fi
 #   2. GET /reboot?token   → token = md5(PSK:nonce:reboot)
 # ================================================================
 if qs_has "action=nodemcu_reboot"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NID=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && err_json "missing_id"
 
@@ -4018,7 +4020,7 @@ fi
 #   2. GET /setfreq?freq&token   → token = md5(PSK:nonce:freq:setfreq)
 # ================================================================
 if qs_has "action=nodemcu_setfreq"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     NID=$(printf '%s'  "$POST_DATA" | $BB sed -n 's/.*id=\([^&]*\).*/\1/p'   | $BB tr -cd '0-9')
     FREQ=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*freq=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
     [ -z "$NID" ] && err_json "missing_id"
@@ -4146,7 +4148,7 @@ fi
 # Updates HOTSPOT_BR, HOTSPOT_INTERFACES, PORTAL_IP, PORTAL_PORT
 # ================================================================
 if qs_has "action=ifaces_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -4240,7 +4242,7 @@ fi
 # GET ?action=income   -> daily / monthly / yearly / total income
 # ================================================================
 if qs_has "action=income_reset"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     WHICH=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*which=\([^&]*\).*/\1/p' | $BB tr -cd 'a-z')
     case "$WHICH" in
         daily|monthly|yearly|total|all) ;;
@@ -4348,7 +4350,7 @@ fi
 # Writes title/brand to portal.env; optionally resets logo to default
 # ================================================================
 if qs_has "action=portal_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -4413,7 +4415,7 @@ fi
 # promoN -> saves promoN.<ext> (removes old promoN.* first), no portal.env change
 # ================================================================
 if qs_has "action=portal_upload"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -4564,7 +4566,7 @@ esac
 # Removes the promo image file(s) for the given slot
 # ================================================================
 if qs_has "action=portal_clear_promo"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     fget() {
         printf '%s' "$POST_DATA" \
             | $BB tr '&' '\n' \
@@ -4586,7 +4588,7 @@ fi
 # Saves audio to /lmepisowifi/hotspot/audio/<slot>.<ext>
 # ================================================================
 if qs_has "action=portal_audio_upload"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
 
     fget() {
         printf '%s' "$POST_DATA" \
@@ -4636,7 +4638,7 @@ fi
 # Removes the audio file for the given slot
 # ================================================================
 if qs_has "action=portal_audio_clear"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     fget() {
         printf '%s' "$POST_DATA" \
             | $BB tr '&' '\n' \
@@ -4678,7 +4680,7 @@ fi
 # portal_audio_upload writes — replacing whatever the slot had.
 # ================================================================
 if qs_has "action=sound_select"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     fget() {
         printf '%s' "$POST_DATA" \
             | $BB tr '&' '\n' \
@@ -4716,7 +4718,7 @@ fi
 # earlier version of this handler left it.
 # ================================================================
 if qs_has "action=anti_tether_set"; then
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     VAL=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     HBR="${HOTSPOT_BR:-$(read_lmehspt_var HOTSPOT_BR)}"
     HBR="${HBR:-br1}"
@@ -4830,7 +4832,7 @@ if qs_has "action=portal_theme_list"; then
 fi
 
 if qs_has "action=portal_theme_set"; then
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     # Theme ids are [a-z0-9_-] so there is nothing to url-decode: anything
     # else (including a %-encoded id) fails ptheme_usable and is refused
     # rather than being "cleaned" into some other theme's id.
@@ -5004,7 +5006,7 @@ _pcss_details_json() {
 # validates it. Calls err_json (and exits) on any problem.
 _pcss_read_post() {
     _pr_out="$1"; _pr_allow_empty="$2"
-    read -n "$CONTENT_LENGTH" POST_DATA
+    read_body
     _pr_b64=$(printf '%s' "$POST_DATA" \
         | $BB tr '&' '\n' \
         | $BB grep "^css_b64=" \
@@ -5101,7 +5103,7 @@ case "$QS" in
     ;;
 
 *action=portal_css_enable*)
-    read -n "${CONTENT_LENGTH:-0}" POST_DATA
+    read_body
     _pc_val=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*enabled=\([^&]*\).*/\1/p')
     if [ "$_pc_val" = "1" ]; then
         rm -f "$PCSS_OFF" 2>/dev/null

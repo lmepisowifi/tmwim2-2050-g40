@@ -128,21 +128,27 @@ wu_read
 [ -n "$HASH" ] || HASH=$WU_HASH
 [ "$ON" = 0 ] || [ -n "$HASH" ] || no "Set a password for this user."
 
+# 64 random bits in front of every session ID from now on (auth.cgi); the other 192 of an ID stay its own
+GEN=$($BB head -c 8 /dev/urandom 2>/dev/null | $BB od -An -v -tx1 | $BB tr -d ' \n')
+case "$GEN" in *[!0-9a-f]*) GEN="" ;; esac
+[ "${#GEN}" -eq 16 ] || no "The router is busy. Try again."
+
 # Written beside the file, read back, and only then put in its place: a full storage or a power cut leaves the old settings
 T=$WU_CONF.new.$$
-printf 'ENABLED=%s\nNAME=%s\nHASH=%s\nPERM=%s\n' "$ON" "$NAME" "$HASH" "$PERM" > "$T" 2>/dev/null
+printf 'ENABLED=%s\nNAME=%s\nHASH=%s\nGEN=%s\nPERM=%s\n' "$ON" "$NAME" "$HASH" "$GEN" "$PERM" > "$T" 2>/dev/null
 chmod 600 "$T" 2>/dev/null
 if [ "$(cat "$T" 2>/dev/null)" != "ENABLED=$ON
 NAME=$NAME
 HASH=$HASH
+GEN=$GEN
 PERM=$PERM" ] || ! { $BB sync; $BB mv -f "$T" "$WU_CONF"; }; then
     rm -f "$T"
     no "The router could not save this. Its storage may be full. Nothing was changed."
 fi
 $BB sync
 
-# Everybody out. A request that was already past its check writes its session file once more: those come back, so the same names go again
-# a little later (only those names: whoever logs in now stays)
+# Everybody out: the new GEN has ended their sessions. A request that was already past its check writes its file once more, so the same
+# names are cleaned up again a little later (only those names: whoever logs in now stays)
 cd "$WU_DIR" 2>/dev/null && {
     set -- *
     rm -f ./* ./.tmp.*

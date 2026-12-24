@@ -438,6 +438,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
     [ "$__CL" -gt 4096 ] && __CL=4096
     POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
+    [ "$LME_ROLE" != user ] || user_still
     ACTION=$(echo "$QUERY_STRING" \
         | busybox sed -n 's/.*action=\([^&]*\).*/\1/p' \
         | busybox tr -d '\r\n')

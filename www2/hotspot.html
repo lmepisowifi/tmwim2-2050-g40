@@ -114,7 +114,8 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
     </div>
 
     <!-- ═══ Router Access ═══ -->
-    <div class="card mb-3">
+    <div class="card mb-3" id="ra-card">
+        <script>if (window.lmeUser) document.getElementById('ra-card').style.display = 'none';</script>
         <div class="card-header d-flex align-items-center justify-content-between gap-2"><span>Router Access</span></div>
         <div class="card-body hs-body">
             <div class="field-hint hs-intro">On: nobody on the hotspot's WiFi can open it on this router, your own phone included. Your home network is not affected.</div>

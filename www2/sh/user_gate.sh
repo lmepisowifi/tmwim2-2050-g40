@@ -36,13 +36,24 @@ user_no() {
 user_sees()    { case "$LME_PAGES"  in *" $1 "*) return 0 ;; esac; return 1; }     # PAGE: open to this user
 user_changes() { case "$LME_WPAGES" in *" $1 "*) return 0 ;; esac; return 1; }     # PAGE: also for changes
 
+# After the body was read, which can take long: is this user still switched on, with the same settings, and logged in? No process is started.
+user_still() {
+    _UG_BODY=1
+    local l on=0 g=""
+    while IFS= read -r l; do case "$l" in ENABLED=*) on=${l#*=} ;; GEN=*) g=${l#*=} ;; esac; done < /lmepisowifi/webuser.conf 2>/dev/null
+    [ "$on" = 1 ] && [ -f "$SESSION_FILE" ] && case "$BROWSER_SESSION" in "$g"*) return 0 ;; esac
+    user_no
+}
+
 # BODY: refuse it when it has a field that the user's pages do not have. For actions that can set more than one page shows.
+# Also a second "=" in a field: browsers write it as %3D, and some CGIs look for "name=" anywhere in the body.
 user_fields() {
     _UG_BODY=1
     [ "$LME_FIELDS" != "*" ] || return 0
     local _i="$IFS" _f
     set -f; IFS='&'
     for _f in $1; do
+        case "$_f" in =*|*=*=*) IFS="$_i"; set +f; user_no ;; '') continue ;; esac
         case ",$LME_FIELDS," in *",${_f%%=*},"*) ;; *) IFS="$_i"; set +f; user_no ;; esac
     done
     IFS="$_i"; set +f
@@ -69,11 +80,12 @@ _ug_check() {
     esac
 
     # answer: nothing (switched off), "no", or "ok|pages|pages for changes|fields"
-    r=$(busybox awk -F '|' -v conf=/lmepisowifi/webuser.conf -v cgi="$GATE_CGI" -v method="$REQUEST_METHOD" -v act="$a" '
+    r=$(busybox awk -F '|' -v conf=/lmepisowifi/webuser.conf -v cgi="$GATE_CGI" -v method="$REQUEST_METHOD" -v act="$a" -v sid="$BROWSER_SESSION" '
         { sub(/\r$/, "") }
         FILENAME == conf {
             if ($0 == "ENABLED=1") on = 1
             else if ($0 ~ /^ENABLED=/) off = 1
+            else if ($0 ~ /^GEN=/) gen = substr($0, 5)
             else if ($0 ~ /^PERM=/) {
                 n = split(substr($0, 6), p, " ")
                 for (i = 1; i <= n; i++) if (split(p[i], x, ":") == 2 && (x[2] == "r" || x[2] == "w") && lev[x[1]] != "r") lev[x[1]] = x[2]
@@ -84,7 +96,7 @@ _ug_check() {
         /^@/ { max[substr($1, 2)] = $4; next }
         $3 == cgi && $4 == method && $5 == act && NF >= 5 { m++; pg[m] = $1; lv[m] = $2; fl[m] = $6 }
         END {
-            if (!on || off) exit
+            if (!on || off || (gen != "" && index(sid, gen) != 1)) exit      # GEN: a session from before the last change of the settings
             for (k in lev) {
                 if (lev[k] == "" || !(k in max)) { lev[k] = ""; continue }     # not offered (any more)
                 if (max[k] != "rw") lev[k] = "r"
@@ -93,7 +105,7 @@ _ug_check() {
             for (i = 1; i <= m; i++) {
                 k = pg[i]
                 if (k != "common" && !(lev[k] == "w" || (lev[k] == "r" && lv[i] == "r"))) continue
-                ok = 1; if (fl[i] == "") any = 1; else f = f "," fl[i]
+                ok = 1; if (fl[i] == "") any = 1; else f = f (f == "" ? "" : ",") fl[i]
             }
             if (!ok) print "no"; else print "ok| " all "| " wr "|" (any ? "*" : f)
         }' /lmepisowifi/webuser.conf /lmepisowifi/www2/sh/user_perms.txt 2>/dev/null)

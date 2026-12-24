@@ -1117,6 +1117,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
     [ "$__CL" -gt 65536 ] && __CL=65536
     POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
+    [ "$LME_ROLE" != user ] || user_still
     ACTION=$(echo "$QUERY_STRING" \
         | busybox sed -n 's/.*action=\([^&]*\).*/\1/p' \
         | busybox tr -d '\r\n')
@@ -1187,6 +1188,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         case "$M_EN"  in 0|1)         ;; *) M_EN=0  ;; esac
         case "$M_I24" in 0|1|2|3|4|5) ;; *) M_I24=0 ;; esac
         case "$M_I5"  in 0|1|2|3|4|5) ;; *) M_I5=0  ;; esac
+        # It also copies the encryption and the password, which belong to the Security page
+        if [ "$M_EN" = 1 ] && [ "$LME_ROLE" = user ] && ! user_changes wlansecurity; then
+            http_err "403 Forbidden" "Merging also copies the WiFi password to 5 GHz. Your login needs Change on the Security page for that."
+        fi
 
         if [ "$M_EN" = "1" ]; then
             # Both selected interfaces must currently be enabled

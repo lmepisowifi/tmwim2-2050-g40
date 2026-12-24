@@ -117,6 +117,9 @@ if [ -n "$ROLE" ]; then
         exit 0
     fi
 
+    # A regular user's starts with GEN of the settings (webuser_lib.sh). 16 of the 64 characters, the others stay random
+    [ "$ROLE" = admin ] || [ "${#WU_GEN}" -ne 16 ] || SESSION_ID=$WU_GEN${SESSION_ID#????????????????}
+
     # Ensure session directory exists and write timestamp for this session
     mkdir -p "$SESSION_DIR"
     [ "$ROLE" = admin ] || chmod 700 "$SESSION_DIR"
