@@ -347,6 +347,7 @@ setInterval(function () {
             { label: 'Assistant',        href: '/assistant.html'     },
             { label: 'Telegram',         href: '/telegram.html'      },
             { label: 'Software Update',  href: '/ota.html'           },
+            { label: 'About',            href: '/about.html'         },
         ]},
     ];
     // ================================================================

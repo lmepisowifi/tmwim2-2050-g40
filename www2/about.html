@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .ab-head { text-align:center; padding:8px 0 16px; }
+        .ab-head img { width:120px; height:auto; display:block; margin:0 auto 8px; }
+        .ab-name { font-size:18px; font-weight:700; }
+        .ab-by { font-size:13px; color:var(--text-secondary); }
+        .kv { display:flex; justify-content:space-between; gap:16px; margin-bottom:8px; font-size:13px; }
+        .kv .k { color:var(--text-secondary); flex-shrink:0; }
+        .kv .v { color:var(--text-primary); font-weight:600; text-align:right; overflow-wrap:anywhere; min-width:0; }
+        .ab-text { font-size:13px; line-height:1.55; }
+        .ab-text p:last-child { margin-bottom:0; }
+        .ab-links { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; }
+        @media (max-width:420px) { .ab-links { grid-template-columns:minmax(0, 1fr); } }
+        #ab-third summary { cursor:pointer; font-size:13px; }
+        .ab-third-row { display:flex; justify-content:space-between; gap:16px; padding:7px 0; font-size:13px; border-bottom:1px solid var(--border-color); }
+        .ab-third-row:last-of-type { border-bottom:0; }
+        .ab-third-row span:first-child { min-width:0; }
+        .ab-third-row span:last-child { color:var(--text-secondary); text-align:right; flex-shrink:0; max-width:50%; }
+    </style>
+</head>
+<body>
+
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4 mb-5" style="max-width:640px;">
+
+    <div class="card mb-3">
+        <div class="card-header">About</div>
+        <div class="card-body">
+            <div class="ab-head">
+                <img src="/img/logo.png?v=1.0.0" alt="">
+                <div class="ab-name">The Modded Web Interface (TMWI)</div>
+                <div class="ab-by">by the lmepisowifi project</div>
+            </div>
+            <div class="kv"><span class="k">TMWI version</span><span class="v" id="ab-ver">&hellip;</span></div>
+            <div class="kv"><span class="k">Made for</span><span class="v">M2-2050-G40</span></div>
+            <div class="kv"><span class="k">Router firmware</span><span class="v" id="ab-fw">&hellip;</span></div>
+            <div class="kv mb-0"><span class="k">Kernel</span><span class="v" id="ab-kernel">&hellip;</span></div>
+        </div>
+    </div>
+
+    <div class="card mb-3">
+        <div class="card-header">Links</div>
+        <div class="card-body">
+            <div class="ab-links">
+                <a class="btn btn-secondary" href="/ota.html">What&rsquo;s new</a>
+                <a class="btn btn-secondary" href="https://lmepisowifi.github.io/docs.html" target="_blank" rel="noopener">Documentation</a>
+                <a class="btn btn-secondary" href="https://lmepisowifi.github.io/support.html" target="_blank" rel="noopener">Support</a>
+                <a class="btn btn-secondary" href="https://github.com/lmepisowifi/tmwim2-2050-g40/issues" target="_blank" rel="noopener">Report a problem</a>
+                <a class="btn btn-secondary" href="https://github.com/lmepisowifi/tmwim2-2050-g40" target="_blank" rel="noopener">Source code</a>
+                <a class="btn btn-secondary" href="https://lmepisowifi.github.io/contributors.html" target="_blank" rel="noopener">Contributors</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">License</div>
+        <div class="card-body ab-text">
+            <p>Copyright &copy; 2026 The lmepisowifi Project. TMWI is free software under the
+               <a href="https://github.com/lmepisowifi/tmwim2-2050-g40/blob/main/LICENSE" target="_blank" rel="noopener">GNU Affero General Public License</a>, version 3 or later.</p>
+            <p>You may use, change and share it. If you share a changed version, or let others use it over a network, you have to give them its source code under the same license and keep these notices.</p>
+            <p>It comes without any warranty.</p>
+            <details id="ab-third">
+                <summary>Software from others in TMWI</summary>
+                <div class="mt-2" id="ab-third-list"></div>
+                <div class="mt-2"><a href="/THIRD_PARTY_NOTICES.txt" target="_blank" rel="noopener">Notices of the web interface&rsquo;s parts</a> &middot;
+                    <a href="https://github.com/lmepisowifi/tmwim2-2050-g40/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">All details</a></div>
+            </details>
+        </div>
+    </div>
+</div>
+
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+// The same list as THIRD_PARTY_NOTICES.md
+[['BusyBox httpd', 'GPL-2.0-or-later'], ['Tailscale (optional module)', 'BSD-3-Clause'], ['FQ-CoDel scheduler', 'GPL-2.0-or-later'],
+ ['CAKE scheduler', 'GPL-2.0'], ['iproute2 tc', 'GPL-2.0'], ['Xtables TTL and HL modules', 'GPL-2.0'],
+ ['ESP8266 Arduino core (NodeMCU firmware)', 'LGPL-2.1-or-later'], ['Bootstrap', 'MIT'], ['jQuery', 'MIT'], ['toastr', 'MIT'],
+ ['xterm.js', 'MIT'], ['Nunito font', 'OFL-1.1'], ['Mozilla CA certificates', 'MPL-2.0']].forEach(function (x) {
+    var r = document.createElement('div'); r.className = 'ab-third-row';
+    x.forEach(function (t) { var s = document.createElement('span'); s.textContent = t; r.appendChild(s); });
+    document.getElementById('ab-third-list').appendChild(r);
+});
+
+function put(id, v) { document.getElementById(id).textContent = v || '\u2014'; }
+fetch('/cgi-bin/ota.cgi?action=status', { cache: 'no-store' }).then(function (r) { return r.json(); })
+    .then(function (d) { put('ab-ver', d.version); }).catch(function () { put('ab-ver'); });
+fetch('/cgi-bin/lme.cgi?action=static', { cache: 'no-store' }).then(function (r) { return r.json(); })
+    .then(function (d) { put('ab-fw', d.sw_version); put('ab-kernel', d.kernel); }).catch(function () { put('ab-fw'); put('ab-kernel'); });
+</script>
+</body>
+</html>
