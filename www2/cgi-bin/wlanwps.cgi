@@ -60,6 +60,7 @@ _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX) && echo "$NOW" > "$_STMP" && busybox m
 
 # ── Debug logging ─────────────────────────────────────────────────────────────
 DBG_LOG="/tmp/wlanwps_debug.log"
+[ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -lt 40000 ] 2>/dev/null || { busybox tail -c 10000 "$DBG_LOG" > "$DBG_LOG.$$" && busybox mv "$DBG_LOG.$$" "$DBG_LOG"; } 2>/dev/null      # it is in RAM
 dbg() {
     # /tmp is RAM on this device - keep the log from growing without bound
     if [ -f "$DBG_LOG" ] && [ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -gt 65536 ]; then

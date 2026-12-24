@@ -134,6 +134,6 @@ fw_record() {
     $BB chmod 600 "$FREE_CLAIM_FILE" 2>/dev/null
     # Force it to NAND now: a power cut right after a claim must not roll
     # the cooldown back and hand the same device another free session.
-    sync
+    busybox sync 2>/dev/null
     return 0
 }

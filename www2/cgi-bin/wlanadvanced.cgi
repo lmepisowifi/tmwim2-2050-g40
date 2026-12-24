@@ -46,6 +46,7 @@ _STMP=$(mktemp /tmp/sessions/.tmp.XXXXXX) && echo "$NOW" > "$_STMP" && busybox m
 
 # ---- Debug logging ----
 DBG_LOG="/tmp/wlanadvanced_debug.log"
+[ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -lt 40000 ] 2>/dev/null || { busybox tail -c 10000 "$DBG_LOG" > "$DBG_LOG.$$" && busybox mv "$DBG_LOG.$$" "$DBG_LOG"; } 2>/dev/null      # it is in RAM
 dbg() {
     printf '[%s] wlanadvanced.cgi: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
         >> "$DBG_LOG" 2>/dev/null
@@ -92,9 +93,7 @@ vif_name() {
 ADV_TIMEOUT=90
 
 # ---- MIB helpers ----
-# Note: mib get reads from the live (running) radio state, not the committed
-# config database. After mib set+commit but before wlan_apply restart, mib get
-# still returns the OLD live values — this is what makes the rollback pattern work.
+# Note: mib get answers a new value right after mib set, so old values have to be read before.
 mib_get() {
     mib get "$1" \
         | busybox grep "=" \
@@ -672,6 +671,18 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     # interfaces' pending timers untouched.
     rm -f "${RP}_"*
 
+    # The values so far, for the comparison and the way back below. Before the first `mib set`: `mib get` answers the new value right after it.
+    OLD_MIMO=$(get_mimo      "$IDX")
+    OLD_TXBF=$(get_txbf      "$IDX")
+    OLD_MC2U=$(get_mc2u      "$IDX")
+    OLD_TXR=$(get_txr        "$IDX")
+    OLD_RXR=$(get_rxr        "$IDX")
+    OLD_PMF=$(get_pmf        "$IDX")
+    OLD_SHA=$(get_sha256     "$IDX")
+    OLD_RATEADAPT=$(get_rateadapt "$IDX")
+    OLD_FIXEDRATE=$(get_fixedrate "$IDX")
+    [ "$IDX" = "0" ] && OLD_SGI=$(get_sgi)
+
     # Apply TX Beamforming / TX Beamforming MIMO in dependency order:
     #   Disable: set txbf_mu=0 (dependent first), then txbf=0 (base last)
     #   Enable:  set txbf=1 (base first), then txbf_mu=N (MIMO needs txbf on)
@@ -704,18 +715,6 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         exit 0
     fi
 
-    # Interface is enabled — capture OLD live values (mib get reads the
-    # running radio state, which hasn't been updated by wlan_apply yet)
-    OLD_MIMO=$(get_mimo      "$IDX")
-    OLD_TXBF=$(get_txbf      "$IDX")
-    OLD_MC2U=$(get_mc2u      "$IDX")
-    OLD_TXR=$(get_txr        "$IDX")
-    OLD_RXR=$(get_rxr        "$IDX")
-    OLD_PMF=$(get_pmf        "$IDX")
-    OLD_SHA=$(get_sha256     "$IDX")
-    OLD_RATEADAPT=$(get_rateadapt "$IDX")
-    OLD_FIXEDRATE=$(get_fixedrate "$IDX")
-    [ "$IDX" = "0" ] && OLD_SGI=$(get_sgi)
 
     # TX Beamforming (txbf/txbfer/txbfee) and TX Beamforming MIMO (txbf_mu)
     # can be poked live via iwpriv without dropping any client associations.

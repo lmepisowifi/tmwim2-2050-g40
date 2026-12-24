@@ -218,7 +218,7 @@ rp_startup_write_block() {
         inblk { next }
         { print }' "$RP_STARTUP_SH" > "$_rpw_t"
     if [ -s "$_rpw_t" ] && busybox grep -q '^# --- END_WAN_REPURPOSE ---' "$_rpw_t"; then
-        busybox chmod 755 "$_rpw_t" && sync && busybox mv "$_rpw_t" "$RP_STARTUP_SH"
+        busybox chmod 755 "$_rpw_t" && { busybox sync 2>/dev/null; true; } && busybox mv "$_rpw_t" "$RP_STARTUP_SH"
     fi
     rm -f "$_rpw_t"
 }
@@ -258,7 +258,7 @@ rp_startup_heal() {
     busybox awk -v sh="$RP_REPURPOSE_SH" "$RP_TOK_AWK $RP_HEAL_BODY" \
         "$RP_STARTUP_SH" > "$_rph_t"
     if [ -s "$_rph_t" ] && busybox grep -q '^# --- END_WAN_REPURPOSE ---' "$_rph_t"; then
-        busybox chmod 755 "$_rph_t" && sync && busybox mv "$_rph_t" "$RP_STARTUP_SH"
+        busybox chmod 755 "$_rph_t" && { busybox sync 2>/dev/null; true; } && busybox mv "$_rph_t" "$RP_STARTUP_SH"
     fi
     rm -f "$_rph_t"
     rp_unlock

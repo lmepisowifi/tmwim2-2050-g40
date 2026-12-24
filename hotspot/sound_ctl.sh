@@ -314,7 +314,7 @@ do_select() { # do_select <slot> <id>
     for _e in mp3 ogg wav; do
         [ "$_e" = "$_ext" ] || rm -f "$AUDIO_DIR/$_s.$_e"
     done
-    sync
+    busybox sync 2>/dev/null
     rm -rf "$_dl"
     log "select: installed $_dest"
     printf '{"ok":true,"slot":"%s","id":"%s","path":"/audio/%s.%s"}\n' "$_s" "$_i" "$_s" "$_ext"

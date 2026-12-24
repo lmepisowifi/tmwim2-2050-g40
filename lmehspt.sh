@@ -471,7 +471,7 @@ _users_file_commit() {
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after an inactivity pause or expiry can't silently roll
     # this update back.
-    sync
+    busybox sync 2>/dev/null
     # Record whether this guarded commit legitimately left USERS_FILE
     # empty (e.g. the sole remaining user just expired/logged out/got
     # removed) vs non-empty. The runtime self-heal below (search
@@ -482,7 +482,7 @@ _users_file_commit() {
     # on its very next ~1s tick. /tmp is tmpfs, so this costs no flash
     # writes and is naturally cleared on reboot (when we DO want the
     # boot-time restore to run its normal crash-recovery logic).
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 # Pure-removal convenience wrapper for callers with no replacement line to
 # append (e.g. the expiry watchdog below, which just drops the mac
@@ -568,7 +568,7 @@ sync_to_persistent_db() {
         done < "$USERS_FILE"
     fi
     $BB mv "$USERS_TMP" "$USERS_FILE"
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 # ── users.txt / income.env crash-safety: 2-generation backup + validated restore ──
@@ -3826,11 +3826,11 @@ if [ ! -f "$BOOT_MARKER" ]; then
     # that are still stale then, same as it would for any other
     # USERS_FILE/SESSION_FILE desync, boot-related or not.
     [ "${PAUSE_ON_BOOT:-1}" = "1" ] && sync_to_persistent_db
-    sync
+    busybox sync 2>/dev/null
     backup_users_file
     backup_income_file
     [ "$DATA_LIB_OK" = "1" ] && backup_data_file
-    sync
+    busybox sync 2>/dev/null
     _unlock
     touch "$BOOT_MARKER"
 fi
@@ -4273,14 +4273,14 @@ fi
                 data_flush_all
                 DATA_LOCK_POLLS=""
             fi
-            sync
+            busybox sync 2>/dev/null
             backup_users_file
             backup_income_file
             [ "$DATA_FLUSH_WROTE" = "1" ] && backup_data_file     # only when the flush changed the file
             # The log of the coin requests is in memory and every poll adds to it
             _cl=""; [ -f /tmp/coinsh.log ] && _cl=$($BB wc -c < /tmp/coinsh.log 2>/dev/null)
             [ "${_cl:-0}" -gt 262144 ] 2>/dev/null && $BB tail -n 800 /tmp/coinsh.log > /tmp/coinsh.log.tmp 2>/dev/null && $BB mv /tmp/coinsh.log.tmp /tmp/coinsh.log
-            sync
+            busybox sync 2>/dev/null
             _unlock
             LAST_SNAPSHOT=$NOW
         fi

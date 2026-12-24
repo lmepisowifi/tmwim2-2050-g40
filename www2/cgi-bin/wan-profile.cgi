@@ -356,7 +356,7 @@ fi
 # ================================================================
 if echo "$QS" | $BB grep -q "action=reboot"; then
     printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true,"rebooting":true}'
-    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) >/dev/null 2>&1 &
     exit 0
 fi
 
@@ -547,7 +547,7 @@ if [ "$ACTION" = "delete" ]; then
     if ! mib commit >/dev/null 2>&1; then
         err_json "commit_failed" "mib commit failed after delete"
     fi
-    sync
+    busybox sync 2>/dev/null
     if helper_ready; then
         start_detached_refresh
         ok_json "{\"ok\":true,\"idx\":$IDX,\"deleted\":true,\"applied\":\"live\",\"applying\":true}"
@@ -748,7 +748,7 @@ if [ "$ACTION" = "create" ]; then
         done
         mib commit >/dev/null 2>&1 || true
     fi
-    sync
+    busybox sync 2>/dev/null
 
     if helper_ready; then
         start_detached "$NEW_IDX"
@@ -819,7 +819,7 @@ if [ "$ACTION" = "set_dgw" ]; then
         [ -z "$DOWN" ] || start_detached $DOWN
         err_json "set_failed" "the router did not take the change; the default route is as it was"
     fi
-    sync
+    busybox sync 2>/dev/null
     if [ "$LIVE" = 1 ]; then
         [ -z "$DOWN" ] || { start_detached $DOWN; ok_json "{\"ok\":true,\"changed\":1,\"backup\":$BACKUP,\"applied\":\"live\",\"applying\":true,\"reboot_required\":false}"; }
         ok_json "{\"ok\":true,\"changed\":1,\"backup\":$BACKUP,\"applied\":\"none\",\"applying\":false,\"reboot_required\":false}"
@@ -1115,7 +1115,7 @@ if ! mib commit >/dev/null 2>&1; then
     [ "$STOPPED" = "1" ] && start_detached "$IDX"
     err_json "commit_failed" "mib commit failed; the change is not persisted"
 fi
-sync
+busybox sync 2>/dev/null
 
 if [ "$STOPPED" = "1" ]; then
     start_detached "$IDX"

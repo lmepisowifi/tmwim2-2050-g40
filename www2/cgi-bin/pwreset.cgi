@@ -57,7 +57,7 @@ if qs cfg || qs cfg_set; then
             0) : > "$OFF"; rm -rf /tmp/pwreset ;;
             *) no "Bad request" ;;
         esac
-        sync
+        busybox sync 2>/dev/null
     fi
     ON=true; [ -f "$OFF" ] && ON=false
     H=false; has_lights && H=true

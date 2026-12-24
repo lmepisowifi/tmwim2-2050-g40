@@ -209,12 +209,12 @@ if echo "$QS" | $BB grep -q "action=upload"; then
     [ -f "$TARGET_PATH" ] && cp "$TARGET_PATH" "${TARGET_PATH}.bak" 2>/dev/null
 
     $BB mv "$TMP" "$TARGET_PATH"
-    sync
+    busybox sync 2>/dev/null
 
     # Response must go out before the background job fires - ok_json()
     # exits immediately, which would skip the reboot trigger if it ran first.
     printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"target\":\"$TARGET\",\"rebooting\":true}"
-    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) &
     exit 0
 fi
 
@@ -258,10 +258,10 @@ if echo "$QS" | $BB grep -q "action=restore"; then
         fi
     fi
     $BB mv "$TMP" "$TARGET_PATH"
-    sync
+    busybox sync 2>/dev/null
 
     printf "Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"target\":\"$TARGET\",\"rebooting\":true}"
-    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) &
     exit 0
 fi
 

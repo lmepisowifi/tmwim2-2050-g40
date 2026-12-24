@@ -131,7 +131,7 @@ _node_label() {
 # session is granted/finalized here, drop its mirror so startup.sh won't replay
 # (and double-grant) it on the next boot.
 COIN_PENDING_DIR="/lmepisowifi/hotspot_data/coin_pending"
-_clear_pending() { rm -f "${COIN_PENDING_DIR}/${1}" "${COIN_PENDING_DIR}/${1}.tmp" 2>/dev/null; sync; }
+_clear_pending() { rm -f "${COIN_PENDING_DIR}/${1}" "${COIN_PENDING_DIR}/${1}.tmp" 2>/dev/null; busybox sync 2>/dev/null; }
 
 # ── Below-minimum-tier coin banking ──────────────────────────────────────────
 # When a coin session's total (see the greedy calculator below) doesn't reach
@@ -175,7 +175,7 @@ _bank_set() {
     # in the page cache. Force it out now so a power-cut/crash right after a
     # customer's banked balance is spent can't roll COIN_BANK_FILE back to the
     # pre-spend amount on the next boot (same reasoning as _users_file_commit).
-    sync
+    busybox sync 2>/dev/null
 }
 
 # Only while we hold it (_LK): the exit trap runs this again, and by then the lock can belong to another request.
@@ -252,8 +252,8 @@ _users_file_commit() {
     # this specific write has actually reached the NAND yet vs. still
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after a coin grant can't silently roll this request back.
-    sync
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    busybox sync 2>/dev/null
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 _fmt_secs() {

@@ -446,9 +446,9 @@ _hs_stage_excl_paused() {
 }
 _hs_commit() {
     bb mv "${USERS_FILE}.tmp" "$USERS_FILE"
-    sync
+    busybox sync 2>/dev/null
     # "empty on purpose", as in the other scripts (lmehspt.sh, restore_users_file_from_backup)
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 # Normalize a user-typed MAC (any case, with or without colons) into
@@ -1230,7 +1230,7 @@ EOF
                         _bot_send_reply "$CHAT_ID" "$RESPONSE" "$RESPONSE_MODE"
 
                         # Execute delayed commands (set by the handler) after sending
-                        [ "$POST_ACTION" = "reboot" ] && { echo "$((UPDATE_ID + 1))" > "$OFF_FILE"; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot; }
+                        [ "$POST_ACTION" = "reboot" ] && { echo "$((UPDATE_ID + 1))" > "$OFF_FILE"; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot; }
                         ;;
                     *)
                         # Reject unauthorized users

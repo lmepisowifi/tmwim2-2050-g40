@@ -320,7 +320,7 @@ fi
 # ================================================================
 if echo "$QS" | $BB grep -q "action=reboot"; then
     printf 'Status: 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true,"rebooting":true}'
-    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 </dev/null &
+    ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) >/dev/null 2>&1 </dev/null &
     exit 0
 fi
 

@@ -54,6 +54,7 @@ DHCPC_HOOK_BR0="/var/udhcpc/udhcpc.br0"
 DHCPC_RESOLV_BR0="/var/udhcpc/resolv.conf.br0"
 
 DBG_LOG="/tmp/dhcp_control_debug.log"
+[ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -lt 40000 ] 2>/dev/null || { busybox tail -c 10000 "$DBG_LOG" > "$DBG_LOG.$$" && busybox mv "$DBG_LOG.$$" "$DBG_LOG"; } 2>/dev/null      # it is in RAM
 dbg() {
     printf '[%s] dhcp_control.sh: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
         >> "$DBG_LOG" 2>/dev/null

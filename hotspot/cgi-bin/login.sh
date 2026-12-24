@@ -93,7 +93,7 @@ _lg_voucher_restore() {
         : > "${VOUCHER_FILE}.tmp"
     fi
     if printf '%s\n' "$VOUCHER_LINE" >> "${VOUCHER_FILE}.tmp" && $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE"; then
-        $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null; sync; return 0
+        $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null; busybox sync 2>/dev/null; return 0
     fi
     $BB rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null
     logger -t voucher "voucher lost: balance and restore writes failed" 2>/dev/null
@@ -289,8 +289,8 @@ _users_file_commit() {
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after a resume/voucher/coin-stack grant can't silently roll
     # this request back.
-    sync
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    busybox sync 2>/dev/null
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 # Same guard as _users_file_stage_excl above, but for VOUCHER_FILE. A
@@ -315,7 +315,7 @@ _voucher_file_replace_excl() {
         # power-cut between this redemption and the users.txt grant
         # further down could roll vouchers.txt back to "unredeemed"
         # while the code has already been shown to the customer as used.
-        sync
+        busybox sync 2>/dev/null
         return 0
     fi
     rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null

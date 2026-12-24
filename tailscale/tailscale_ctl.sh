@@ -100,7 +100,7 @@ save_cfg() {
         echo "TS_HOSTNAME=\"$TS_HOSTNAME\""
         echo "TS_TAGS=\"$TS_TAGS\""
     } > "$CFG"
-    sync
+    busybox sync 2>/dev/null
 }
 
 LOCKED=0
@@ -537,7 +537,7 @@ _set_marker() {
         inblk { next }
         { print }
     ' "$STARTUP" > "$STARTUP.tmp" 2>/dev/null && $BB mv "$STARTUP.tmp" "$STARTUP"
-    sync
+    busybox sync 2>/dev/null
 }
 
 add_boot_marker() {
@@ -546,7 +546,7 @@ add_boot_marker() {
         _set_marker '( /lmepisowifi/tailscale/tailscale_ctl.sh boot ) &'
     else
         printf '\n# --- BEGIN_TAILSCALE ---\n( /lmepisowifi/tailscale/tailscale_ctl.sh boot ) &\n# --- END_TAILSCALE ---\n' >> "$STARTUP"
-        sync
+        busybox sync 2>/dev/null
     fi
 }
 

@@ -19,6 +19,7 @@ SESSION_TIMEOUT=600
 
 # ── Debug logging ──────────────────────────────────────────────────────────────
 DBG_LOG="/tmp/wlanbasic_debug.log"
+[ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -lt 40000 ] 2>/dev/null || { busybox tail -c 10000 "$DBG_LOG" > "$DBG_LOG.$$" && busybox mv "$DBG_LOG.$$" "$DBG_LOG"; } 2>/dev/null      # it is in RAM
 dbg() {
     printf '[%s] wlanbasic.cgi: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
         >> "$DBG_LOG" 2>/dev/null
@@ -882,7 +883,11 @@ nm_user_check() {
 in_hotspot() {
     busybox grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' /lmepisowifi/globals.env 2>/dev/null && return 1
     _ih_p=""; { read -r _ih_p < /tmp/hotspot_watchdog.pid; } 2>/dev/null
-    [ -n "$_ih_p" ] && kill -0 "$_ih_p" 2>/dev/null || return 1
+    if [ -z "$_ih_p" ] || ! kill -0 "$_ih_p" 2>/dev/null; then
+        # The way back (IH_WAIT=1): a hotspot that is starting right now counts too, or its WiFi would stay off for good
+        _ih_p=""; [ "$IH_WAIT" = 1 ] && { read -r _ih_p < /tmp/lmehspt.starting/pid; } 2>/dev/null
+        [ -n "$_ih_p" ] && kill -0 "$_ih_p" 2>/dev/null || return 1
+    fi
     _ih_l=$(busybox sed -n 's/^HOTSPOT_INTERFACES="\([^"]*\)".*/\1/p' /lmepisowifi/globals.env /lmepisowifi/lmehspt.sh 2>/dev/null | busybox head -n 1)
     case " $_ih_l " in *" $(wl_ssid_if "$1" "$2") "*) return 0 ;; esac
     return 1
@@ -1648,7 +1653,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
         # Background revert timer
         (
-            sleep "$REVERT_TIMEOUT"
+            sleep "$REVERT_TIMEOUT"; IH_WAIT=1
             if [ "$(cat "${RV_PFX}_pending" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 dbg "save_ap: revert timeout reached, rolling back"
                 _RB_SSID=$(cat "${RV_PFX}_ssid")
@@ -1845,6 +1850,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             mib set "$REPEATER_EN_KEY" "$REPEATER_EN"
             [ -n "$FORM_SSID" ] && mib set "$REPEATER_SSID_KEY" "$FORM_SSID"
             mib commit
+            # It is a WAN (Interfaces > DHCP Client) and was off: its watchdog has ended meanwhile, start it again
+            if [ "$FORM_DIS" = 0 ] && [ -r /lmepisowifi/www2/sh/repurpose_lib.sh ]; then
+                . /lmepisowifi/www2/sh/repurpose_lib.sh
+                if rp_has_own_launch_line "$VXD_IF" && ! rp_watchdog_alive "$VXD_IF"; then
+                    _vw=$(busybox sed -n "s/^( sh [^ ]*repurposeaswan\.sh $VXD_IF \([01]\) ) &.*/\1/p" "$RP_STARTUP_SH" | busybox head -n 1)
+                    rp_registry_add "$VXD_IF"
+                    sh "$RP_REPURPOSE_SH" "$VXD_IF" "${_vw:-1}" </dev/null >/dev/null 2>&1 &
+                fi
+            fi
             dbg "save_iface idx=5: set $REPEATER_EN_KEY=$REPEATER_EN ssid=${FORM_SSID:-(unchanged)} ($REPEATER_SSID_KEY)"
         fi
 
@@ -2316,7 +2330,7 @@ rs2Password=$FORM_RS2KEY"
 
         # Background revert timer
         (
-            sleep "$REVERT_TIMEOUT"
+            sleep "$REVERT_TIMEOUT"; IH_WAIT=1
             if [ "$(cat "${SP}_pending" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                 dbg "save_security idx=$IDX: revert timeout reached, rolling back"
                 # ── Coin-slot NodeMCU(s): may have been handed the new

@@ -117,8 +117,8 @@ _users_file_commit() {
     # this specific write has actually reached the NAND yet vs. still
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after a coin grant can't silently roll this request back.
-    sync
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    busybox sync 2>/dev/null
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 _fmt_secs() {
     # Guard against blank or empty variables

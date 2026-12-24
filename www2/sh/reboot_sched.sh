@@ -120,7 +120,7 @@ do_reboot() {
     # Flush hotspot_data (users.txt, income.env, ...) to flash first — reboot
     # doesn't guarantee pending writes have left the page cache, and this
     # daemon can fire moments after a login/logout/coin write.
-    sync
+    busybox sync 2>/dev/null
     reboot
 }
 

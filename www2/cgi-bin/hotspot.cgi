@@ -179,7 +179,7 @@ _voucher_file_replace_excl() {
         $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE"
         # Force this out to flash now rather than leaving it to the page
         # cache's own timing - see the matching comment in login.sh.
-        sync
+        busybox sync 2>/dev/null
         return 0
     fi
     rm -f "${VOUCHER_FILE}.tmp" 2>/dev/null
@@ -196,7 +196,7 @@ _nodemcu_file_replace_excl() {
     $BB grep -v "^${id}|" "$NODEMCU_EXTRA_FILE" > "${NODEMCU_EXTRA_FILE}.tmp" 2>/dev/null || rc=$?
     if [ "$existed" -eq 0 ] || [ "$rc" -le 1 ]; then
         $BB mv "${NODEMCU_EXTRA_FILE}.tmp" "$NODEMCU_EXTRA_FILE"
-        sync
+        busybox sync 2>/dev/null
         return 0
     fi
     rm -f "${NODEMCU_EXTRA_FILE}.tmp" 2>/dev/null
@@ -322,12 +322,12 @@ _users_file_commit() {
     # sitting dirty in the page cache. Force it out now so a power-cut
     # moments after an admin kick/add_time/remove_time/remove_user can't
     # silently roll this request back.
-    sync
+    busybox sync 2>/dev/null
     # See the matching comment on _users_file_replace_excl in lmehspt.sh:
     # this tells the runtime self-heal that an empty USERS_FILE right now
     # is expected (e.g. an admin just removed the last/only user), not a
     # sign of corruption to restore from backup.
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 _fmt_secs() {
@@ -510,7 +510,7 @@ _dhcp_renormalize_ips() {
     if $BB grep -q '^X|1$' "$_out" && [ -f "$NODEMCU_EXTRA_FILE" ]; then
         $BB sed -n 's/^R|//p' "$_out" > "${NODEMCU_EXTRA_FILE}.tmp" \
             && $BB mv "${NODEMCU_EXTRA_FILE}.tmp" "$NODEMCU_EXTRA_FILE"
-        sync
+        busybox sync 2>/dev/null
     fi
     rm -f "$_out"
     _unlock
@@ -2405,7 +2405,7 @@ if qs_has "action=coins_import"; then
     fi
     [ "$_CI_OK" = "1" ] && { $BB cat "$IMPORT_TMP" >> "${COIN_BANK_FILE}.tmp" || _CI_OK=0; }
     if [ "$_CI_OK" = "1" ] && $BB mv "${COIN_BANK_FILE}.tmp" "$COIN_BANK_FILE"; then
-        $BB chmod 600 "$COIN_BANK_FILE" 2>/dev/null; sync
+        $BB chmod 600 "$COIN_BANK_FILE" 2>/dev/null; busybox sync 2>/dev/null
     else
         _CI_OK=0; rm -f "${COIN_BANK_FILE}.tmp"
     fi
@@ -2629,7 +2629,7 @@ if qs_has "action=voucher_add"; then
     echo "$V_ROW" >> "${VOUCHER_FILE}.tmp"
     $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE"
     $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
     _unlock
     ok_json "{\"ok\":true,\"code\":\"$CODE\"}"
 fi
@@ -2807,7 +2807,7 @@ if qs_has "action=nodemcu_ifgroup_set"; then
     fi
     if [ -n "$GLIST" ]; then printf '%s|%s\n' "$GMAC" "$GLIST" >> "$GTMP"; fi
     $BB mv "$GTMP" "$NM_IFGROUP_FILE"
-    sync
+    busybox sync 2>/dev/null
     _unlock
     ok_json "{\"ok\":true,\"group\":\"$GLIST\"}"
 fi
@@ -2825,7 +2825,7 @@ if qs_has "action=nodemcu_reorder"; then
     mkdir -p "$HDATA"
     printf '%s' "$ORD" | $BB tr ',' '\n' | $BB tr -cd '0-9\n' | $BB grep -v '^$' > "${NODEMCU_ORDER_FILE}.tmp" 2>/dev/null
     $BB mv "${NODEMCU_ORDER_FILE}.tmp" "$NODEMCU_ORDER_FILE" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
     ok_json "{\"ok\":true}"
 fi
 # ================================================================
@@ -2872,7 +2872,7 @@ if qs_has "action=nodemcu_add"; then
     nm_sync_off "$NEXT_ID" || { _unlock; err_json "write_error"; }
 
     printf '%s|%s|%s|%s|%s|%s|%s\n' "$NEXT_ID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> "$NODEMCU_EXTRA_FILE"
-    sync
+    busybox sync 2>/dev/null
     _unlock
 
     # Apply immediately: static DHCP lease + FORWARD isolation for the new
@@ -3015,7 +3015,7 @@ if qs_has "action=nodemcu_edit"; then
     fi
     printf '%s|%s|%s|%s|%s|%s|%s\n' "$NID" "$NTITLE" "$NIPV" "$NMACV" "$NPORTV" "$NPSKV" "$NENV" >> "${NODEMCU_EXTRA_FILE}.tmp"
     $BB mv "${NODEMCU_EXTRA_FILE}.tmp" "$NODEMCU_EXTRA_FILE"
-    sync
+    busybox sync 2>/dev/null
     _unlock
 
     LMEHSPT_LIB_ONLY=1
@@ -3830,7 +3830,7 @@ if qs_has "action=free_wifi_reset"; then
     [ -f "$FREE_CLAIM_FILE" ] && cleared=$($BB grep -c '.' "$FREE_CLAIM_FILE" 2>/dev/null)
     case "$cleared" in ''|*[!0-9]*) cleared=0 ;; esac
     $BB rm -f "$FREE_CLAIM_FILE" "${FREE_CLAIM_FILE}.tmp" "${FREE_CLAIM_FILE}.tmp2" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
     ok_json "{\"ok\":true,\"cleared\":$cleared}"
 fi
 

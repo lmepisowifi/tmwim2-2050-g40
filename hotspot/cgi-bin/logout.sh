@@ -130,8 +130,8 @@ _users_file_commit() {
     # moments after a pause/logout can't silently roll this request back
     # (and, combined with the unconditional stage+commit above, can't
     # leave a stale "active" line behind either).
-    sync
-    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; sync; fi
+    busybox sync 2>/dev/null
+    if [ -s "$USERS_FILE" ]; then rm -f /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; else : > /lmepisowifi/hotspot_data/.users_empty 2>/dev/null; busybox sync 2>/dev/null; fi
 }
 
 CLIENT_IP="$REMOTE_ADDR"

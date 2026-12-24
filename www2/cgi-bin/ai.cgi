@@ -284,7 +284,7 @@ config_set)
         && $BB mv "$AI_ENV.tmp" "$AI_ENV" \
         || { rm -f "$AI_ENV.tmp"; err_json "WRITE_FAILED" "Could not save the settings."; }
     chmod 600 "$AI_ENV" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
     json_out '{"ok":true}'
     ;;
 

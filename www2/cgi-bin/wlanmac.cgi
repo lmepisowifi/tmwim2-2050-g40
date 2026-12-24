@@ -113,6 +113,7 @@ normalize_mac() {
 
 # ---- Debug logging ----
 DBG_LOG="/tmp/wlanmac_debug.log"
+[ "$(busybox wc -c < "$DBG_LOG" 2>/dev/null || echo 0)" -lt 40000 ] 2>/dev/null || { busybox tail -c 10000 "$DBG_LOG" > "$DBG_LOG.$$" && busybox mv "$DBG_LOG.$$" "$DBG_LOG"; } 2>/dev/null      # it is in RAM
 dbg() {
     printf '[%s] wlanmac.cgi: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" \
         >> "$DBG_LOG" 2>/dev/null

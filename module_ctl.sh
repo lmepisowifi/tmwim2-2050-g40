@@ -219,8 +219,8 @@ reg_field() { # reg_field <file> <id> <key>
 # ── State helpers ───────────────────────────────────────────────────────────
 state_of()   { [ -f "$MODDIR/$1.state" ] && $BB tr -d ' \t\r\n' < "$MODDIR/$1.state" || echo ""; }
 version_of() { [ -f "$MODDIR/$1.version" ] && $BB tr -d ' \t\r\n' < "$MODDIR/$1.version" || echo ""; }
-set_state()  { printf '%s\n' "$2" > "$MODDIR/$1.state"; sync; }
-set_version(){ printf '%s\n' "$2" > "$MODDIR/$1.version"; sync; }
+set_state()  { printf '%s\n' "$2" > "$MODDIR/$1.state"; busybox sync 2>/dev/null; }
+set_version(){ printf '%s\n' "$2" > "$MODDIR/$1.version"; busybox sync 2>/dev/null; }
 
 # ── Install lock ─────────────────────────────────────────────────────────────
 # Stops two installs of the SAME module from running at once — an impatient
@@ -294,7 +294,7 @@ set_global() {
         ensure_nl "$GLOBALS"
         printf '%s="%s"\n' "$1" "$2" >> "$GLOBALS"
     fi
-    sync
+    busybox sync 2>/dev/null
 }
 
 # ── hotspot lifecycle (unchanged behavior) ─────────────────────────────────
@@ -374,7 +374,7 @@ preserve_assets() {
         done
     fi
     [ -d "$ROOT/hotspot/audio" ] && cp -a "$ROOT"/hotspot/audio/* "$_a/audio/" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
 }
 restore_assets() {
     _a="$ROOT/hotspot_data/$1.assets"
@@ -395,7 +395,7 @@ restore_assets() {
         while read -r f; do case "$f" in ''|*[!a-z_]*) ;; *) rm -f "${ROOT:?}/hotspot/audio/${f:?}".* 2>/dev/null ;; esac; done < "$ROOT/hotspot_data/.audio_cleared"
     fi
     [ -d "$_a/audio" ] && { mkdir -p "$ROOT/hotspot/audio"; cp -a "$_a/audio/"* "$ROOT/hotspot/audio/" 2>/dev/null; }
-    sync
+    busybox sync 2>/dev/null
 }
 
 # gc_legacy_assets — finish (or redo) the modules/<id>.assets -> hotspot_data/
@@ -480,7 +480,7 @@ remove_files() {
             rm -rf "$_p" 2>/dev/null
         done
     done
-    sync
+    busybox sync 2>/dev/null
 }
 
 # Prints "y" when some file the module owns is still on disk. files_present looks only at the
@@ -795,7 +795,7 @@ do_set_mod_auto() {
         ensure_nl "$ENV_FILE"
         printf 'MOD_AUTO_UPDATE="%s"\n' "$_v" >> "$ENV_FILE"
     fi
-    sync
+    busybox sync 2>/dev/null
     echo "$_v"
 }
 

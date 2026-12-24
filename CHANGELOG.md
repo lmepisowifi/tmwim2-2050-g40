@@ -188,6 +188,13 @@
   - When the answer of the coin slot gets lost at the start, the slot is closed again, instead of saying "offline" to everybody for minutes.
 - **Admin pages: Save does nothing for settings that did not load.** After a failed load a page showed empty fields, and Save stored exactly that. Fixed on Hotspot Controls, Internet Rates, Portal, Tailscale, GPON, EPON, Reboot and Dashboard Layout.
 - **Smaller page fixes.** A portal footer in several lines is kept (as one line). A tab character in a Telegram text no longer blocks the texts. 1.5 hours in a time rate is refused instead of saved as 1 hour. Speed limits with a decimal point are shown and saved as they are. The Update button works again after a failed update. A double click makes one voucher, not two. The import of saved coins takes large files.
+- **Settings that were gone after a reboot are kept.** On routers whose image has no `sync` command (the vendor's own image, and images rebuilt before version 0.5.9 of the rebuild script), these were saved for now only, and the page still said OK: a WAN on Interfaces > DHCP Client, the auto-reboot schedule, LAN speeds, the timezone and the start of the Telegram bot. This was in 1.6.10 and 1.6.11 of the PGN6401V. **If one of these was lost, set it once more after the update.** On the same routers a coin or voucher is now written to the flash at once, as on the others.
+- **WLAN > Advanced works right after saving.** Protected management frames, SHA256, TX and RX limits and fixed rates were stored but not used until the next WiFi restart, and an unconfirmed change did not go back.
+- **Reboot page:** "Saving schedule" ends now.
+- **LAN port:** an unconfirmed change goes back also when the port was set to two speeds.
+- **A repeater used as WAN** is the WAN again after switching it off and on.
+- **An unconfirmed WiFi change** also goes back completely while the hotspot is just starting.
+- **Debug logs in RAM** have a size limit.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

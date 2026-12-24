@@ -173,7 +173,7 @@ update_startup_speed() {
          in_sec && index($0, "wait_for_iface " iface) > 0 { next }
          { print }' \
         "$STARTUP_SH" > "$_UPD_TMP" \
-    && [ -s "$_UPD_TMP" ] && busybox chmod 755 "$_UPD_TMP" && sync && busybox mv "$_UPD_TMP" "$STARTUP_SH"
+    && [ -s "$_UPD_TMP" ] && busybox chmod 755 "$_UPD_TMP" && { busybox sync 2>/dev/null; true; } && busybox mv "$_UPD_TMP" "$STARTUP_SH"
     rm -f "$_UPD_TMP"
 }
 
@@ -1920,7 +1920,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             printf "Status: 200 OK\r\n"
             printf "Content-Type: text/plain\r\n\r\n"
             printf "REBOOT"
-            ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
+            ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) &
             exit 0
         fi
 
@@ -3155,7 +3155,7 @@ PLAN_EOT
                 if [ "$(cat "$LAN_REVERT_PENDING" 2>/dev/null)" = "$$" ]; then   # of this save, not of a later one
                     RB_PORT=$(cat "$LAN_REVERT_PORT")
                     RB_PWR=$(cat "$LAN_REVERT_POWER")
-                    RB_SPD=$(cat "$LAN_REVERT_SPEED")
+                    RB_SPD=$(busybox tr ',' ' ' < "$LAN_REVERT_SPEED")
                     RB_ARGS="$RB_PORT"
                     case "$RB_PWR" in
                         enable)  RB_ARGS="$RB_ARGS --enable"  ;;
@@ -3213,7 +3213,7 @@ PLAN_EOT
         printf "Status: 200 OK\r\n"
         printf "Content-Type: text/plain\r\n\r\n"
         printf "OK"
-        ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) &
+        ( sleep 1; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) &
         exit 0
     fi
 
@@ -3271,7 +3271,7 @@ PLAN_EOT
                  in_sec { next }
                  { print }' \
                 "$STARTUP_SH" > "$_UPD_TMP" \
-            && [ -s "$_UPD_TMP" ] && busybox chmod 755 "$_UPD_TMP" && sync && busybox mv "$_UPD_TMP" "$STARTUP_SH"
+            && [ -s "$_UPD_TMP" ] && busybox chmod 755 "$_UPD_TMP" && { busybox sync 2>/dev/null; true; } && busybox mv "$_UPD_TMP" "$STARTUP_SH"
             rm -f "$_UPD_TMP"
         }
 
@@ -3311,7 +3311,7 @@ PLAN_EOT
             _kill_sched_daemon
             printf 'mode=uptime\nuptime_secs=%s\n' "$FORM_UPSECS" > "$SCHED_FILE"
             _update_startup_sched 1
-            ( "$SCHED_DAEMON" ) &
+            ( "$SCHED_DAEMON" ) >/dev/null 2>&1 </dev/null &
 
             printf "Status: 200 OK\r\n"
             printf "Content-Type: text/plain\r\n\r\n"
@@ -3362,7 +3362,7 @@ PLAN_EOT
             printf 'mode=time\ntod_time=%d:%02d\ndays=%s\n' \
                 "$TOD_HOUR" "$TOD_MIN" "$SAFE_DAYS" > "$SCHED_FILE"
             _update_startup_sched 1
-            ( "$SCHED_DAEMON" ) &
+            ( "$SCHED_DAEMON" ) >/dev/null 2>&1 </dev/null &
 
             printf "Status: 200 OK\r\n"
             printf "Content-Type: text/plain\r\n\r\n"

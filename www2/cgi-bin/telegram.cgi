@@ -490,7 +490,7 @@ _tgbot_set_marker() {
         /END_TELEGRAM_BOT/   { inblk = 0; print; next }
         inblk { next }
         { print }
-    ' "$TGBOT_STARTUP" > "$TGBOT_STARTUP.tmp" 2>/dev/null && [ -s "$TGBOT_STARTUP.tmp" ] && $BB chmod 755 "$TGBOT_STARTUP.tmp" && sync && $BB mv "$TGBOT_STARTUP.tmp" "$TGBOT_STARTUP"
+    ' "$TGBOT_STARTUP" > "$TGBOT_STARTUP.tmp" 2>/dev/null && [ -s "$TGBOT_STARTUP.tmp" ] && $BB chmod 755 "$TGBOT_STARTUP.tmp" && { busybox sync 2>/dev/null; true; } && $BB mv "$TGBOT_STARTUP.tmp" "$TGBOT_STARTUP"
 }
 
 add_tgbot_boot_marker() {

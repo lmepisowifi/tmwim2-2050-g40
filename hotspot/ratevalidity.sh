@@ -347,7 +347,7 @@ rv_apply_resume() {
         _rv_tag
         printf '%s %d %d %d%s\n' "$mac" "$RV_REMAIN" "$resume_up" "${RV_DEADLINE:-0}" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
         _rv_commit "$RV_FROZEN_FILE"
-        sync
+        busybox sync 2>/dev/null
     fi
 }
 
@@ -426,7 +426,7 @@ _rv_grant_frozen() {
         _rv_tag
         printf '%s %d %d %d%s\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
         _rv_commit "$RV_FROZEN_FILE"
-        sync
+        busybox sync 2>/dev/null
     fi
 }
 
@@ -488,7 +488,7 @@ rv_grant() {
             _rv_tag
             printf '%s %d %d %d%s\n' "$mac" "$combined_remain" "$now_up" "$combined_deadline" "$_RV_TAG" >> "${RV_FROZEN_FILE}.tmp"
             _rv_commit "$RV_FROZEN_FILE"
-            sync
+            busybox sync 2>/dev/null
         fi
     else
         # This purchase itself carries no validity, but a pre-existing
@@ -559,7 +559,7 @@ users_orphan_to_paused() {
     echo "$1 paused ${row#* active }" >> "${f}.tmp"
     $BB mv "${f}.tmp" "$f" || return 1
     $BB chmod 600 "$f" 2>/dev/null
-    sync
+    busybox sync 2>/dev/null
     return 0
 }
 
@@ -933,7 +933,7 @@ _rvd_grant_nl() {
         'BEGIN { c = e + x; d = (ed > n) ? ed + v : n + v; printf "%.0f %.0f", c, d }')
     c=${out% *}; d=${out#* }
     _rvd_frozen_put "$mac" "$mac $c $now_up $d $_RVD_CUR_BOOT" || return 1
-    sync
+    busybox sync 2>/dev/null
 }
 rvd_grant() { _rvd_lock || return 1; _rvd_grant_nl "$@"; local rc=$?; _rvd_unlock; return $rc; }
 
@@ -988,7 +988,7 @@ _rvd_apply_resume_nl() {
     _rvd_pos "$RVD_EXP" || { RVD_EXP=0; return 0; }
     RVD_DEADLINE_ABS=$_RVD_DEADLINE_NEW
     if [ "$_RVD_BOOT_OK" = 1 ]; then
-        _rvd_frozen_put "$mac" "$mac $RVD_EXP $now_up $RVD_DEADLINE_ABS $_RVD_CUR_BOOT" && sync
+        _rvd_frozen_put "$mac" "$mac $RVD_EXP $now_up $RVD_DEADLINE_ABS $_RVD_CUR_BOOT" && busybox sync 2>/dev/null
     fi
     return 0
 }

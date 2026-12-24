@@ -818,7 +818,7 @@ run() {
     ROLLBACK=0
     mib commit >> "$LOG" 2>&1 || fail "Could not save the configuration. Reboot the device now: that brings the previous settings back."
     write_static_env
-    sync
+    busybox sync 2>/dev/null
 
     progress "Applying"
     if [ "$AUTO_REBOOT" = "1" ]; then
@@ -826,7 +826,7 @@ run() {
         REBOOTING=1
         write_state done
         log "rebooting"
-        ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; sync; reboot ) >/dev/null 2>&1 </dev/null &
+        ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) >/dev/null 2>&1 </dev/null &
         trap - EXIT
         cleanup
         exit 0

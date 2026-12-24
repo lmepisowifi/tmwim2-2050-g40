@@ -159,8 +159,8 @@ _data_file_stage_excl() {   # $1 = MAC: stage "${DATA_FILE}.tmp" with every line
 }
 _data_file_commit() {   # commit "${DATA_FILE}.tmp": one atomic mv, then sync (unless $1 = nosync), the empty-expected marker, chmod 600
     $BB mv "${DATA_FILE}.tmp" "$DATA_FILE" || return 1
-    [ "$1" = nosync ] || sync
-    if [ -s "$DATA_FILE" ]; then $BB rm -f "$DATA_EMPTY_MARK" 2>/dev/null; else : > "$DATA_EMPTY_MARK" 2>/dev/null; sync; fi
+    [ "$1" = nosync ] || busybox sync 2>/dev/null
+    if [ -s "$DATA_FILE" ]; then $BB rm -f "$DATA_EMPTY_MARK" 2>/dev/null; else : > "$DATA_EMPTY_MARK" 2>/dev/null; busybox sync 2>/dev/null; fi
     $BB chmod 600 "$DATA_FILE" 2>/dev/null
     return 0
 }
@@ -267,7 +267,7 @@ data_flush_all() {
     else
         $BB mv "${RVD_FROZEN_FILE}.tmp" "$RVD_FROZEN_FILE" && { $BB chmod 600 "$RVD_FROZEN_FILE" 2>/dev/null; _dwrote=1; }
     fi
-    [ "$_dwrote" -eq 1 ] && sync
+    [ "$_dwrote" -eq 1 ] && busybox sync 2>/dev/null
     _data_unlock_if "$_tk"
     return 0
 }

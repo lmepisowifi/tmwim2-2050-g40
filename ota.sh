@@ -696,7 +696,7 @@ do_apply() {
     merge_startup_markers "$ROOT/www2/sh/startup.sh" "$STAGE/www2/sh/startup.sh"
     # The new files were written seconds ago and are still in RAM only; the renames below reach the flash before them. A power cut then left files with
     # the right names and nothing in them.
-    sync
+    busybox sync 2>/dev/null
     set_status "applying"; log "swapping components"
     # clear any stale backups from a previous run
     for c in $COMPONENTS; do rm -rf "$ROOT/$c$BAK_SUFFIX"; done
@@ -731,7 +731,7 @@ do_apply() {
     # (back up the old VERSION so a failed health check can restore it)
     cp -a "$VERSION_FILE" "$ROOT/VERSION$BAK_SUFFIX" 2>/dev/null
     printf '%s\n' "$_lat" > "$VERSION_FILE"
-    sync
+    busybox sync 2>/dev/null
 
     # ---- restart services ----
     set_status "restarting"; log "restarting services"
@@ -794,7 +794,7 @@ do_apply() {
     [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && mv "$ROOT/VERSION$BAK_SUFFIX" "$VERSION_FILE"
     restart_services
     printf '%s\n' "$_lat" > "$ROOT/.ota_skip"     # the scheduled update leaves this version alone
-    sync
+    busybox sync 2>/dev/null
     set_status "rolledback"; log "rolled back after failed health check"
     notify "OTA: $_lat unhealthy — rolled back"
     return 1
@@ -1079,7 +1079,7 @@ ensure_coin_pending_purged() {
             _CPP_N=$(( _CPP_N + 1 ))
         done
         if [ "$_CPP_N" -gt 0 ]; then
-            sync
+            busybox sync 2>/dev/null
             log "ensure_coin_pending_purged: removed $_CPP_N orphaned coin_pending mirror(s) left by the fixed stale-lock rescue bug"
             notify "OTA: cleared $_CPP_N leftover coin-bank record(s) from a fixed bug — no action needed"
         fi
@@ -1378,7 +1378,7 @@ do_rollback() {
     [ -f "$ROOT/VERSION.ota_old" ] && mv "$ROOT/VERSION.ota_old" "$VERSION_FILE"
     # the scheduled update installed the same version again within hours
     [ "$_rb_from" = "$(now_ver)" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"
-    sync
+    busybox sync 2>/dev/null
     for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${RB:?}"; done
     restart_services
     set_status "success"; log "rollback complete — now on $(now_ver). $_rb_from is not installed again by the scheduled update"
@@ -1550,7 +1550,7 @@ do_set_channel() {
     { [ ! -f "$ENV_FILE" ] || sed '/^OTA_CHANNEL=/d' "$ENV_FILE"; } > "$_tmp" || { rm -f "$_tmp"; return 1; }
     printf '\nOTA_CHANNEL="%s"\n' "$1" >> "$_tmp" && $BB sed -i '/./,$!d' "$_tmp" && grep -q "^OTA_CHANNEL=\"$1\"" "$_tmp" \
         && mv "$_tmp" "$ENV_FILE" || { rm -f "$_tmp"; return 1; }
-    sync
+    busybox sync 2>/dev/null
     log "release channel: $1 (was $OTA_CHANNEL)"
     echo "$1"
 }
