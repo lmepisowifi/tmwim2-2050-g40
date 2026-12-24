@@ -2535,24 +2535,14 @@ if qs_has "action=vouchers_get"; then
             if [ "${DATA_RATES+x}" = x ]; then V_DR="$DATA_RATES"; else V_DR="$(read_lmehspt_var DATA_RATES)"; fi
             rates_on "$V_DR" && V_VIS=1
         fi
-        while read -r _vok _vcode _va _vb _vc _vd _ve _vf; do
-            [ -n "$_vok" ] || continue
-            if [ "$_vok" = "1" ]; then
-                # _va type, _vb seconds, _vc MB, _vd bytes, _ve window (minutes), _vf legacy epoch
-                _vj="{\"code\":\"$_vcode\",\"duration\":$_vb"
-                [ "$V_VIS" = "1" ] && _vj="$_vj,\"type\":\"$_va\""
-                [ "$_va" = "data" ] && _vj="$_vj,\"amount_mb\":$_vc"
-                [ "$_ve" != "0" ] && _vj="$_vj,\"validity_min\":$_ve"
-                _vj="$_vj}"
-            else
-                [ "$_va" = "code" ] && continue
-                _vj="{\"code\":\"$_vcode\",\"duration\":0,\"bad\":\"$_va\"}"
-            fi
-            OUT="${OUT}${SEP}${_vj}"
-            SEP=","
-        done <<EOT
-$VOUT
-EOT
+        # fields: 1|0, code, type (or what is wrong), seconds, MB, bytes, window in minutes, epoch of an old release
+        OUT="[$(printf '%s\n' "$VOUT" | $BB awk -v vis="$V_VIS" '
+            $1 == "1" { j = "{\"code\":\"" $2 "\",\"duration\":" $4
+                if (vis == "1") j = j ",\"type\":\"" $3 "\""
+                if ($3 == "data") j = j ",\"amount_mb\":" $5
+                if ($7 != "0") j = j ",\"validity_min\":" $7
+                printf "%s%s}", sep, j; sep = ","; next }
+            $1 == "0" && $3 != "code" { printf "%s{\"code\":\"%s\",\"duration\":0,\"bad\":\"%s\"}", sep, $2, $3; sep = "," }')"
       else
         # Voucher format is now just: CODE DURATION (expiry removed).
         # Skip comment/blank lines and any row with a non-numeric duration
@@ -2567,6 +2557,48 @@ EOT
     fi
     ok_json "{\"ok\":true,\"vouchers\":${OUT}]}"
 fi
+
+# ================================================================
+# GET ?action=voucher_print_info: what a printed voucher says besides its code
+# ================================================================
+if qs_has "action=voucher_print_info"; then
+    PORTAL_TITLE="lmepisowifi"; [ -f "$HDATA/portal.env" ] && . "$HDATA/portal.env" 2>/dev/null
+    _vs=""
+    for _vi in $(read_lmehspt_var HOTSPOT_INTERFACES); do
+        case "$_vi" in wlan0*) _vt=WLAN_MBSSIB_TBL ;; wlan1*) _vt=WLAN1_MBSSIB_TBL ;; *) continue ;; esac
+        case "$_vi" in *-vap[0-3]) _vt=$_vt.$((${_vi##*-vap} + 1)) ;; *-*) continue ;; *) _vt=$_vt.0 ;; esac
+        _vn=$(mib get "$_vt.ssid" 2>/dev/null | $BB sed -n 's/^[^=]*=[[:space:]]*//p' | $BB head -n 1)
+        [ -n "$_vn" ] || continue
+        _vn="\"$(esc_json "$_vn")\""; case ",$_vs," in *",$_vn,"*) ;; *) _vs="$_vs${_vs:+,}$_vn" ;; esac
+    done
+    ok_json "{\"ok\":true,\"title\":\"$(esc_json "$PORTAL_TITLE")\",\"currency\":\"$(esc_json "$(cur_get)")\",\"ssids\":[$_vs]}"
+fi
+
+# v_tail: checks what the new voucher(s) give, V_TAIL is the row behind the code. An ANCHORED extractor ("x_amount=" can never be read as "amount=").
+_vfield() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | head -1; }
+v_tail() {
+    V_TYPE_SET=0; printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^type=' && V_TYPE_SET=1
+    V_TYPE=$(_vfield type); V_AMT=$(_vfield amount); V_VAL=$(_vfield validity)
+    V_KIND="time"
+    if [ "$V_TYPE_SET" = "1" ]; then
+        case "$V_TYPE" in time) ;; data) V_KIND="data" ;; *) err_json "bad_type" ;; esac
+    fi
+    if [ "$V_KIND" = "time" ]; then
+        [ -z "$DUR" ] && err_json "missing_duration"
+        _vd=$(printf '%s' "$DUR" | $BB sed 's/^0*//')
+        { [ -z "$_vd" ] || [ "${#_vd}" -gt 9 ]; } && err_json "bad_duration"
+    else
+        [ -z "$V_AMT" ] && err_json "missing_amount"
+        case "$V_AMT" in *[!0-9]*) err_json "bad_amount" ;; esac
+        _va=$(printf '%s' "$V_AMT" | $BB sed 's/^0*//')
+        { [ -z "$_va" ] || [ "${#_va}" -gt 6 ]; } && err_json "bad_amount"
+    fi
+    case "$V_VAL" in *[!0-9]*) err_json "bad_validity" ;; esac
+    _vv=$(printf '%s' "$V_VAL" | $BB sed 's/^0*//')
+    [ "${#_vv}" -gt 6 ] && err_json "bad_validity"
+    if [ "$V_KIND" = "data" ]; then V_TAIL="0 type=data amount_mb=$_va"; else V_TAIL="$DUR"; fi
+    [ -z "$_vv" ] || V_TAIL="$V_TAIL validity_min=$_vv"
+}
 
 # ================================================================
 # POST ?action=voucher_add  body: code=XX&duration=3600
@@ -2585,30 +2617,8 @@ if qs_has "action=voucher_add"; then
     # so they're safe in the grep regex / file write and never break the row.
     CODE=$(printf '%s' "$POST_DATA" | $BB sed -n 's/.*code=\([^&]*\).*/\1/p'     | urldecode | $BB tr 'a-z' 'A-Z' | $BB tr -cd 'A-Z0-9')
     DUR=$( printf '%s' "$POST_DATA" | $BB sed -n 's/.*duration=\([^&]*\).*/\1/p' | $BB tr -cd '0-9')
-    # The new fields use an ANCHORED extractor ("x_amount=" can never be read as "amount=").
-    _vfield() { printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^$1=" | $BB sed 's/^[^=]*=//' | head -1; }
-    V_TYPE_SET=0; printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep -q '^type=' && V_TYPE_SET=1
-    V_TYPE=$(_vfield type); V_AMT=$(_vfield amount); V_VAL=$(_vfield validity)
     [ -z "$CODE" ] && err_json "missing_code"
-    V_KIND="time"
-    if [ "$V_TYPE_SET" = "1" ]; then
-        case "$V_TYPE" in time) ;; data) V_KIND="data" ;; *) err_json "bad_type" ;; esac
-    fi
-    if [ "$V_KIND" = "time" ]; then
-        [ -z "$DUR" ] && err_json "missing_duration"
-        _vd=$(printf '%s' "$DUR" | $BB sed 's/^0*//')
-        { [ -z "$_vd" ] || [ "${#_vd}" -gt 9 ]; } && err_json "bad_duration"
-    else
-        [ -z "$V_AMT" ] && err_json "missing_amount"
-        case "$V_AMT" in *[!0-9]*) err_json "bad_amount" ;; esac
-        _va=$(printf '%s' "$V_AMT" | $BB sed 's/^0*//')
-        { [ -z "$_va" ] || [ "${#_va}" -gt 6 ]; } && err_json "bad_amount"
-    fi
-    case "$V_VAL" in *[!0-9]*) err_json "bad_validity" ;; esac
-    _vv=$(printf '%s' "$V_VAL" | $BB sed 's/^0*//')
-    [ "${#_vv}" -gt 6 ] && err_json "bad_validity"
-    if [ "$V_KIND" = "data" ]; then V_ROW="$CODE 0 type=data amount_mb=$_va"; else V_ROW="$CODE $DUR"; fi
-    [ -n "$_vv" ] && V_ROW="$V_ROW validity_min=$_vv"
+    v_tail; V_ROW="$CODE $V_TAIL"
     mkdir -p "$HDATA"; touch "$VOUCHER_FILE"
     # Locked: login.sh's redemption path takes this same lock before it
     # touches VOUCHER_FILE. Without taking it here too, an admin add landing
@@ -2632,6 +2642,47 @@ if qs_has "action=voucher_add"; then
     busybox sync 2>/dev/null
     _unlock
     ok_json "{\"ok\":true,\"code\":\"$CODE\"}"
+fi
+
+# ================================================================
+# POST ?action=voucher_bulk      body: n=50&duration=3600&codes=AAA,BBB   (or type=data&amount=.., and validity=.., as voucher_add)
+# POST ?action=vouchers_delete  body: n=50&codes=AAA,BBB
+# All or nothing. The page makes the codes, as for one voucher; one that is there already refuses all ("exists"), the page makes new ones then.
+# ================================================================
+if qs_has "action=voucher_bulk" || qs_has "action=vouchers_delete"; then
+    read_body
+    if qs_has "action=voucher_bulk"; then
+        DUR=$(_vfield duration | $BB tr -cd '0-9'); v_tail
+    fi
+    VB_N=$(_vfield n); case "$VB_N" in ''|0*|*[!0-9]*|????*) err_json "bad_codes" ;; esac
+    [ "$VB_N" -le 500 ] || err_json "bad_codes"
+    VB_T=$(mktemp /tmp/vbulk.XXXXXX) || err_json "write_failed"
+    # deleting: also codes that somebody wrote into the file by hand, exactly as they are
+    VB_D=0; qs_has "action=vouchers_delete" && VB_D=1
+    _vfield codes | $BB sed 's/%2[Cc]/,/g' | $BB tr ',' '\n' | $BB awk -v n="$VB_N" -v d="$VB_D" '
+        $0 == "" { next }
+        d == 0 { $0 = toupper($0) }
+        ($0 in h) || (d == 0 ? ($0 !~ /^[A-Z0-9]+$/ || length($0) > 20) : $0 !~ /^[A-Za-z0-9_-]+$/) { bad = 1; exit }
+        { h[$0] = 1; print; c++ } END { exit (bad || c != n) ? 1 : 0 }' > "$VB_T" || { rm -f "$VB_T"; err_json "bad_codes"; }
+    mkdir -p "$HDATA"; [ -e "$VOUCHER_FILE" ] || : > "$VOUCHER_FILE"
+    ! type _flash_room >/dev/null 2>&1 || _flash_room || { rm -f "$VB_T"; err_json "flash_full"; }
+    _lock; VB_E=""
+    if qs_has "action=vouchers_delete"; then
+        VB_K=$($BB awk -v l="$VB_T" 'BEGIN { while ((getline c < l) > 0) h[c] = 1 } $1 in h { k++ } END { print k + 0 }' "$VOUCHER_FILE") || VB_E=read_error
+        [ -n "$VB_E" ] || $BB awk -v l="$VB_T" 'BEGIN { while ((getline c < l) > 0) h[c] = 1 } !($1 in h)' "$VOUCHER_FILE" > "${VOUCHER_FILE}.tmp" || VB_E=${VB_E:-write_failed}
+        VB_R="\"deleted\":$VB_K"
+    else
+        $BB awk -v l="$VB_T" -v n="$VB_N" 'BEGIN { while ((getline c < l) > 0) h[c] = 1 } $1 in h { e = 1; exit } /./ { t++ } END { exit e ? 3 : (t + n > 5000) ? 4 : 0 }' "$VOUCHER_FILE"
+        case $? in 0) ;; 3) VB_E=exists ;; 4) VB_E=too_many ;; *) VB_E=read_error ;; esac
+        [ -n "$VB_E" ] || { $BB awk 1 "$VOUCHER_FILE" && $BB awk -v t="$V_TAIL" '{ print $0 " " t }' "$VB_T"; } > "${VOUCHER_FILE}.tmp" || VB_E=write_failed
+        VB_R="\"added\":$VB_N"
+    fi
+    [ -n "$VB_E" ] || $BB mv "${VOUCHER_FILE}.tmp" "$VOUCHER_FILE" || VB_E=write_failed
+    rm -f "$VB_T"
+    if [ -n "$VB_E" ]; then rm -f "${VOUCHER_FILE}.tmp"; _unlock; err_json "$VB_E"; fi
+    $BB chmod 600 "$VOUCHER_FILE" 2>/dev/null; busybox sync 2>/dev/null
+    _unlock
+    ok_json "{\"ok\":true,$VB_R}"
 fi
 
 # ================================================================

@@ -202,6 +202,7 @@
 - **Uninstalling the Hotspot module cleans up at once.** Its firewall rules stayed until the next restart, so the hotspot WiFi had no internet.
 - **2.4 GHz repeater backup:** it works again after an update of the PGN6401V. A program it needs had lost its permission to run.
 - **OMCI settings:** the debug level is changed without a restart again, and the page no longer says that omcicli is missing.
+- **Vouchers: many at once, printed or downloaded.** Set "How many" (up to 500) and press Add or one of the quick amounts. The codes can start with your own letters. Then print them to cut out, with your shop name, WiFi name and price, 2 to 5 in a row on A4 or on a receipt printer, or download the list for Excel or as text. The list has a filter ("Just made", or one kind of voucher), and "Delete these" removes all that are shown. The router keeps up to 5,000 vouchers.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.

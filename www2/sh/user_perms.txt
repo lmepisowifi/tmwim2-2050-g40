@@ -225,7 +225,10 @@ hotspot-sessions|w|hotspot|POST|coins_import
 @hotspot-vouchers|Vouchers|Hotspot|rw
 hotspot-vouchers|r|hotspot|GET|config_get
 hotspot-vouchers|r|hotspot|GET|vouchers_get
+hotspot-vouchers|r|hotspot|GET|voucher_print_info
 hotspot-vouchers|w|hotspot|POST|voucher_add
+hotspot-vouchers|w|hotspot|POST|voucher_bulk
+hotspot-vouchers|w|hotspot|POST|vouchers_delete
 hotspot-vouchers|w|hotspot|POST|voucher_del
 @hotspot-whitelist|Whitelist|Hotspot|rw
 hotspot-whitelist|r|hotspot|GET|whitelist_get

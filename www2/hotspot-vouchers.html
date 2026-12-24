@@ -23,8 +23,8 @@
         .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:28px 0; }
 
         /* One row to add a voucher: code, amount, Add. On a phone the code has the first line, the amount and the button the second. */
-        .v-add { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) auto; gap:8px; align-items:end; }
-        .v-add.has-type { grid-template-columns:minmax(0,1.3fr) 92px minmax(0,1.2fr) auto; }
+        .v-add { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) 84px auto; gap:8px; align-items:end; }
+        .v-add.has-type { grid-template-columns:minmax(0,1.3fr) 92px minmax(0,1.2fr) 84px auto; }
         .v-add .form-label, .v-window label { font-size:12px; margin-bottom:3px; }
         .v-add .input-group, .v-window .input-group { flex-wrap:nowrap; }
         #v-code::placeholder { text-transform:none; }
@@ -40,10 +40,9 @@
         }
         .gen-preset:hover { border-color:var(--lme-border-strong, #888); }
         @media (max-width:575.98px) {
-            .v-add { grid-template-columns:minmax(0,1fr) auto; }
-            .v-add.has-type { grid-template-columns:minmax(0,1fr) 92px; }
-            .v-add .v-c-code { grid-column:1 / -1; }
-            .v-add.has-type .v-c-code { grid-column:auto; }
+            .v-add, .v-add.has-type { grid-template-columns:minmax(0,1fr) 92px; }
+            .v-add:not(.has-type) .v-c-qty { order:1; } .v-add:not(.has-type) .v-c-amt, .v-add:not(.has-type) > button { order:2; }
+            .v-add.has-type > button { grid-column:1 / -1; }
             .gen-row > span { flex-basis:100%; margin:0; }
         }
 
@@ -59,6 +58,26 @@
             color:var(--text-secondary); font-size:20px; line-height:1; cursor:pointer;
         }
         .v-del::after { content:""; position:absolute; top:-6px; right:-6px; bottom:-6px; left:-6px; }   /* the tap area is 44 px */
+        .v-more { display:block; width:100%; padding:12px; border:0; background:transparent; color:var(--text-secondary); font-size:13px; }
+        .v-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--border-color); }
+        .v-tools .v-show { flex:1 1 180px; max-width:280px; }
+        #v-out { padding:12px 14px 14px; border-bottom:1px solid var(--border-color); }
+        .v-out-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
+        .v-out-grid .form-label { font-size:12px; margin-bottom:3px; }
+        .v-out-end { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+        /* A printed voucher: black on white in both themes. The same block is the sample on the page. */
+        .slip { box-sizing:border-box; padding:7px 8px; border:1px dashed #888; background:#fff; color:#000; font-family:Arial,Helvetica,sans-serif; font-size:11px; line-height:1.35; text-align:center; overflow-wrap:anywhere; }
+        .slip b { display:block; font-size:13px; }
+        .slip .s-amt { font-size:15px; font-weight:700; }
+        .slip .s-code { margin:3px 0; font:700 18px/1.25 'Courier New',monospace; letter-spacing:.06em; }
+        #v-sample { width:200px; margin-top:12px; }
+        #print-area { display:none; }
+        @media print {
+            html, body { margin:0 !important; padding:0 !important; background:#fff !important; }
+            body > *:not(#print-area) { display:none !important; }
+            #print-area { display:block; font-size:0; }
+            #print-area .slip { display:inline-block; vertical-align:top; break-inside:avoid; page-break-inside:avoid; margin:0; }
+        }
         .v-del:hover { background:var(--bg-surface-hover); color:var(--lme-danger, #ff6b6b); }
     </style>
 </head>
@@ -85,7 +104,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
         <div class="card-body">
             <!-- Quick: a random code with this amount. The data presets show with the Data type -->
             <div class="gen-row" id="gen-time">
-                <span>Quick, random code:</span>
+                <span>Quick, random codes:</span>
                 <button class="gen-preset" onclick="quickGen(15)">15 min</button>
                 <button class="gen-preset" onclick="quickGen(30)">30 min</button>
                 <button class="gen-preset" onclick="quickGen(60)">1 h</button>
@@ -95,7 +114,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <button class="gen-preset" onclick="quickGen(10080)">1 week</button>
             </div>
             <div class="gen-row" id="gen-data" style="display:none;">
-                <span>Quick, random code:</span>
+                <span>Quick, random codes:</span>
                 <button class="gen-preset" onclick="quickGenData(100)">100 MB</button>
                 <button class="gen-preset" onclick="quickGenData(500)">500 MB</button>
                 <button class="gen-preset" onclick="quickGenData(1000)">1 GB</button>
@@ -103,7 +122,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
             </div>
             <div class="v-add" id="v-add">
                 <div class="v-c-code">
-                    <label class="form-label" for="v-code">Code</label>
+                    <label class="form-label" for="v-code" id="v-code-label">Code</label>
                     <input type="text" class="form-control text-uppercase" id="v-code"
                            placeholder="empty = random" maxlength="20" autocomplete="off">
                 </div>
@@ -115,7 +134,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                         <option value="data">Data</option>
                     </select>
                 </div>
-                <div id="v-time-wrap">
+                <div id="v-time-wrap" class="v-c-amt">
                     <label class="form-label" for="v-duration">Time</label>
                     <div class="input-group">
                         <input type="number" class="form-control" id="v-duration" placeholder="60" min="1" step="1">
@@ -126,7 +145,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                         </select>
                     </div>
                 </div>
-                <div id="v-data-wrap" style="display:none;">
+                <div id="v-data-wrap" class="v-c-amt" style="display:none;">
                     <label class="form-label" for="v-amount">Amount</label>
                     <div class="input-group">
                         <input type="number" class="form-control" id="v-amount" placeholder="500" min="1" step="1">
@@ -136,7 +155,11 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                         </select>
                     </div>
                 </div>
-                <button class="btn btn-primary" onclick="addVoucher()">Add</button>
+                <div class="v-c-qty">
+                    <label class="form-label" for="v-qty">How many</label>
+                    <input type="number" class="form-control" id="v-qty" value="1" min="1" max="500" step="1" oninput="onQty()">
+                </div>
+                <button class="btn btn-primary" id="v-add-btn" onclick="addVoucher()">Add</button>
             </div>
             <div class="v-window">
                 <label for="v-validity">Must be used within</label>
@@ -149,7 +172,7 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                     </select>
                 </div>
             </div>
-            <div class="field-hint">Counted from the moment the customer enters the code; what is left after that is removed. It applies to the quick codes too.
+            <div class="field-hint">Counted from the moment the customer enters the code; what is left after that is removed. It applies to the quick codes too, as "How many" does.
                 <span id="v-validity-data-hint" style="display:none;">It keeps counting while the customer is offline, but not while the router is off.</span></div>
         </div>
     </div>
@@ -163,14 +186,38 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <button class="btn btn-sm btn-outline-secondary" onclick="loadVouchers()">Refresh</button>
             </div>
         </div>
+        <div class="v-tools" id="v-tools" style="display:none;">
+            <div class="v-show"><select class="form-select form-select-sm" id="v-show" aria-label="Which vouchers" onchange="onShow()"></select></div>
+            <button class="btn btn-sm btn-outline-secondary" id="v-out-btn" aria-expanded="false" aria-controls="v-out" onclick="toggleOut()">Print or download</button>
+            <button class="btn btn-sm btn-outline-danger" id="v-delall" onclick="delShown()">Delete these</button>
+        </div>
+        <div id="v-out" style="display:none;">
+            <div class="v-out-grid">
+                <div><label class="form-label" for="o-shop">Shop name</label><input type="text" class="form-control" id="o-shop" maxlength="40" autocomplete="off" oninput="sample()"></div>
+                <div><label class="form-label" for="o-wifi">WiFi name</label><input type="text" class="form-control" id="o-wifi" maxlength="80" autocomplete="off" oninput="sample()"></div>
+                <div><label class="form-label" for="o-price">Price of one voucher</label><input type="text" class="form-control" id="o-price" maxlength="12" placeholder="not printed" autocomplete="off" oninput="sample()"></div>
+                <div><label class="form-label" for="o-cols">Paper</label><select class="form-select" id="o-cols" onchange="sample()">
+                    <option value="3">A4, 3 in a row</option><option value="4">A4, 4 in a row</option><option value="5">A4, 5 in a row</option>
+                    <option value="2">A4, 2 in a row</option><option value="1">Receipt printer</option></select></div>
+            </div>
+            <div class="slip" id="v-sample"></div>
+            <div class="v-out-end">
+                <button class="btn btn-primary" id="o-print" onclick="printVouchers()">Print</button>
+                <button class="btn btn-outline-secondary" onclick="download('csv')">Download for Excel (.csv)</button>
+                <button class="btn btn-outline-secondary" onclick="download('txt')">Download as text</button>
+            </div>
+            <div class="field-hint">For a PDF, press Print and choose "Save as PDF". Keep the list safe: anyone who has a code can use it.</div>
+        </div>
         <div id="vouchers-wrap">
             <div class="empty-state" id="vouchers-empty">Loading…</div>
             <div class="voucher-list" id="voucher-cards" style="display:none;"></div>
+            <button type="button" class="v-more" id="v-more" style="display:none;" onclick="showAll=true;renderList()"></button>
         </div>
     </div>
 
 </div>
 
+<div id="print-area" aria-hidden="true"></div>
 <script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
 <script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
 <script src="/js/toastr.min.js?v=1.0.0"></script>
@@ -200,6 +247,11 @@ function fmtWindow(t){
 var BAD_WHY={fields:'malformed row',duration:'bad duration',type:'unknown type',amount:'bad amount',validity:'bad window'};
 var ERR_TEXT={
     missing_code:'Enter a voucher code',
+    exists:'Some of these codes exist already. Try again.',
+    too_many:'The router keeps 5,000 vouchers at most. Delete some first.',
+    bad_codes:'The codes did not arrive complete. Try again.',
+    write_failed:'The router could not store them. Nothing was changed.',
+    read_error:'The router could not read its list. Nothing was changed.',
     flash_full:'The router storage is full. Remove uploaded sounds or pictures first.',
     missing_duration:'Enter a valid duration (minutes)',
     bad_duration:'The duration is not valid (1 minute or more)',
@@ -234,37 +286,140 @@ function loadConfigFlags(){
         .catch(function(){});
 }
 
-function loadVouchers(){
-    var empty = document.getElementById('vouchers-empty');
-    var cards = document.getElementById('voucher-cards');
-    var cnt   = document.getElementById('voucher-count');
-    fetch('/cgi-bin/hotspot.cgi?action=vouchers_get', { cache:'no-store' })
+/* The list. ALL is what the router has; the list "Show" picks from it, and printing, download and Delete work on what is picked. */
+var ALL=[], BATCH=[], showAll=false, LIMIT=200;
+try { BATCH=JSON.parse(sessionStorage.getItem('lme_vbatch')||'[]'); if (!Array.isArray(BATCH)) BATCH=[]; } catch(e){}
+function setBatch(codes){ BATCH=codes; try { sessionStorage.setItem('lme_vbatch',JSON.stringify(codes)); } catch(e){} }
+function plural(n,w){ return n+' '+w+(n===1?'':'s'); }
+function longTime(t){
+    var d=Math.floor(t/1440),h=Math.floor((t%1440)/60),m=t%60,p=[];
+    if(d) p.push(plural(d,'day')); if(h) p.push(plural(h,'hour')); if(m) p.push(plural(m,'minute')); return p.join(' ');
+}
+function what(v){       // "1 hour", "500 MB"
+    if (v.type==='data') return fmtBytes((Number(v.amount_mb)||0)*1000000);
+    return longTime(Math.floor(v.duration/60))||plural(Math.round(v.duration),'second');
+}
+function kind(v){ return v.bad ? 'unusable' : what(v)+(v.type==='data'?' data':'')+(v.validity_min?', use within '+longTime(v.validity_min):''); }
+function shown(){
+    var k=document.getElementById('v-show').value;
+    if (k==='new') return ALL.filter(function(v){ return BATCH.indexOf(v.code)>=0; });
+    return k&&k!=='all' ? ALL.filter(function(v){ return 'k:'+kind(v)===k; }) : ALL;
+}
+function fillShow(want){
+    var s=document.getElementById('v-show'), was=want||s.value||'all', n={}, order=[], fresh=ALL.filter(function(v){ return BATCH.indexOf(v.code)>=0; }).length;
+    ALL.forEach(function(v){ var k=kind(v); if(!n[k]){ n[k]=0; order.push(k); } n[k]++; });
+    var h='<option value="all">All ('+ALL.length+')</option>'+(fresh?'<option value="new">Just made ('+fresh+')</option>':'');
+    if (order.length>1) order.forEach(function(k){ h+='<option value="k:'+escHtml(k).replace(/"/g,'&quot;')+'">'+escHtml(k)+' ('+n[k]+')</option>'; });
+    if (s._h!==h){ s._h=h; s.innerHTML=h; }
+    s.value=was; if (s.selectedIndex<0) s.value='all';
+}
+function onShow(){ showAll=false; renderList(); }
+function loadVouchers(want){
+    var empty=document.getElementById('vouchers-empty');
+    return fetch('/cgi-bin/hotspot.cgi?action=vouchers_get', { cache:'no-store' })
         .then(function(r){ return r.json(); })
         .then(function(d){
-            if (!d.ok||!d.vouchers.length){
-                empty.textContent='No vouchers'; empty.style.display='block'; cards.style.display='none'; cnt.textContent=''; return;
-            }
-            cnt.textContent = d.vouchers.length + ' voucher'+(d.vouchers.length>1?'s':'');
-            cards.innerHTML='';
-            LIST_HAS_DATA=false;
-            d.vouchers.forEach(function(v){
-                var card=document.createElement('div'), what='', win='';
-                card.className='v-item'+(v.bad?' is-bad':'');
-                if (v.bad) what='unusable: '+escHtml(BAD_WHY[v.bad]||v.bad);
-                else {
-                    if (v.type==='data'){ LIST_HAS_DATA=true; what=fmtBytes((Number(v.amount_mb)||0)*1000000)+' data'; }
-                    else what=(fmtWindow(Math.floor(v.duration/60))||Math.round(v.duration)+' s')+(v.type?' time':'');
-                    if (v.validity_min) win='<small>use within '+escHtml(fmtWindow(v.validity_min))+'</small>';
-                }
-                card.innerHTML='<span class="v-code">'+escHtml(v.code)+'</span><span class="v-meta">'+what+win+'</span>'+
-                    '<button type="button" class="v-del" title="Delete" aria-label="Delete voucher">&times;</button>';
-                card.querySelector('.v-del').addEventListener('click',function(){ delVoucher(v.code,this); });
-                cards.appendChild(card);
-            });
-            empty.style.display='none'; cards.style.display='grid';
-            refreshTypeControl();
+            if (!d.ok) throw 0;
+            ALL=d.vouchers; LIST_HAS_DATA=ALL.some(function(v){ return !v.bad&&v.type==='data'; });
+            fillShow(typeof want==='string'?want:''); renderList(); refreshTypeControl();
         })
-        .catch(function(){ empty.textContent='Failed to load vouchers'; });
+        .catch(function(){ ALL=[]; renderList(); empty.textContent='Failed to load vouchers'; });
+}
+function renderList(){
+    var empty=document.getElementById('vouchers-empty'), cards=document.getElementById('voucher-cards'), more=document.getElementById('v-more'), L=shown(), part=showAll?L:L.slice(0,LIMIT);
+    document.getElementById('voucher-count').textContent=ALL.length?plural(ALL.length,'voucher'):'';
+    document.getElementById('v-tools').style.display=ALL.length?'':'none';
+    if (!ALL.length) toggleOut(false);
+    if (!L.length){ empty.textContent='No vouchers'; empty.style.display='block'; cards.style.display='none'; more.style.display='none'; return; }
+    cards.innerHTML='';
+    part.forEach(function(v){
+        var card=document.createElement('div'), t='', win='';
+        card.className='v-item'+(v.bad?' is-bad':'');
+        if (v.bad) t='unusable: '+escHtml(BAD_WHY[v.bad]||v.bad);
+        else {
+            if (v.type==='data') t=what(v)+' data';
+            else t=(fmtWindow(Math.floor(v.duration/60))||Math.round(v.duration)+' s')+(v.type?' time':'');
+            if (v.validity_min) win='<small>use within '+escHtml(fmtWindow(v.validity_min))+'</small>';
+        }
+        card.innerHTML='<span class="v-code">'+escHtml(v.code)+'</span><span class="v-meta">'+t+win+'</span>'+
+            '<button type="button" class="v-del" title="Delete" aria-label="Delete voucher">&times;</button>';
+        card.querySelector('.v-del').addEventListener('click',function(){ delVoucher(v.code,this); });
+        cards.appendChild(card);
+    });
+    empty.style.display='none'; cards.style.display='grid';
+    more.style.display=part.length<L.length?'':'none'; more.textContent='Show all '+L.length;
+    sample();
+}
+
+/* ── Print and download ── */
+var INFO=null, CUR='₱';
+function toggleOut(on){
+    var o=document.getElementById('v-out'); if (typeof on!=='boolean') on=o.style.display==='none';
+    o.style.display=on?'':'none'; document.getElementById('v-out-btn').setAttribute('aria-expanded',on?'true':'false');
+    if (!on) return;
+    sample(); if (INFO) return;
+    INFO={};
+    fetch('/cgi-bin/hotspot.cgi?action=voucher_print_info',{cache:'no-store'}).then(function(r){ return r.json(); }).then(function(d){
+        if (!d.ok) throw 0;
+        INFO=d; CUR=d.currency||CUR; var a=document.getElementById('o-shop'), b=document.getElementById('o-wifi');
+        if (!a.value) a.value=d.title||''; if (!b.value) b.value=(d.ssids||[]).join(' or '); sample();
+    }).catch(function(){ INFO=null; });
+}
+function priceText(){ var p=document.getElementById('o-price').value.trim(); return /^\d+([.,]\d+)?$/.test(p) ? CUR+p : p; }
+function slip(v){
+    var shop=document.getElementById('o-shop').value.trim(), wifi=document.getElementById('o-wifi').value.trim(), p=priceText();
+    return (shop?'<b>'+escHtml(shop)+'</b>':'')+'<div class="s-amt">'+escHtml(what(v))+(v.type==='data'?' data':'')+(p?' &middot; '+escHtml(p):'')+'</div>'+
+        '<div class="s-code">'+escHtml(v.code)+'</div>'+
+        '<div>'+(wifi?'WiFi: <strong>'+escHtml(wifi)+'</strong><br>Connect, then enter this code.':'Enter this code on the WiFi page.')+' It works once.'+
+        (v.validity_min?' Use it up within '+escHtml(longTime(v.validity_min))+' after you enter it.':'')+'</div>';
+}
+function usable(){ return shown().filter(function(v){ return !v.bad; }); }
+function sample(){
+    var U=usable(), s=document.getElementById('v-sample');
+    if (document.getElementById('v-out').style.display==='none') return;
+    s.style.display=U.length?'':'none'; if (U.length) s.innerHTML=slip(U[0]);
+    document.getElementById('o-print').textContent='Print '+plural(U.length,'voucher');
+}
+function printVouchers(){
+    var U=usable(), n=Number(document.getElementById('o-cols').value)||3, a=document.getElementById('print-area'), st=document.getElementById('print-page');
+    if (!U.length){ toastr.warning('No vouchers to print'); return; }
+    if (!st){ st=document.createElement('style'); st.id='print-page'; document.head.appendChild(st); }
+    st.textContent='@media print{@page{margin:'+(n===1?'2mm':'8mm')+'} #print-area .slip{width:'+(Math.floor(10000/n)/100)+'%}'+(n>4?' #print-area .slip .s-code{font-size:15px}':'')+'}';
+    a.innerHTML=U.map(function(v){ return '<div class="slip">'+slip(v)+'</div>'; }).join('');      // stays until the next print: a phone prints it later
+    window.print();
+}
+function today(){ var d=new Date(), z=function(n){ return (n<10?'0':'')+n; }; return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); }
+function download(type){
+    var U=usable(), p=priceText(), wifi=document.getElementById('o-wifi').value.trim(), t;
+    if (!U.length){ toastr.warning('No vouchers to download'); return; }
+    if (type==='csv'){
+        var q=function(x){ x=String(x); if (/^[=+\-@]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
+        // Excel makes a number of codes like 0123 or 2345E678; ="..." keeps them as they are
+        var c=function(x){ return /^(0\d*|\d{12,}|\d+E\d+)$/.test(x) ? '"=""'+x+'"""' : q(x); };
+        t='\ufeffCode,Type,Amount,Use within,Price,WiFi\r\n'+U.map(function(v){
+            return [c(v.code),q(v.type==='data'?'Data':'Time'),q(what(v)),q(v.validity_min?longTime(v.validity_min):''),q(p),q(wifi)].join(','); }).join('\r\n')+'\r\n';
+    } else t=U.map(function(v){ return v.code+'   '+kind(v)+(p?'   '+p:''); }).join('\r\n')+'\r\n';
+    var a=document.createElement('a'), u=URL.createObjectURL(new Blob([t],{type:type==='csv'?'text/csv;charset=utf-8':'text/plain;charset=utf-8'}));
+    a.href=u; a.download='vouchers-'+today()+'.'+type; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function(){ URL.revokeObjectURL(u); },4000);
+}
+function postCodes(action,extra,codes){
+    return fetch('/cgi-bin/hotspot.cgi?action='+action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:extra+'n='+codes.length+'&codes='+codes.join(',')})
+        .then(function(r){ return r.json(); });
+}
+async function delShown(){
+    var L=shown(), codes=L.map(function(v){ return v.code; }), done=0;
+    if (_adding||!codes.length) return;
+    if (!(await lmeConfirm('Delete '+(codes.length===ALL.length?'all ':'')+plural(codes.length,'voucher')+'? Printed or sold ones stop working too.', {title:'Delete vouchers', okText:'Delete', danger:true}))) return;
+    _adding=true; showOverlay('Deleting vouchers…');
+    try {
+        while (codes.length){
+            var d=await postCodes('vouchers_delete','',codes.slice(0,500));
+            if (!d.ok) throw new Error(ERR_TEXT[d.error]||d.error||'');
+            done+=d.deleted; codes=codes.slice(500);
+        }
+        toastr.success(plural(done,'voucher')+' deleted');
+    } catch(e){ toastr.error('Delete failed'+(e&&e.message?': '+e.message:'')); }
+    _adding=false; hideOverlay(); loadVouchers('all');
 }
 
 /* Whole number of digits only (the server stays authoritative); returns the integer or null. */
@@ -275,8 +430,11 @@ function addVoucher(){
     if (_adding) return;
     var code   = document.getElementById('v-code').value.trim().toUpperCase();
     var isData = document.getElementById('v-type').value==='data' && document.getElementById('v-type-wrap').style.display!=='none';
-    if (!code) code=randomCode();
-    var body='code='+encodeURIComponent(code);
+    var qty=digitsToInt(document.getElementById('v-qty').value);
+    if (!qty||qty>500){ toastr.warning('How many: a whole number from 1 to 500'); return; }
+    if (qty>1 && (!/^[A-Z0-9]*$/.test(code) || code.length>6)){ toastr.warning('The codes can start with up to 6 letters or numbers'); return; }
+    if (qty===1 && !code) code=randomCode();
+    var body='';
     if (isData){
         var amt=digitsToInt(document.getElementById('v-amount').value);
         var mb = amt===null ? null : amt*(document.getElementById('v-amount-unit').value==='GB'?1000:1);
@@ -295,9 +453,10 @@ function addVoucher(){
         if (vmin===null||vmin<1||vmin>999999){ toastr.warning(ERR_TEXT.bad_validity); return; }
         body+='&validity='+vmin;
     }
+    if (qty>1){ addMany(qty,code,body.slice(1)+'&'); return; }
     _adding=true;
     fetch('/cgi-bin/hotspot.cgi?action=voucher_add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
-          body:body})
+          body:'code='+encodeURIComponent(code)+body})
     .then(function(r){ return r.json(); })
     .then(function(d){
         if (d.ok){
@@ -312,6 +471,31 @@ function addVoucher(){
     .then(function(){ _adding=false; });
 }
 
+/* Many at once: the codes are made here, as for one voucher, and the router stores all of them or none. */
+async function addMany(qty,start,params){
+    var d, codes, k, seen;
+    _adding=true; showOverlay('Making '+qty+' vouchers…');
+    try {
+        for (k=0;k<3;k++){
+            codes=[]; seen={};
+            while (codes.length<qty){ var c=start+randomCode(); if (!seen[c]&&!/^\d+(E\d+)?$/.test(c)){ seen[c]=1; codes.push(c); } }     // no code that Excel takes for a number
+            d=await postCodes('voucher_bulk',params,codes);
+            if (d.ok||d.error!=='exists') break;
+        }
+        if (!d.ok) throw new Error(ERR_TEXT[d.error]||d.error||'');
+        ['v-code','v-duration','v-amount'].forEach(function(i){ document.getElementById(i).value=''; });
+        document.getElementById('v-qty').value='1'; onQty(); setBatch(codes); showAll=false;
+        await loadVouchers('new'); toggleOut(true);
+        toastr.success(qty+' vouchers added. Print or download them below.');
+    } catch(e){ toastr.error('Add failed'+(e&&e.message?': '+e.message:'')); }
+    _adding=false; hideOverlay();
+}
+function onQty(){
+    var many=Number(document.getElementById('v-qty').value)>1, c=document.getElementById('v-code');
+    document.getElementById('v-code-label').textContent=many?'Codes start with':'Code';
+    c.placeholder=many?'optional':'empty = random';
+}
+
 function randomCode(){
     var chars='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     var code='';
@@ -324,7 +508,7 @@ function randomCode(){
     return code;
 }
 function quickGen(mins){
-    document.getElementById('v-code').value=randomCode();
+    if (Number(document.getElementById('v-qty').value)===1) document.getElementById('v-code').value=randomCode();
     document.getElementById('v-duration').value=mins;
     document.getElementById('v-duration-unit').value='1';
     addVoucher();
@@ -332,7 +516,7 @@ function quickGen(mins){
 function quickGenData(mb){
     document.getElementById('v-type').value='data';
     onTypeChange();
-    document.getElementById('v-code').value=randomCode();
+    if (Number(document.getElementById('v-qty').value)===1) document.getElementById('v-code').value=randomCode();
     document.getElementById('v-amount').value = mb>=1000 ? mb/1000 : mb;
     document.getElementById('v-amount-unit').value = mb>=1000 ? 'GB' : 'MB';
     addVoucher();
