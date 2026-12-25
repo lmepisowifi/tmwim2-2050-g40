@@ -76,6 +76,12 @@ wait_for_iface() {
 # --- END_IPACL ---
 
 # ---------------------------------------------------------------------------
+# The command "tmwi" (www2/sh/tmwi.sh) in the Terminal, SSH and Telnet: the system folders cannot be written, so the login shell gets it as a
+# function from its own start file. The home folder of the admin is /tmp.
+# ---------------------------------------------------------------------------
+busybox grep -q '^tmwi()' /tmp/.profile 2>/dev/null || printf 'tmwi() { sh /lmepisowifi/www2/sh/tmwi.sh "$@"; }\n' >> /tmp/.profile
+
+# ---------------------------------------------------------------------------
 # The vendor's second account ("User") opens FTP and a shell with a password everybody knows. Closed at every start, see the script.
 # ---------------------------------------------------------------------------
 sh /lmepisowifi/www2/sh/vendor_user.sh boot </dev/null >/dev/null 2>&1 &

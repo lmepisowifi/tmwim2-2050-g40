@@ -1404,8 +1404,8 @@ restart_services() {
     # exit, so only pass it when the file is there.
     _wconf=""
     [ -f "$ROOT/www2/httpd.conf" ] && _wconf="-c $ROOT/www2/httpd.conf"
-    ( setsid $BB httpd -h "$ROOT/www2" -p 8080 $_wconf >/dev/null 2>&1 & ) 2>/dev/null || \
-        ( $BB httpd -h "$ROOT/www2" -p 8080 $_wconf >/dev/null 2>&1 & )
+    ( HOME=/tmp setsid $BB httpd -h "$ROOT/www2" -p 8080 $_wconf >/dev/null 2>&1 & ) 2>/dev/null || \
+        ( HOME=/tmp $BB httpd -h "$ROOT/www2" -p 8080 $_wconf >/dev/null 2>&1 & )
 
     # portal + hotspot watchdog + firewall: lmehspt.sh tears down and
     # rebuilds. Kill any instance still running from before this update

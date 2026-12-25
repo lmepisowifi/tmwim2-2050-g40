@@ -213,6 +213,7 @@
 - **Sessions: a double click on Save in "Add Time" gives the time once,** not twice. The same for Deduct Time.
 - **Hotspot Settings and Timezone: nothing is saved or switched when the page could not load the present settings.** The page says so and loads them again.
 - **WAN Profiles: an error of the router no longer throws you out to the login page.** It is shown as an error.
+- **New command `tmwi` in the Terminal, SSH and Telnet:** manage the router without the web pages. `tmwi status`, `tmwi hotspot stop`, `tmwi vouchers`, `tmwi income`, `tmwi wifi`, `tmwi wan`, `tmwi update` and more; `tmwi help` lists them all, and `tmwi call` reaches every other function of the web interface. It asks before it changes something important. It uses the same checks as the pages.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
