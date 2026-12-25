@@ -24,6 +24,8 @@ sect "all other actions"
 has "call" "$(t call hotspot vouchers_get)" '"vouchers":[]'; has "show" "$(t show hotspot income)" "daily = 0"; t call hotspot voucher_toggle enabled=0 > /dev/null; ck "call with a value is a change" "$(grep '^VOUCHER_ENABLED=' $L/globals.env)" 'VOUCHER_ENABLED="0"'
 t call hotspot no_such_thing > /dev/null; ck "a refused call says so to a script" $? 1; has "actions" "$(t actions wan-profile)" set_dgw; has "unknown command" "$(t nonsense)" "unknown command"; has "status" "$(t status)" "1.2.3"; has "help" "$(t)" "tmwi vouchers make"
 has "no terminal: stop asks" "$(t hotspot stop < /dev/null)" "Add -y"
+# a login shell reads the start files of this machine too. Ubuntu's are for bash: the router's old shell stops at them, and the router has none of them
+[ ! -d /etc/profile.d ] || mount -t tmpfs t /etc/profile.d
 sed -n '/^busybox grep.*tmwi()/p' $L/www2/sh/startup.sh > /tmp/line; sh /tmp/line; sh /tmp/line; ck "a login shell knows the command, once" "$(grep -c 'tmwi()' /tmp/.profile) $(echo 'tmwi call hotspot vouchers_get; exit' | HOME=/tmp bash -c 'exec -a -sh /bin/sh' 2>/dev/null | grep -c vouchers)" "1 1"; ck "the Terminal page's shell too" "$(grep -c 'HOME=/tmp.*httpd' $L/startup.sh)$(grep -c 'HOME=/tmp.*httpd' $L/ota.sh)" 12
 ck "no session and no file stays behind" "$(ls /tmp/sessions | wc -l)$(ls -d /tmp/tmwi.* 2>/dev/null | wc -l)" 00
 finish
