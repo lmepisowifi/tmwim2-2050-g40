@@ -469,11 +469,20 @@ _start_udhcpc
 # device. www2 (port 8080) listens on 0.0.0.0 and is hit via INPUT, so no
 # FORWARD exception is needed — the admin UI remains reachable.
 # Honour the LAN_ISOLATE toggle from coin_config.env (default: on).
+# Only what is started from there is closed. The answers to a computer at home come in through this port too: with all of it closed, nobody in
+# the home network was online. (The rule without "state" is the one of the versions before, and for an iptables without that match.)
+_isolate_off() {
+    iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -m state --state NEW -j DROP 2>/dev/null
+    iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -j DROP 2>/dev/null
+}
+_isolate_on() {
+    iptables -t filter -I FORWARD 1 -i "$TARGET_IFACE" -o br0 -m state --state NEW -j DROP 2>/dev/null \
+        || iptables -t filter -I FORWARD 1 -i "$TARGET_IFACE" -o br0 -j DROP
+}
 _LAN_ISOLATE=$(grep -m1 '^LAN_ISOLATE=' /tmp/coin_config.env 2>/dev/null \
     | sed 's/^LAN_ISOLATE="//;s/"$//')
 if [ "${_LAN_ISOLATE:-1}" = "1" ]; then
-    iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -j DROP 2>/dev/null
-    iptables -t filter -I FORWARD 1 -i "$TARGET_IFACE" -o br0 -j DROP
+    _isolate_off; _isolate_on
     iptables -t filter -D INPUT -i "$TARGET_IFACE" -p tcp --dport 8080 -j ACCEPT 2>/dev/null
     iptables -t filter -I INPUT 1 -i "$TARGET_IFACE" -p tcp --dport 8080 -j ACCEPT
     # Block hotspot clients from reaching the repurposed-WAN's own upstream
@@ -670,8 +679,7 @@ while true; do
     _RPW_MARK="/tmp/repurpose_subnet_${TARGET_IFACE}.mark"
     _RPW_OLD_SUBNET=$(busybox cat "$_RPW_MARK" 2>/dev/null)
     if [ "${_LI:-1}" = "1" ]; then
-        iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -j DROP 2>/dev/null
-        iptables -t filter -I FORWARD 1 -i "$TARGET_IFACE" -o br0 -j DROP
+        _isolate_off; _isolate_on
         _RPW_HOTSPOT_BR=$(_hotspot_br)
         _RPW_SUBNET=$(_resolve_iface_subnet "$TARGET_IFACE")
         if [ -n "$_RPW_OLD_SUBNET" ] && [ "$_RPW_OLD_SUBNET" != "$_RPW_SUBNET" ]; then
@@ -685,7 +693,7 @@ while true; do
             rm -f "$_RPW_MARK"
         fi
     else
-        iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -j DROP 2>/dev/null
+        _isolate_off
         [ -n "$_RPW_OLD_SUBNET" ] && iptables -t filter -D FORWARD -i "$(_hotspot_br)" -d "$_RPW_OLD_SUBNET" -j DROP 2>/dev/null
         rm -f "$_RPW_MARK"
     fi

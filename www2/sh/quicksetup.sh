@@ -319,7 +319,7 @@ preflight() {
 # ── 2. backup ─────────────────────────────────────────────────────────────────
 backup_cfg() {
     [ -f "$CFG" ] || { note "No $CFG to back up."; return 0; }
-    _av=$($BB df -k "$(dirname "$CFG")" 2>/dev/null | $BB awk 'NR==2 {print $4+0}')
+    _av=$($BB df -k "$(busybox dirname "$CFG")" 2>/dev/null | $BB awk 'NR==2 {print $4+0}')
     _sz=$($BB wc -c < "$CFG" 2>/dev/null | $BB tr -d ' ')
     if [ $(( ${_av:-0} * 1024 - ${_sz:-0} )) -gt 1048576 ] && cp "$CFG" "$BAK" 2>/dev/null; then
         log "backup -> $BAK"
@@ -704,7 +704,7 @@ write_static_env() {
     if [ -f "$STATIC_ENV" ] && [ -f "$BR0STATIC" ]; then sh "$BR0STATIC" clear >> "$LOG" 2>&1; fi
     if [ "$LAN_STATIC" = "1" ] && [ "$MODE" != "router" ] && \
        { [ -n "$STATIC_GW" ] || [ -n "$STATIC_DNS1" ] || [ -n "$STATIC_DNS2" ]; }; then
-        mkdir -p "$(dirname "$STATIC_ENV")" 2>/dev/null
+        mkdir -p "$(busybox dirname "$STATIC_ENV")" 2>/dev/null
         {
             if [ -n "$STATIC_GW" ];   then printf 'GW=%s\n'   "$STATIC_GW"; fi
             if [ -n "$STATIC_DNS1" ]; then printf 'DNS1=%s\n' "$STATIC_DNS1"; fi

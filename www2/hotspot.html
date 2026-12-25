@@ -922,6 +922,8 @@ async function resetFreeWifiClaims(){
 }
 
 function postForm(action,body,cb){
+    // nothing is saved or switched from a page that does not know the present settings
+    if(!_cfg&&/_(set|toggle)$/.test(action)){ cb({ok:false,error:'the settings did not load from the router. Loading them again.'}); loadConfig(); return; }
     fetch('/cgi-bin/hotspot.cgi?action='+action,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
     .then(function(r){return r.json();}).then(cb,function(){cb({ok:false,error:'no answer from the router'});})   // cb always runs: it releases the switch or the screen
     .catch(function(e){console.error(e);});

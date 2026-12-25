@@ -632,10 +632,9 @@ mf_reconcile() {
                 $BB ping -c 1 -W 1 "$_mf_old_ip" >/dev/null 2>&1
 
                 # 4. Extract resolved MAC portably across BusyBox versions
-                _mf_resolved=$(ip -f inet neigh show to "$_mf_old_ip" dev "$_mf_br" 2>/dev/null \
-                    | $BB grep -i REACHABLE | $BB awk 'NR==1{print $5}')
-                [ -z "$_mf_resolved" ] && _mf_resolved=$(ip -f inet neigh show dev "$_mf_br" 2>/dev/null \
-                    | $BB grep -i "^${_mf_old_ip} " | $BB grep -i REACHABLE | $BB awk 'NR==1{print $5}')
+                #    (the word after "lladdr": with "dev" in the question, ip leaves "dev br1" out of the answer, and the address is not the 5th word)
+                _mf_resolved=$(ip -f inet neigh show dev "$_mf_br" 2>/dev/null | $BB awk -v a="$_mf_old_ip" '
+                    $1 == a && / (REACHABLE|DELAY|PROBE)/ { for (i = 2; i < NF; i++) if ($i == "lladdr") { print $(i + 1); exit } }')
 
                 # 5. Case-normalized comparison
                 _mf_pmac_lc=$(printf '%s' "$PREV_MAC" | $BB tr 'A-Z' 'a-z')

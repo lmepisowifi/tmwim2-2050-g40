@@ -91,6 +91,7 @@ iptables -t filter -D INPUT -i "$TARGET_IFACE" -p udp --dport 67 -j DROP 2>/dev/
 printf 'Removed DHCP anti-leak rules for %s\n' "$TARGET_IFACE"
 
 # ── 3b. Remove LAN isolation rules ────────────────────────────────────────
+iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -m state --state NEW -j DROP 2>/dev/null
 iptables -t filter -D FORWARD -i "$TARGET_IFACE" -o br0 -j DROP 2>/dev/null
 iptables -t filter -D INPUT -i "$TARGET_IFACE" -p tcp --dport 8080 -j ACCEPT 2>/dev/null
 _RPW_MARK="/tmp/repurpose_subnet_${TARGET_IFACE}.mark"

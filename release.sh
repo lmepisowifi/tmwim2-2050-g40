@@ -18,6 +18,8 @@
 #        ./release.sh promote stable [1.0.5]        all routers get it (without a version: the newest Dev one)
 #        ./release.sh promote lts [1.0.5]           long-term (without a version: the Stable one)
 #        ./release.sh channels                      what each channel has now
+#   GitHub tests the code first (tests/README.md). When a test fails, there is no release. Only in an emergency, to release without the tests:
+#        ./release.sh --skip-checks "your commit message"
 set -e
 
 # ── Channels ──────────────────────────────────────────────────
@@ -51,6 +53,9 @@ if [ "$1" = promote ]; then
     echo "GitHub is doing it now. Look here in a minute: $(git remote get-url origin | sed 's,^git@github.com:,https://github.com/,;s,\.git$,,;s,//[^/@]*@,//,')/actions"
     exit 0
 fi
+SKIP=0
+if [ "$1" = --skip-checks ]; then SKIP=1; shift; fi
+case "$1" in -*) echo "Unknown option: $1"; exit 1 ;; esac
 MSG="$1"
 FORCE_VER="$2"
 
@@ -92,6 +97,7 @@ echo "┌───────────────────────�
 echo "  lmepisowifi release helper"
 echo "  Message : $MSG"
 echo "  Version : $TAG"
+[ $SKIP = 0 ] || echo "  WITHOUT THE TESTS (--skip-checks)"
 echo "└─────────────────────────────────────────┘"
 echo ""
 
@@ -138,13 +144,16 @@ if git tag | grep -q "^${TAG}$"; then
     git tag -d "$TAG"
 fi
 echo "► Tagging $TAG..."
-git tag "$TAG"
+# The text in the tag tells GitHub to leave the tests out (checks.yml)
+if [ $SKIP = 1 ]; then git tag -a "$TAG" -m "$TAG [skip-checks]"; else git tag "$TAG"; fi
 git push origin "$TAG"
 echo ""
 
 echo "┌─────────────────────────────────────────┐"
 echo "  Done! $TAG pushed to GitHub. It goes to the Dev channel only."
-echo "  Tested and good?  ./release.sh promote stable"
-echo "  GitHub Actions is now building the release."
+if [ $SKIP = 1 ]; then echo "  GitHub Actions is now building the release, without the tests."
+else echo "  GitHub Actions tests it now and then builds the release (about 15 minutes)."
+echo "  A red cross there means: a test failed and there is NO release. See tests/README.md"; fi
+echo "  Tested on a spare and good?  ./release.sh promote stable"
 echo "  Check: https://github.com/lmepisowifi/tmwim2-2050-g40/actions"
 echo "└─────────────────────────────────────────┘"

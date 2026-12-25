@@ -6,3 +6,4 @@ hotspot_data/
 dist/
 build/
 modules/
+__pycache__/

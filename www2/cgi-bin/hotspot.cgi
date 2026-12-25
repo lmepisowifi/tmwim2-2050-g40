@@ -3563,8 +3563,11 @@ if qs_has "action=lan_isolate_set"; then
         if [ -n "$_RWAN_LIST" ]; then
             echo "$_RWAN_LIST" | while IFS= read -r _rwan; do
                 [ -z "$_rwan" ] && continue
+                iptables -t filter -D FORWARD -i "$_rwan" -o br0 -m state --state NEW -j DROP 2>/dev/null
                 iptables -t filter -D FORWARD -i "$_rwan" -o br0 -j DROP 2>/dev/null
-                iptables -t filter -I FORWARD 1 -i "$_rwan" -o br0 -j DROP
+                # the same rule as in repurposeaswan.sh: answers to the home network have to come through
+                iptables -t filter -I FORWARD 1 -i "$_rwan" -o br0 -m state --state NEW -j DROP 2>/dev/null \
+                    || iptables -t filter -I FORWARD 1 -i "$_rwan" -o br0 -j DROP
                 iptables -t filter -D INPUT -i "$_rwan" -p tcp --dport "$_W2P" -j ACCEPT 2>/dev/null
                 iptables -t filter -I INPUT 1 -i "$_rwan" -p tcp --dport "$_W2P" -j ACCEPT
             done
@@ -3583,6 +3586,7 @@ if qs_has "action=lan_isolate_set"; then
         if [ -n "$_RWAN_LIST" ]; then
             echo "$_RWAN_LIST" | while IFS= read -r _rwan; do
                 [ -z "$_rwan" ] && continue
+                iptables -t filter -D FORWARD -i "$_rwan" -o br0 -m state --state NEW -j DROP 2>/dev/null
                 iptables -t filter -D FORWARD -i "$_rwan" -o br0 -j DROP 2>/dev/null
                 iptables -t filter -D INPUT -i "$_rwan" -p tcp --dport "$_W2P" -j ACCEPT 2>/dev/null
             done

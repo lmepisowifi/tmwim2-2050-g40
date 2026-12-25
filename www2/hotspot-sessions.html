@@ -685,9 +685,11 @@ function confirmTimeModal() {
     var total = d * 1440 + h * 60 + mins;
     if (total < 1) { toastr.warning('Enter at least 1 minute.'); return; }
 
+    if (!_tmAction) return;      // the second click of a double click, while the window closes: the time would be given twice
     _tmModal.hide();
 
     var action = _tmAction, mac = _tmMac, btn = _tmBtn;
+    _tmAction = null;
     btn.disabled = true;
     var orig = btn.textContent;
     btn.textContent = '…';

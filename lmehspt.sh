@@ -3358,6 +3358,8 @@ write_coin_config() {
         printf 'NODEMCU_AUTO_IFACE="%s"\n'  "${NODEMCU_AUTO_IFACE:-0}"
         printf 'COIN_TIMEOUT="%s"\n'        "$COIN_TIMEOUT"
         printf 'COIN_RATES="%s"\n'          "$COIN_RATES"
+        # without it, a restart of the hotspot switched the lockout on again
+        printf 'COIN_STRIKE_ENABLED="%s"\n' "${COIN_STRIKE_ENABLED:-1}"
         printf 'COIN_STRIKE_THRESHOLD="%s"\n' "$COIN_STRIKE_THRESHOLD"
         printf 'COIN_COOLDOWN="%s"\n'       "$COIN_COOLDOWN"
         # Without this line, every write_coin_config() call (hotspot

@@ -410,9 +410,10 @@ async function saveDgw() {
 }
 
 function fetchJson(url, opts) {
-    return fetch(url, opts).then(function (r) { return r.text(); }).then(function (t) {
+    var toLogin = false;
+    return fetch(url, opts).then(function (r) { toLogin = r.redirected; return r.text(); }).then(function (t) {
         try { return JSON.parse(t); }
-        catch (e) { window.location.href = '/login.html'; throw e; }      // CGI redirected to login
+        catch (e) { if (toLogin) window.location.href = '/login.html'; throw e; }      // the CGI sent us to the login; any other bad answer is an error
     });
 }
 

@@ -1078,7 +1078,7 @@ run_bot() {
     local ALLOWED_USER_IDS=""
 
     if [ ! -f "$BOT_ENV" ]; then
-        mkdir -p "$(dirname "$BOT_ENV")" 2>/dev/null
+        mkdir -p "$(busybox dirname "$BOT_ENV")" 2>/dev/null
         cat > "$BOT_ENV" 2>/dev/null <<EOF
 # telegram_bot.env — persisted router-bot config.
 # Auto-created on first run. Edit THIS file, not the script — updates to

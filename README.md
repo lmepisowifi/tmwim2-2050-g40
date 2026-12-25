@@ -62,6 +62,7 @@ in `sch/LICENSE` and `iptables/LICENSE`.
 ./release.sh promote stable [1.6.12]  give it to everybody
 ./release.sh promote lts [1.6.12]     give a Stable version to Long-term
 ./release.sh channels                 what each channel has
+./release.sh --skip-checks "text"     only in an emergency: release without the tests
 ```
 
 Promoting builds nothing: the channel gets the files that Dev had, and their checksums are compared first

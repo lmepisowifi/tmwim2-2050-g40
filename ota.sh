@@ -270,7 +270,7 @@ fetch() { # fetch <url> <outfile>
         log "WARNING: no CA bundle installed - HTTPS certificate NOT verified for $_u"
         _wf="$_wf --no-check-certificate"
     fi
-    mkdir -p "$(dirname "$2")" 2>/dev/null
+    mkdir -p "$(busybox dirname "$2")" 2>/dev/null
     : > "$2" 2>/dev/null
     wget $_wf -q -O "$2" "$_u" &
     _fw_pid=$!
@@ -548,7 +548,7 @@ _carry_custom() {
     for rel in $PRESERVE; do
         case "$rel" in www2/*) _cc_s="$1/${rel#www2/}" ;; *) _cc_s="$2/${rel#hotspot/}" ;; esac
         if [ -e "$_cc_s" ]; then
-            mkdir -p "$3/$(dirname "$rel")"
+            mkdir -p "$3/$(busybox dirname "$rel")"
             # Audio needs slot-aware copying: the bundle ships coin_sound.mp3 and
             # insert_bg_music.mp3 as defaults. A plain cp -a merge leaves the
             # bundle's .mp3 alongside a user-uploaded .ogg, and portal_config.sh
@@ -568,7 +568,7 @@ _carry_custom() {
                 done
                 _drop_cleared_audio "$3/hotspot/audio"
             else
-                cp -a "$_cc_s" "$3/$(dirname "$rel")/" 2>/dev/null || return 1
+                cp -a "$_cc_s" "$3/$(busybox dirname "$rel")/" 2>/dev/null || return 1
             fi
         fi
     done
@@ -674,7 +674,7 @@ do_apply() {
     # Some tarballs wrap everything in a single top dir — flatten if so.
     if [ ! -f "$STAGE/lmehspt.sh" ]; then
         _inner=$(find "$STAGE" -maxdepth 2 -name lmehspt.sh 2>/dev/null | head -1)
-        [ -n "$_inner" ] && STAGE=$(dirname "$_inner")
+        [ -n "$_inner" ] && STAGE=$(busybox dirname "$_inner")
     fi
     # sanity-check the payload
     if [ ! -f "$STAGE/lmehspt.sh" ] || [ ! -d "$STAGE/www2" ] || [ ! -d "$STAGE/hotspot" ]; then

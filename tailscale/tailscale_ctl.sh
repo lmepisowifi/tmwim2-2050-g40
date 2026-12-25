@@ -256,7 +256,7 @@ tun_ready() {
             _TUN_WHY="no TUN support in the kernel and $TUN_KO not found"
             return 1
         fi
-        if command -v insmod >/dev/null 2>&1; then _ins="insmod"; else _ins="$BB insmod"; fi
+        if type insmod >/dev/null 2>&1; then _ins="insmod"; else _ins="$BB insmod"; fi
         _err="$($_ins "$TUN_KO" 2>&1)"
         if ! _tun_resident; then
             # keep just the reason ("Invalid module format", ...)

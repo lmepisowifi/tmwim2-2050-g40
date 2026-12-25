@@ -16,6 +16,7 @@ name: release
 # and publishes the GitHub Release. Mirrors release.sh.
 # Modified: module versions in modules.txt only advance when that module's
 # files changed since its last published version (base still tracks the tag).
+# The tests (checks.yml) run first; the release is only made when all pass.
 # two tags pushed quickly: one after the other
 concurrency: release
 on:
@@ -24,7 +25,13 @@ on:
 permissions:
   contents: write   # needed to commit manifest.txt and create the release
 jobs:
+  # The tests in tests/. When one fails, it ends here: no release, no router gets anything.
+  checks:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/checks.yml
   release:
+    needs: checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -329,7 +336,7 @@ jobs:
           for n in 1 2 3 4 5; do
             git push origin HEAD:main && break
             [ "$n" = 5 ] && exit 1
-            git pull --rebase -X theirs origin main || { git rebase --abort || true; exit 1; }
+            git pull --rebase --autostash -X theirs origin main || { git rebase --abort || true; exit 1; }
             sleep 3
           done
 
