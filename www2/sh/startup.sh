@@ -122,6 +122,11 @@ sh /lmepisowifi/www2/sh/repeater_backup.sh boot </dev/null >/dev/null 2>&1 &
 # --- END_TAILSCALE ---
 
 # ---------------------------------------------------------------------------
+# Access Points (module): the TR-069 server for other access points. Ends at once when it is switched off.
+# ---------------------------------------------------------------------------
+[ -f /lmepisowifi/acs/acs_ctl.sh ] && ( sleep 20; sh /lmepisowifi/acs/acs_ctl.sh boot ) </dev/null >/dev/null 2>&1 &
+
+# ---------------------------------------------------------------------------
 # Telegram router-bot auto-start.
 # Managed automatically by telegram.cgi's telegram_bot_toggle action: the
 # start line below is written when the bot switch (TMWI > Telegram >

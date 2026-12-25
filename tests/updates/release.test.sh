@@ -24,6 +24,7 @@ h=$(mod_ver channels/dev/modules.txt hotspot); new lmehspt.sh "# changed"; ck "r
 m=lmepisowifi-hotspot-$V2.tar.gz; ck "its package has the files that module_ctl.sh removes at an uninstall" "$(for x in hotspot lmehspt.sh sch iptables www2/cgi-bin/hotspot.cgi www2/hotspot.html; do list "$V2" $m | grep -qx "$x" || echo "no $x"; done)" ""
 t=$(mod_ver channels/dev/modules.txt tailscale); new www2/index.html "<!-- changed -->"; ck "release $V3, only an admin page changed" "$(rel "$V3")" 0; ck "the modules stay as they are, no router loads them again" "$(mod_ver channels/dev/modules.txt hotspot) $(mod_ver channels/dev/modules.txt tailscale) $(ls "$S/rel/v$V3" | grep -c 'hotspot\|tailscale')" "$V2 $t 0"
 
+a=lmepisowifi-acs-$V1.tar.gz; ck "Access Points has a package of its own, made once, and is in no other one" "$(mod_ver channels/dev/modules.txt acs) $(list "$V1" $a | grep -xE 'acs/acsd|acs/acs_ctl.sh|acs/LICENSE|www2/acs.html|www2/cgi-bin/acs.cgi' | wc -l) $(for x in $f lmepisowifi-default.tar.gz; do list "$V1" $x | grep -cE '^acs/|acs.(html|cgi)|^src/'; done | tr '\n' ' ')" "$V1 5 0 0 "
 sect "to Stable"
 refused "a version to Long-term that Stable never had" lts "$V1"; refused "a version that does not exist" stable 99.9.9; refused "nonsense" stable '1.6;id'; refused "a channel that does not exist" beta "$V1"
 p=$S/rel/v$V2/lmepisowifi-$V2.tar.gz; cp "$p" "$S/keep"; echo x >> "$p"; refused "a file that is not the one that Dev had" stable "$V2"; rm "$p"; refused "a file that is gone" stable "$V2"; cp "$S/keep" "$p"

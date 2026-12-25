@@ -21,6 +21,7 @@
 #                auto-marked "installed" on existing devices via migration).
 #   tailscale  — Tailscale VPN (NOT in the base; never auto-installed — old
 #                devices start out without it and opt in from the Modules page).
+#   acs        — Access Points: a TR-069 server for other access points. Like tailscale, only for those who install it.
 #
 #   module_ctl.sh list                 # JSON: available modules + install state
 #   module_ctl.sh status <id>          # JSON for one module
@@ -51,8 +52,9 @@ ENV_FILE="$ROOT/ota.env"
 DL="/tmp/module_dl"
 LOG="/tmp/module_ctl.log"
 TS_CTL="$ROOT/tailscale/tailscale_ctl.sh"
+ACS_CTL="$ROOT/acs/acs_ctl.sh"
 
-MODULES="hotspot tailscale"
+MODULES="hotspot tailscale acs"
 
 OTA_REPO="lmepisowifi/tmwim2-2050-g40"
 OTA_BRANCH="main"
@@ -90,11 +92,18 @@ www2/tailscale.html
 www2/cgi-bin/tailscale.cgi
 EOF
 }
-module_files() { case "$1" in hotspot) hotspot_files ;; tailscale) tailscale_files ;; esac }
-module_name()  { case "$1" in hotspot) echo "Hotspot / Piso-Wifi" ;; tailscale) echo "Tailscale VPN" ;; *) echo "$1" ;; esac }
+acs_files() {
+    cat <<'EOF'
+acs
+www2/acs.html
+www2/cgi-bin/acs.cgi
+EOF
+}
+module_files() { case "$1" in hotspot) hotspot_files ;; tailscale) tailscale_files ;; acs) acs_files ;; esac }
+module_name()  { case "$1" in hotspot) echo "Hotspot / Piso-Wifi" ;; tailscale) echo "Tailscale VPN" ;; acs) echo "Access Points (TR-069)" ;; *) echo "$1" ;; esac }
 
 # A file that must exist in a valid payload / on a present install.
-module_sentinel() { case "$1" in hotspot) echo "lmehspt.sh" ;; tailscale) echo "tailscale/tailscaled-small" ;; esac }
+module_sentinel() { case "$1" in hotspot) echo "lmehspt.sh" ;; tailscale) echo "tailscale/tailscaled-small" ;; acs) echo "acs/acsd" ;; esac }
 files_present()   { [ -e "$ROOT/$(module_sentinel "$1")" ] || { [ "$1" = hotspot ] && [ -d "$ROOT/hotspot" ]; }; }
 
 # Should a device with NO saved state be auto-marked installed on first boot?
@@ -434,12 +443,14 @@ mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had 
                    fi ;;
         tailscale) [ -x "$TS_CTL" ] || chmod +x "$TS_CTL" 2>/dev/null
                    [ -x "$TS_CTL" ] && "$TS_CTL" postinstall $2 >/dev/null 2>&1 ;;
+        acs)       [ -f "$ACS_CTL" ] && sh "$ACS_CTL" postinstall >/dev/null 2>&1 </dev/null ;;
     esac
 }
 mod_prestop() {   # stop services + rescue data BEFORE files are removed
     case "$1" in
         hotspot)   hotspot_stop; preserve_assets hotspot ;;
         tailscale) [ -x "$TS_CTL" ] && "$TS_CTL" preuninstall >/dev/null 2>&1 ;;
+        acs)       [ -f "$ACS_CTL" ] && sh "$ACS_CTL" preuninstall >/dev/null 2>&1 </dev/null ;;
     esac
 }
 mod_preremove() { # real removal only, files still present: do_uninstall and reconcile's cleanup branch. Never install or update (they only call mod_prestop).

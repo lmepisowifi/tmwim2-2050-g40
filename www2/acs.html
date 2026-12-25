@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Access Points</title>
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/toastr.min.css?v=1.0.0" rel="stylesheet">
+    <style>
+        .hint { font-size:12px; color:var(--text-secondary); line-height:1.5; }
+        .wlan-toggle { width:50px; height:28px; border-radius:14px; background:var(--lme-toggle-off, #555); position:relative; cursor:pointer; transition:background .25s; flex-shrink:0; user-select:none; border:0; padding:0; }
+        .wlan-toggle.on { background:var(--lme-toggle-on, #ffffff); }
+        .wlan-toggle:disabled { opacity:.35; cursor:default; }
+        .wlan-toggle-knob { position:absolute; width:20px; height:20px; border-radius:50%; background:var(--lme-toggle-knob, #fff); top:4px; left:4px; transition:left .25s, background .25s; box-shadow:0 1px 4px rgba(0,0,0,.5); }
+        .wlan-toggle.on .wlan-toggle-knob { left:26px; background:var(--lme-toggle-knob-on, #555); }
+        .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid currentColor; white-space:nowrap; }
+        .pill.ok   { background:rgba(76,175,80,.2); color:var(--lme-ok, #81c784); }
+        .pill.bad  { background:rgba(244,67,54,.2); color:var(--lme-danger, #e57373); }
+        .pill.idle { background:var(--lme-tint-2, rgba(255,255,255,.08)); color:var(--text-secondary); }
+        .row-line { display:flex; align-items:center; gap:12px; padding:12px 14px; border-bottom:1px solid var(--border-color); width:100%; background:transparent; border-left:0; border-right:0; border-top:0; color:var(--text-primary); text-align:left; }
+        .row-line:last-child { border-bottom:0; }
+        button.row-line:hover { background:var(--bg-surface-hover); }
+        .grow { flex:1 1 auto; min-width:0; overflow-wrap:anywhere; }
+        .empty-state { color:var(--text-secondary); font-size:13px; text-align:center; padding:24px 12px; }
+        .kv { display:grid; grid-template-columns:auto 1fr auto; gap:6px 12px; align-items:center; font-size:14px; }
+        .kv code { overflow-wrap:anywhere; font-size:13px; color:var(--text-soft, #ccc); }
+        .set { display:grid; grid-template-columns:minmax(120px, 34%) 1fr; gap:10px 14px; align-items:center; }
+        .set label { margin:0; font-size:14px; }
+        .set .ro { font-size:14px; overflow-wrap:anywhere; }
+        .tabs { display:flex; gap:4px; overflow-x:auto; padding:10px 14px 0; border-bottom:1px solid var(--border-color); }
+        .tabs button { flex:none; background:transparent; border:0; border-bottom:2px solid transparent; color:var(--text-secondary); padding:8px 10px; font-size:14px; }
+        .tabs button.on { color:var(--text-primary); border-bottom-color:var(--accent-color, #fff); font-weight:700; }
+        details summary { cursor:pointer; font-size:13px; color:var(--text-secondary); padding:8px 0; }
+        ol.steps { padding-left:20px; margin:0 0 10px; font-size:14px; line-height:1.6; }
+        .part { border:1px solid var(--border-color); border-radius:8px; padding:12px 14px; margin-bottom:14px; }
+        .part-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; font-weight:700; }
+        @media (max-width:480px) { .set { grid-template-columns:1fr; gap:4px; } .set > :nth-child(2n) { margin-bottom:8px; } }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <div id="overlay-blur"></div>
+    <div id="overlay-msg"><div id="overlay-spinner"></div><span id="overlay-text"></span></div>
+</div>
+
+<script src="/js/nav.js?v=1.0.0"></script>
+<script>/* This page ships in a module, so it can be newer than the firmware's nav.js. If nav.js has no themed
+   dialogs yet, use the browser's own. Keep this AFTER the nav.js tag (nav.js skips its own if one exists). */
+if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(window.confirm(m));};window.lmeAlert=function(m){window.alert(m);return Promise.resolve();};}</script>
+
+<div class="container mt-4" style="max-width:760px;">
+
+  <div id="v-list">
+    <div class="card mb-3">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <span>Access Points</span>
+            <button type="button" class="wlan-toggle" id="sw" role="switch" aria-checked="false" aria-label="Access point management" disabled><span class="wlan-toggle-knob"></span></button>
+        </div>
+        <div class="card-body">
+            <div class="mb-2"><span class="pill idle" id="run">Loading…</span> <span class="hint" id="mem"></span></div>
+            <p class="hint mb-0">Set the WiFi, LAN ports and WAN profiles of other access points from here. It works with every access point that has TR-069 in its own settings (also called CWMP or ACS).</p>
+        </div>
+    </div>
+
+    <div class="card mb-3" id="c-devs" hidden>
+        <div class="card-header d-flex align-items-center justify-content-between"><span>Connected</span><button type="button" class="btn btn-sm btn-outline-secondary" id="b-refresh">Refresh</button></div>
+        <div class="card-body p-0" id="devs"></div>
+    </div>
+
+    <div class="card mb-3" id="c-how" hidden>
+        <div class="card-header">Connect an access point</div>
+        <div class="card-body">
+            <ol class="steps">
+                <li>Is it on the hotspot network? Then add its MAC address below first. On the home network this is not needed.</li>
+                <li>Open the access point's own admin page and look for <b>TR-069</b>, <b>CWMP</b> or <b>ACS</b>.</li>
+                <li>Switch it on and type in what is written here. If it asks for a "connection request" login, leave that as it is.</li>
+                <li>Save. After a minute it appears under Connected.</li>
+            </ol>
+            <div class="kv" id="login"></div>
+        </div>
+    </div>
+
+    <div class="card mb-3" id="c-allow" hidden>
+        <div class="card-header">Allowed on the hotspot network</div>
+        <div class="card-body">
+            <p class="hint">Customers cannot reach this service. Only the access points in this list can.</p>
+            <div id="allow"></div>
+            <div class="row g-2 mt-1">
+                <div class="col-sm-5"><input class="form-control" id="a-mac" placeholder="AA:BB:CC:DD:EE:FF" aria-label="MAC address" maxlength="17" autocomplete="off" spellcheck="false"></div>
+                <div class="col-sm-5"><input class="form-control" id="a-name" placeholder="Name, for example Terrace" aria-label="Name" maxlength="40" autocomplete="off"></div>
+                <div class="col-sm-2"><button type="button" class="btn btn-primary w-100" id="a-add">Add</button></div>
+            </div>
+        </div>
+    </div>
+  </div>
+
+  <div id="v-dev" hidden>
+    <button type="button" class="btn btn-sm btn-outline-secondary mb-3" id="b-back">&larr; All access points</button>
+    <div class="card mb-3">
+        <div class="card-header d-flex align-items-center justify-content-between gap-2" style="height:auto;"><span id="d-title" class="grow"></span><span class="pill idle" id="d-pill"></span></div>
+        <div class="tabs" id="tabs" role="tablist"></div>
+        <div class="card-body" id="tab"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script src="/js/jquery-3.7.1.min.js?v=1.0.0"></script>
+<script src="/js/toastr.min.js?v=1.0.0"></script>
+<script>
+toastr.options = { positionClass:'toast-bottom-right', timeOut:4500, progressBar:true, closeButton:true, escapeHtml:true };
+var $id = function(i){ return document.getElementById(i); };
+function wait(m){ if (m) { $id('overlay-text').textContent = m; $id('overlay').classList.add('visible'); } else $id('overlay').classList.remove('visible'); }
+// el('div', {class:'x', onclick:f}, 'text', child ...): everything an access point tells is put in as text, never as HTML
+function el(tag, at) {
+    var e = document.createElement(tag), i;
+    for (var k in at || {}) if (at[k] === true) e.setAttribute(k, ''); else if (typeof at[k] === 'function') e[k] = at[k]; else if (at[k] !== false && at[k] != null) e.setAttribute(k, at[k]);
+    for (i = 2; i < arguments.length; i++) if (arguments[i] != null) e.append(arguments[i]);
+    return e;
+}
+function fill(e) { e.textContent = ''; for (var i = 1; i < arguments.length; i++) if (arguments[i] != null) e.append(arguments[i]); return e; }
+
+/* ── talking to the router ── */
+var ERR = { mac:'This is not a MAC address. It looks like AA:BB:CC:DD:EE:FF.', full:'The list is full.', memory:'The router has too little free memory for this. Nothing was started.', start:'The service did not start. See System Log.',
+            not_running:'The service is not running.', no_answer:'No answer from the router.' };
+function call(url, opt) {
+    return fetch('/cgi-bin/acs.cgi?' + url, opt).then(function(r) {
+        if (r.redirected) { location.href = '/login.html'; throw new Error('login'); }
+        return r.json();
+    }).catch(function(e) { if (e.message === 'login') throw e; return { ok:false, error:'no_answer' }; });
+}
+function change(action, f) {
+    return call('action=' + action, { method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
+        body:Object.keys(f).map(function(k){ return k + '=' + encodeURIComponent(f[k]); }).join('&') });
+}
+function api(m, p, body, q) {
+    return call('action=api&m=' + m + '&p=' + p + (q ? '&q=' + encodeURIComponent(q).replace(/[!'()*]/g, function(c){ return '%' + c.charCodeAt(0).toString(16); }) : ''),
+        m === 'GET' ? { cache:'no-store' } : { method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body || {}) });
+}
+function why(d) { return ERR[d.error] || d.error || 'unknown error'; }
+
+/* ── the first view ── */
+var st = null, busy = false;
+function load() {
+    return call('action=status', { cache:'no-store' }).then(function(d) {
+        if (!d.ok) { st = null; $id('run').textContent = why(d); $id('run').className = 'pill bad'; $id('sw').disabled = true; return; }
+        st = d;
+        var on = d.enabled; $id('sw').disabled = busy; $id('sw').classList.toggle('on', on); $id('sw').setAttribute('aria-checked', on);
+        $id('run').textContent = d.running ? 'Running' : on ? 'Not running' : 'Off'; $id('run').className = 'pill ' + (d.running ? 'ok' : on ? 'bad' : 'idle');
+        $id('mem').textContent = d.running ? 'uses ' + Math.round(d.mem_kb / 1024) + ' MB of memory' : on && d.error ? (ERR[d.error] || d.error) : '';
+        ['c-devs', 'c-how', 'c-allow'].forEach(function(i){ $id(i).hidden = !d.running; });
+        drawAllow();
+        if (d.running) return Promise.all([api('GET', 'config').then(drawLogin), loadDevs()]);
+    });
+}
+$id('sw').onclick = async function() {
+    if (!st || busy) return;
+    var on = !st.enabled;
+    if (!on && !(await lmeConfirm('Switch it off? The access points keep working with the settings that they have now.', { title:'Access Points', okText:'Switch off' }))) return;
+    busy = true; $id('sw').disabled = true; wait(on ? 'Starting…' : 'Stopping…');
+    var d = await change('set_enabled', { enabled:on ? 1 : 0 });
+    busy = false; wait(); if (!d.ok) toastr.error(why(d)); load();
+};
+function copyBtn(v) {
+    return el('button', { type:'button', class:'btn btn-sm btn-outline-secondary', onclick:function() {
+        var t = el('textarea', { style:'position:fixed;opacity:0' }); t.value = v; document.body.append(t); t.select();
+        try { document.execCommand('copy'); toastr.success('Copied'); } catch (e) { toastr.warning('Copy it by hand, please'); } t.remove(); } }, 'Copy');
+}
+function drawLogin(c) {
+    var b = $id('login'); b.textContent = '';
+    if (!c || c.error) { b.append(el('span', { class:'hint' }, why(c || {}))); return; }
+    [['ACS URL, home network', st.lan_ip && 'http://' + st.lan_ip + ':' + st.port + '/acs'], ['ACS URL, hotspot network', st.hotspot_ip && 'http://' + st.hotspot_ip + ':' + st.port + '/acs'], ['Username', c.cpeUser], ['Password', c.cpePass]]
+        .forEach(function(x) { if (x[1]) b.append(el('span', null, x[0]), el('code', null, x[1]), copyBtn(x[1])); });
+}
+function drawAllow() {
+    var b = $id('allow'); b.textContent = '';
+    if (!st.allow.length) b.append(el('div', { class:'hint mb-2' }, 'The list is empty.'));
+    st.allow.forEach(function(a) {
+        b.append(el('div', { class:'d-flex align-items-center gap-2 mb-2' }, el('span', { class:'grow' }, a.name ? a.name + ' ' : '', el('code', null, a.mac.toUpperCase())),
+            el('button', { type:'button', class:'btn btn-sm btn-outline-danger', onclick:async function() {
+                if (!(await lmeConfirm('Remove ' + (a.name || a.mac) + ' from the list? It can no longer be managed over the hotspot network.', { title:'Remove', okText:'Remove', danger:true }))) return;
+                var d = await change('allow_del', { mac:a.mac }); if (!d.ok) toastr.error(why(d)); load(); } }, 'Remove')));
+    });
+}
+$id('a-add').onclick = async function() {
+    var m = $id('a-mac').value.trim().replace(/-/g, ':'); if (/^[0-9a-f]{12}$/i.test(m)) m = m.match(/../g).join(':');
+    if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(m)) { toastr.error(ERR.mac); return; }
+    this.disabled = true; var d = await change('allow_add', { mac:m, name:$id('a-name').value.trim() }); this.disabled = false;
+    if (!d.ok) { toastr.error(why(d)); return; }
+    $id('a-mac').value = $id('a-name').value = ''; toastr.success('Added'); load();
+};
+function ago(s) { return s < 0 ? 'has not reported since the last start' : s < 90 ? 'reported just now' : s < 5400 ? 'reported ' + Math.round(s / 60) + ' min ago' : s < 129600 ? 'reported ' + Math.round(s / 3600) + ' h ago' : 'reported ' + Math.round(s / 86400) + ' days ago'; }
+function pill(d) { return d.ago >= 0 && d.ago < 700 ? ['ok', 'Online'] : ['idle', 'Quiet']; }
+function nameOf(d) {
+    var m = (d.mac || '').toLowerCase(), a = m && st && st.allow.filter(function(x){ return x.mac === m && x.name; })[0];
+    return a ? a.name : (d.manufacturer + ' ' + d.productClass).trim() || d.id;
+}
+function loadDevs() {
+    return api('GET', 'devices').then(function(L) {
+        var b = $id('devs'); b.textContent = '';
+        if (!Array.isArray(L)) { b.append(el('div', { class:'empty-state' }, why(L))); return; }
+        if (!L.length) b.append(el('div', { class:'empty-state' }, 'None yet. The steps are below.'));
+        L.forEach(function(d) {
+            var p = pill(d);
+            b.append(el('button', { type:'button', class:'row-line', onclick:function(){ openDev(d.id); } },
+                el('span', { class:'grow' }, el('b', null, nameOf(d)), el('br'), el('span', { class:'hint' }, [d.ip, 'serial ' + d.serial, ago(d.ago)].filter(Boolean).join(' · ') + (d.pending + d.running ? ' · busy' : ''))),
+                el('span', { class:'pill ' + p[0] }, p[1])));
+        });
+    });
+}
+$id('b-refresh').onclick = load;
+
+/* ── one access point ── */
+var cur = null, tab = 'wifi', seq = 0;
+var TABS = [['wifi', 'WiFi'], ['ethernet', 'LAN Ports'], ['wan', 'WAN Profiles'], ['device', 'Device'], ['params', 'All Settings'], ['tasks', 'History']];
+var dev = function(p) { return 'devices/' + cur.id + (p ? '/' + p : ''); };
+async function openDev(id) {
+    cur = { id:id }; $id('v-list').hidden = true; $id('v-dev').hidden = false; tab = 'wifi'; $id('d-title').textContent = ''; $id('tab').textContent = 'Loading…';
+    if (await head()) show(tab);
+}
+function back() { cur = null; seq++; $id('v-dev').hidden = true; $id('v-list').hidden = false; load(); }
+$id('b-back').onclick = back;
+async function head() {
+    var d = await api('GET', dev()); if (!cur) return false;
+    if (d.error) { toastr.error(why(d)); back(); return false; }
+    cur = d; var p = pill(d); $id('d-title').textContent = nameOf(d); $id('d-pill').textContent = p[1]; $id('d-pill').className = 'pill ' + p[0]; $id('d-pill').title = ago(d.ago);
+    fill($id('tabs')); TABS.forEach(function(t) { $id('tabs').append(el('button', { type:'button', role:'tab', class:t[0] === tab ? 'on' : '', 'aria-selected':String(t[0] === tab), 'data-tab':t[0], onclick:function(){ show(t[0]); } }, t[1])); });
+    return true;
+}
+async function show(t) {
+    tab = t; var n = ++seq, b = $id('tab');
+    [].forEach.call($id('tabs').children, function(x) { var on = x.getAttribute('data-tab') === t; x.className = on ? 'on' : ''; x.setAttribute('aria-selected', String(on)); });
+    fill(b, el('div', { class:'empty-state' }, 'Loading…'));
+    if ((t === 'wifi' || t === 'ethernet' || t === 'wan') && !cur.discovered) {
+        fill(b, el('div', { class:'empty-state' }, cur.pending + cur.running ? 'Its settings are being read. This takes up to a few minutes the first time.' : 'Its settings are read when it reports the next time.'));
+        setTimeout(async function() { if (n === seq && cur && await head() && n === seq) show(t); }, 4000); return;
+    }
+    if (t === 'device') return showDevice(b);
+    if (t === 'params') return showParams(b, n, '');
+    var d = await api('GET', dev(t === 'tasks' ? 'tasks' : 'view/' + t)); if (n !== seq) return;
+    if (d.error) { fill(b, el('div', { class:'empty-state' }, why(d))); return; }
+    if (t === 'tasks') return showTasks(b, d);
+    b.textContent = '';
+    if (!d.instances.length) b.append(el('div', { class:'empty-state' }, { wifi:'This device tells nothing about WiFi over TR-069.', ethernet:'This device tells nothing about its LAN ports over TR-069.', wan:'No WAN profile. An access point that only extends the network has none.' }[t]));
+    d.instances.forEach(function(x, i) { b.append(part(t, x, i)); });
+    if (t === 'wan') b.append(newWan());
+}
+
+/* a change goes into the list of the access point, which is called and fetches it. Then we wait for its answer */
+async function send(path, body, okText, m) {
+    var d = await api(m || 'POST', dev(path), body);
+    if (d.error) { wait(); toastr.error(why(d)); return false; }
+    var called = d.connect === 'sent', t0 = Date.now(), id = d.task && d.task.id, max = called ? 45000 : 6000;
+    while (id && cur && Date.now() - t0 < max) {
+        await new Promise(function(r){ setTimeout(r, 1200); });
+        var L = cur && await api('GET', dev('tasks')), k = Array.isArray(L) && L.filter(function(x){ return x.id === id; })[0];
+        if (k && k.state === 'done') { wait(); toastr.success(okText); return true; }
+        if (k && k.state === 'failed') { wait(); toastr.error('The access point refused it: ' + fault(k.error)); return false; }
+        if (k && k.state === 'cancelled') { wait(); return false; }
+    }
+    wait(); toastr.info('It is saved here and goes to the access point when it reports the next time.'); return null;
+}
+var FAULTS = { 9001:'it does not allow this', 9003:'a value is not allowed', 9004:'it has no room for more', 9005:'it does not know this setting', 9006:'wrong kind of value', 9007:'a value is not allowed', 9008:'this can only be read' };
+function fault(e) { var m = /\b(900\d)\b/.exec(e || ''); return (m && FAULTS[m[1]] ? FAULTS[m[1]] + '. ' : '') + (e || 'no reason given'); }
+
+var LABEL = { enabled:'On', enabled2:'WiFi service', radio:'Radio', ssid:'Name', password:'Password', visible:'Name visible', channel:'Channel', auto:'Automatic channel', width:'Channel width', power:'Power (%)', band:'Band', clients:'Devices connected', status:'Status',
+    speed:'Speed', duplex:'Duplex', port:'Port', rate:'Speed now (Mbps)', name:'Name', username:'PPPoE username', service:'Service name', mru:'MRU', mtu:'MTU', ip:'IP address', mask:'Subnet mask', gateway:'Gateway', dns:'DNS servers', nat:'NAT', vlan:'VLAN ID', error:'Last error',
+    isolation:'Isolate its devices', country:'Country', standard:'Standard', channels:'Possible channels', mac:'MAC address', wanport:'WAN port' };
+var MAIN = { wifi:'status enabled ssid password auto channel visible clients', ethernet:'status enabled speed duplex', wan:'status enabled name username password ip mask gateway dns nat vlan' };
+var SEC = { open:'Open, no password', wpa:'WPA', wpa2:'WPA2', 'wpa-wpa2':'WPA and WPA2', wpa3:'WPA3', 'wpa2-wpa3':'WPA2 and WPA3' }, KIND = { dhcp:'DHCP', 'static':'Static IP', pppoe:'PPPoE', bridge:'Bridge' };
+function toggle(on, dis, label) {
+    var b = el('button', { type:'button', class:'wlan-toggle' + (on ? ' on' : ''), role:'switch', 'aria-checked':String(on), 'aria-label':label, disabled:!!dis }, el('span', { class:'wlan-toggle-knob' }));
+    b.onclick = function() { b.classList.toggle('on'); b.setAttribute('aria-checked', String(b.classList.contains('on'))); }; return b;
+}
+var isOn = function(v) { return v === '1' || String(v).toLowerCase() === 'true'; };
+// a line of the form: [label, control, function that gives the value]. "Changed" is what is not the value from before
+function line(f) {
+    var lbl = LABEL[f.role] || f.label || f.key, c, get;
+    if (!f.writable) {
+        var v = f.value; if (f.type === 'bool') v = isOn(v) ? 'Yes' : 'No'; if (f.secret) v = v ? '••••••••' : '';
+        return { f:f, row:[el('span', { class:'hint' }, lbl), el('span', { class:'ro' }, v || '–')] };
+    }
+    if (f.type === 'bool') { c = toggle(isOn(f.value), false, lbl); get = function(){ return c.classList.contains('on') ? '1' : '0'; }; f.value = isOn(f.value) ? '1' : '0'; }
+    else if (f.enum && f.enum.length) {
+        c = el('select', { class:'form-select', 'aria-label':lbl });
+        (f.enum.indexOf(f.value) < 0 ? [f.value].concat(f.enum) : f.enum).forEach(function(x) { c.append(el('option', { value:x }, x === '-1' || x === 'Auto' ? 'Automatic' : x === '' ? '–' : f.role === 'speed' ? x + ' Mbps' : x)); });
+        c.value = f.value; get = function(){ return c.value; };
+    } else {
+        c = el('input', { class:'form-control', 'aria-label':lbl, autocomplete:'off', spellcheck:'false', maxlength:256, type:f.secret ? 'password' : 'text', inputmode:f.type === 'uint' || f.type === 'int' ? 'numeric' : null, placeholder:f.secret && !f.value ? 'the device does not tell it' : '' });
+        c.value = f.value; get = function(){ return c.value; };
+        if (f.secret) { c.setAttribute('autocomplete', 'new-password'); c.onfocus = function(){ c.type = 'text'; }; c.onblur = function(){ c.type = 'password'; }; }
+    }
+    c.setAttribute('data-role', f.role || f.key);
+    return { f:f, c:c, get:get, row:[el('span', null, lbl), c] };
+}
+function part(t, x, i) {
+    var by = {}, lines = [], main = el('div', { class:'set' }), more = el('div', { class:'set' }), order = MAIN[t].split(' '), sec = null;
+    x.fields.forEach(function(f) { if (f.role) by[f.role] = f; });
+    // no form lets the name of a bridge or an address from the provider look like something to type in
+    order.forEach(function(r) {
+        var f = by[r]; if (!f) return;
+        if (t === 'wifi' && r === 'password' && x.security) {
+            sec = el('select', { class:'form-select', 'aria-label':'Security', 'data-role':'security' }); var ms = x.security.modes || [];
+            if (x.security.mode === 'other') sec.append(el('option', { value:'other' }, x.security.raw || 'Other'));
+            ms.concat(ms.indexOf(x.security.mode) < 0 && x.security.mode !== 'other' ? [x.security.mode] : []).forEach(function(m) { sec.append(el('option', { value:m }, SEC[m] || m)); });
+            sec.value = x.security.mode; main.append(el('span', null, 'Security'), sec);
+        }
+        var l = line(f); lines.push(l); main.append.apply(main, l.row);
+    });
+    x.fields.concat(x.extra || []).forEach(function(f) { if (f.role && order.indexOf(f.role) >= 0) return; var l = line(f); lines.push(l); more.append.apply(more, l.row); });
+    var g = function(r) { var l = lines.filter(function(y){ return y.f.role === r; })[0]; return l && l.c ? l : null; }, pw = g('password'), au = g('auto'), ch = g('channel');
+    if (sec && pw) { var s1 = function(){ pw.c.disabled = sec.value === 'open'; }; sec.onchange = s1; s1(); }
+    if (au && ch) { var s2 = function(){ ch.c.disabled = au.get() === '1'; }; au.c.addEventListener('click', s2); s2(); }
+    var title = t === 'wifi' ? (by.band ? by.band.value.replace('GHz', ' GHz') : +(by.channel || {}).value > 14 ? '5 GHz' : by.channel && +by.channel.value ? '2.4 GHz' : 'WiFi ' + (i + 1)) : t === 'ethernet' ? ((by.wanport && isOn(by.wanport.value)) ? 'WAN port' : 'Port ' + (i + 1)) : (by.name && by.name.value) || 'Profile ' + (i + 1);
+    var save = el('button', { type:'button', class:'btn btn-primary', onclick:function(){ store(t, x, lines, sec, pw); } }, 'Save');
+    return el('div', { class:'part', 'data-path':x.path }, el('div', { class:'part-head' }, el('span', { class:'grow' }, title), t === 'wan' ? el('span', { class:'pill idle' }, KIND[x.kind] || x.kind) : null), main,
+        more.childNodes.length ? el('details', null, el('summary', null, 'More settings'), more) : null,
+        el('div', { class:'d-flex gap-2 mt-3' }, save, t === 'wan' && x.deletable ? el('button', { type:'button', class:'btn btn-outline-danger', onclick:function(){ delWan(x, title); } }, 'Delete') : null));
+}
+async function store(t, x, lines, sec, pw) {
+    var p = {}, n = 0, off = false;
+    for (var l of lines) if (l.get && !(l.c.disabled)) {
+        var v = l.get(), f = l.f; if (v === f.value || (l === pw && sec && sec.value !== 'other')) continue;
+        if (f.role === 'ssid' && (!v || new TextEncoder().encode(v).length > 32)) { toastr.error('The WiFi name must have 1 to 32 characters.'); return; }
+        if ((f.type === 'uint' || f.type === 'int') && !/^-?\d+$/.test(v)) { toastr.error((LABEL[f.role] || f.label) + ' must be a number.'); return; }
+        if (f.role === 'vlan' && +v > 4094) { toastr.error('The VLAN ID must be 1 to 4094, or 0 for none.'); return; }
+        if (/^(ip|gateway|mask)$/.test(f.role) && !/^(\d{1,3}\.){3}\d{1,3}$/.test(v)) { toastr.error(LABEL[f.role] + ' must look like 192.168.1.2.'); return; }
+        p[f.name] = v; n++; if (f.role === 'enabled' && v === '0') off = true;
+    }
+    var s = sec && sec.value !== 'other' && (sec.value !== x.security.mode || (sec.value !== 'open' && pw && pw.get() !== pw.f.value)) ? { path:x.security.path, mode:sec.value, password:sec.value === 'open' || !pw ? '' : pw.get() } : null;
+    if (s && s.mode !== 'open' && !/^[ -~]{8,63}$/.test(s.password)) { toastr.error(s.password ? 'The password must have 8 to 63 letters, digits or signs.' : 'Type the password too: the access point does not tell the old one.'); return; }
+    if (!n && !s) { toastr.info('Nothing was changed.'); return; }
+    if (s && s.mode === 'open' && !(await lmeConfirm('Without a password anybody can use this WiFi. Right for a hotspot, not for your own WiFi.', { title:'Open WiFi', okText:'Make it open' }))) return;
+    if (t !== 'wifi' && !(await lmeConfirm((off ? 'You are switching it off. ' : '') + 'If the access point is connected to this router ' + (t === 'wan' ? 'through this profile' : 'at this port') + ', a wrong setting can cut it off. Then only its own page or a reset helps.', { title:'Save', okText:'Save', danger:off }))) return;
+    wait('Sending it to the access point…');
+    var r = true;
+    if (n) r = await send('set', { params:p, connect:true }, s ? 'Saved, now the password' : 'Saved on the access point');
+    if (s && r !== false && cur) { wait('Sending it to the access point…'); r = await send('wifi/security', Object.assign({ connect:true }, s), 'Saved on the access point'); }
+    if (cur && r) { await head(); show(t); }
+}
+async function delWan(x, title) {
+    if (!(await lmeConfirm('Delete the WAN profile "' + title + '"? If the access point is connected to this router through it, it is cut off, and only its own page or a reset helps.', { title:'Delete WAN profile', okText:'Delete', danger:true }))) return;
+    wait('Sending it to the access point…'); var r = await send('wan/delete', { path:x.path, connect:true }, 'Deleted'); if (cur && r) show('wan');
+}
+function newWan() {
+    var F = {}, box = el('div', { class:'set' }), mk = function(k, lbl, c, kinds) { F[k] = c; c.setAttribute('data-role', 'new-' + k); c.setAttribute('aria-label', lbl); box.append(el('span', { 'data-k':kinds || '' }, lbl), c); c.setAttribute('data-k', kinds || ''); },
+        inp = function(ph, num) { return el('input', { class:'form-control', placeholder:ph || '', maxlength:128, autocomplete:'off', spellcheck:'false', inputmode:num ? 'numeric' : null }); };
+    var ty = el('select', { class:'form-select' }); ['dhcp', 'pppoe', 'static'].forEach(function(k) { ty.append(el('option', { value:k }, KIND[k])); });
+    mk('type', 'Type', ty); mk('name', 'Name', inp('internet')); mk('username', 'PPPoE username', inp(), 'pppoe'); mk('password', 'PPPoE password', inp(), 'pppoe');
+    mk('ip', 'IP address', inp('192.168.1.2'), 'static'); mk('mask', 'Subnet mask', inp('255.255.255.0'), 'static'); mk('gateway', 'Gateway', inp('192.168.1.1'), 'static');
+    mk('dns', 'DNS servers', inp('empty: automatic')); mk('vlan', 'VLAN ID', inp('empty: none', true)); mk('mtu', 'MTU', inp('empty: automatic', true)); mk('nat', 'NAT', toggle(true, false, 'NAT'));
+    var upd = function() { [].forEach.call(box.children, function(c) { var k = c.getAttribute('data-k'); c.hidden = !!k && k !== ty.value; }); }; ty.onchange = upd; upd();
+    return el('details', { class:'part' }, el('summary', null, 'New WAN profile'), box, el('div', { class:'mt-3' }, el('button', { type:'button', class:'btn btn-primary', 'data-role':'new-save', onclick:async function() {
+        var g = function(k){ return F[k].value.trim(); }, r = { type:ty.value, name:g('name'), nat:F.nat.classList.contains('on'), connect:true }, ip = /^(\d{1,3}\.){3}\d{1,3}$/;
+        if (!/^[A-Za-z0-9_.\- ]{1,64}$/.test(r.name)) { toastr.error('Give it a name of letters, digits, spaces, - _ or .'); return; }
+        if (r.type === 'pppoe') { r.username = g('username'); r.password = F.password.value; if (!r.username || !r.password) { toastr.error('PPPoE needs the username and password from the provider.'); return; } }
+        if (r.type === 'static') { r.ip = g('ip'); r.mask = g('mask'); r.gateway = g('gateway'); if (!ip.test(r.ip) || !ip.test(r.mask) || !ip.test(r.gateway)) { toastr.error('Type the IP address, subnet mask and gateway.'); return; } }
+        if (g('dns')) r.dns = g('dns').replace(/[\s,]+/g, ',');
+        for (var k of ['vlan', 'mtu']) if (g(k)) { if (!/^\d+$/.test(g(k))) { toastr.error((k === 'mtu' ? 'MTU' : 'VLAN ID') + ' must be a number.'); return; } r[k] = +g(k); }
+        wait('Sending it to the access point…'); var ok = await send('wan/create', r, 'The profile was made'); if (cur && ok) show('wan');
+    } }, 'Create')));
+}
+async function showDevice(b) {
+    var n = seq, d = await api('GET', dev('view/info')); if (n !== seq) return; var kv = el('div', { class:'set mb-3' }), add = function(k, v) { if (v) kv.append(el('span', { class:'hint' }, k), el('span', { class:'ro' }, String(v))); };
+    add('Maker', cur.manufacturer); add('Model', cur.productClass); add('Serial number', cur.serial); add('Firmware', cur.softwareVersion); add('Hardware', cur.hardwareVersion); add('IP address', cur.ip); add('Last report', ago(cur.ago));
+    ((d.instances || [])[0] || { fields:[] }).fields.forEach(function(f) { if (f.role === 'uptime' && +f.value) add('Running for', Math.floor(f.value / 86400) + ' d ' + Math.floor(f.value % 86400 / 3600) + ' h'); });
+    add('Standard', cur.root === 'Device.' ? 'TR-181' : 'TR-098'); add('Settings known', cur.paramCount);
+    var act = function(lbl, cls, q, opt, path, body, ok) { return el('button', { type:'button', class:'btn ' + cls, onclick:async function() { if (q && !(await lmeConfirm(q, opt))) return; wait('Sending it to the access point…'); await send(path, Object.assign({ connect:true }, body), ok); if (cur) head(); } }, lbl); };
+    var url = el('input', { class:'form-control', placeholder:'http://…', 'aria-label':'Address of the firmware file', maxlength:400, autocomplete:'off', spellcheck:'false', 'data-role':'fw' });
+    fill(b, kv, el('div', { class:'d-flex flex-wrap gap-2 mb-3' },
+        act('Read settings again', 'btn-outline-secondary', '', null, 'discover', {}, 'The settings were read again'),
+        act('Restart', 'btn-outline-secondary', 'Restart this access point? Its WiFi is gone for one or two minutes.', { title:'Restart', okText:'Restart' }, 'reboot', {}, 'It restarts now'),
+        act('Factory reset', 'btn-outline-danger', 'This erases all settings of the access point, also the one that connects it to this router. You have to set it up on its own page again.', { title:'Factory reset', okText:'Erase everything', danger:true }, 'factory-reset', { confirm:true }, 'It erases its settings now'),
+        el('button', { type:'button', class:'btn btn-outline-danger', onclick:async function() {
+            if (!(await lmeConfirm('Remove it from this list? It keeps its settings, and comes back when it reports again. To stop that, switch TR-069 off on its own page.', { title:'Remove', okText:'Remove', danger:true }))) return;
+            var r = await api('DELETE', dev()); if (r.error) toastr.error(why(r)); else back(); } }, 'Remove from the list')),
+        el('details', null, el('summary', null, 'Firmware update'), el('p', { class:'hint' }, 'The address of a firmware file made for exactly this model. The access point downloads it itself. A wrong file can break it for good.'), url,
+            el('button', { type:'button', class:'btn btn-outline-danger mt-2', onclick:async function() {
+                var u = url.value.trim(); if (!/^(https?|ftp):\/\/\S+$/.test(u)) { toastr.error('The address must begin with http://, https:// or ftp://.'); return; }
+                if (!(await lmeConfirm('Install this file on ' + nameOf(cur) + '? A file for another model can break it for good. Do not switch it off while it works.', { title:'Firmware update', okText:'Install', danger:true }))) return;
+                wait('Sending it to the access point…'); await send('download', { url:u, confirm:true, connect:true }, 'It downloads the firmware now'); } }, 'Install')));
+}
+async function showParams(b, n, q) {
+    var s = el('input', { type:'search', class:'form-control mb-2', placeholder:'Search, for example vlan or ssid', 'aria-label':'Search', maxlength:60, autocomplete:'off' }), list = el('div'), t = null;
+    s.value = q; fill(b, el('p', { class:'hint' }, 'Everything that this device offers over TR-069, with the names of its maker. Tap a line to change it.'), s, list);
+    var draw = async function() {
+        var w = s.value.trim(), d = await api('GET', dev('params'), null, w); if (n !== seq || w !== s.value.trim()) return; list.textContent = '';
+        if (d.error) { list.append(el('div', { class:'empty-state' }, why(d))); return; }
+        var L = d.params.filter(function(p){ return !p.object; });
+        L.slice(0, 200).forEach(function(p) {
+            var ro = p.writable === 2, v = p.secret ? (p.value ? '••••••••' : '') : p.value;
+            list.append(el(ro ? 'div' : 'button', { type:ro ? null : 'button', class:'row-line', onclick:ro ? null : function(){ edit(this, p); } }, el('span', { class:'grow' }, el('span', { class:'hint' }, p.name), el('br'), v || '–')));
+        });
+        if (!L.length) list.append(el('div', { class:'empty-state' }, w ? 'Nothing found.' : 'Its settings were not read yet.'));
+        if (L.length > 200) list.append(el('div', { class:'empty-state' }, 'The first 200 of ' + (d.truncated ? 'more than 2,000' : L.length) + '. Search to see others.'));
+    };
+    var edit = function(row, p) {
+        var l = line({ name:p.name, key:p.name.split('.').pop(), label:p.name, value:p.value, type:/bool/.test(p.type) ? 'bool' : /nsigned/.test(p.type) ? 'uint' : /int/.test(p.type) ? 'int' : 'string', writable:true, secret:p.secret });
+        var box = el('div', { class:'row-line', style:'flex-wrap:wrap' }, el('span', { class:'hint', style:'width:100%;overflow-wrap:anywhere' }, p.name), el('span', { class:'grow' }, l.c), el('button', { type:'button', class:'btn btn-primary', onclick:async function() {
+            if (l.get() === l.f.value) { box.replaceWith(row); return; }
+            if (!(await lmeConfirm('Change ' + p.name + '? Here nothing checks whether the value makes sense for this device.', { title:'Change a setting', okText:'Change' }))) return;
+            var x = {}; x[p.name] = l.get(); wait('Sending it to the access point…'); if (await send('set', { params:x, connect:true }, 'Saved on the access point')) draw(); } }, 'Save'));
+        row.replaceWith(box); l.c.focus();
+    };
+    s.oninput = function(){ clearTimeout(t); t = setTimeout(draw, 400); }; return draw();
+}
+function showTasks(b, L) {
+    b.textContent = ''; if (!L.length) b.append(el('div', { class:'empty-state' }, 'Nothing yet.'));
+    var S = { done:['ok', 'Done'], failed:['bad', 'Failed'], pending:['idle', 'Waiting'], running:['idle', 'Working'], cancelled:['idle', 'Cancelled'] };
+    L.forEach(function(k) {
+        var s = S[k.state] || ['idle', k.state];
+        b.append(el('div', { class:'row-line' }, el('span', { class:'grow' }, k.title, k.error ? el('div', { class:'hint' }, k.state === 'failed' ? fault(k.error) : k.error) : null),
+            k.state === 'pending' ? el('button', { type:'button', class:'btn btn-sm btn-outline-secondary', onclick:async function(){ var r = await api('POST', dev('tasks/' + k.id + '/cancel')); if (r.error) toastr.error(why(r)); show('tasks'); } }, 'Cancel') : null, el('span', { class:'pill ' + s[0] }, s[1])));
+    });
+}
+load();
+</script>
+</body>
+</html>

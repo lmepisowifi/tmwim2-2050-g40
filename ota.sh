@@ -111,7 +111,8 @@ COMPONENTS="hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env startup
 # static-IP Access Point or Extender (sh/br0static.sh re-applies it at boot).
 # Device-owned, never shipped in the repo, so without this line the next OTA
 # would silently drop the route and the device would lose internet access.
-PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/merged_ssid.json www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi"
+# www2/acs.html + www2/cgi-bin/acs.cgi: the same for the module "Access Points".
+PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/merged_ssid.json www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi www2/acs.html www2/cgi-bin/acs.cgi"
 
 # ---- config ----------------------------------------------------------------
 OTA_REPO=""

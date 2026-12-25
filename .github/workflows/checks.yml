@@ -59,6 +59,11 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -qq install -y iptables ebtables iproute2 bridge-utils iputils-arping > /dev/null
           if [ "${{ matrix.group }}" = pages ] || [ "${{ matrix.group }}" = admin ]; then sudo pip3 install -q --break-system-packages playwright==1.63.0; fi
+      - uses: actions/setup-go@v5
+        if: steps.want.outputs.run == 'true' && (matrix.group == 'pages' || matrix.group == 'admin')
+        with:
+          go-version: '1.24'
+          cache: false
       - name: Test
         if: steps.want.outputs.run == 'true'
         run: sudo env PATH="$PATH" LME_BB="$LME_BB" GITHUB_REF_NAME="$GITHUB_REF_NAME" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" bash tests/run.sh ${{ matrix.group }}

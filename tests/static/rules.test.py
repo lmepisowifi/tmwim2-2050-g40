@@ -14,7 +14,7 @@ for i, l in enumerate(rd('www2/sh/user_perms.txt').split('\n'), 1):
     if l[0] == '@': pages.add(x[0][1:]); ck(len(x) == 4 and x[3] in ('r', 'rw') and (os.path.isfile(f'{W}/{x[0][1:]}.html') or x[0] == '@index'), f'user_perms.txt {i}: page "{l}"'); continue
     ck(len(x) in (5, 6) and x[0] in pages and x[1] in 'rw' and x[3] in ('GET', 'POST') and x[2] in cg, f'user_perms.txt {i}: "{l}"')
     if len(x) > 4 and x[2] in cg and x[4] != '-': ck(re.search(r'(?<![a-z_])' + re.escape(x[4]) + r'(?![a-z_0-9])', cg[x[2]]), f'user_perms.txt {i}: {x[2]}.cgi has no action "{x[4]}"')
-never = {'accounts', 'terminal', 'assistant', 'telegram', 'mibconfig', 'modules', 'ota', 'fwupload', 'bootpart', 'tailscale', 'tr069', 'services', 'gpon', 'omci', 'epon', 'wan-profile', 'wan-repurpose', 'dashboard-layout', 'about'}; ck(not pages & never, f'the regular user must never get {pages & never}')
+never = {'accounts', 'terminal', 'assistant', 'telegram', 'mibconfig', 'modules', 'ota', 'fwupload', 'bootpart', 'tailscale', 'acs', 'tr069', 'services', 'gpon', 'omci', 'epon', 'wan-profile', 'wan-repurpose', 'dashboard-layout', 'about'}; ck(not pages & never, f'the regular user must never get {pages & never}')
 # qs_has looks for a part of the query: when "x_del" is asked before "x_delete" ... the first one answers for both. The longer name has to come first.
 for c, s in cg.items():
     if not re.search(r'^\s*qs_has\(\)', s, re.M): continue

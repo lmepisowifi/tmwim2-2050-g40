@@ -9,6 +9,7 @@ texts are in `LICENSES/`.
 |---|---|---|---|
 | BusyBox httpd | `httpd.c` | GPL-2.0-or-later | Glenn Engel, Vladimir Oleynik, BusyBox contributors |
 | Tailscale daemon + CLI | `tailscale/tailscaled-small`, `tailscale/tailscale-small` | BSD-3-Clause | Tailscale Inc & contributors, https://github.com/tailscale/tailscale |
+| Go runtime and standard library, inside the access point server | `acs/acsd` (only in the release, built from `src/acs`) | BSD-3-Clause | The Go Authors, https://go.dev |
 | Fair Queue CoDel scheduler (kernel module) | `sch/sch_fq_codel.ko` | GPL-2.0-or-later | Eric Dumazet; CoDel code by Kathleen Nichols, Van Jacobson, Michael D. Taht (Linux kernel) |
 | CAKE scheduler (kernel module, backport to the vendor's 4.4.140 kernel) | `sch/sch_cake.ko` | BSD-3-Clause OR GPL-2.0-only (used under GPL-2.0) | Jonathan Morton and the CAKE contributors (Linux net/sched/sch_cake.c) |
 | iproute2 `tc` (userspace, with CAKE support) | `sch/tc` | GPL-2.0-only (iproute2 as a whole; per-file headers vary) | Alexey Kuznetsov, Stephen Hemminger and iproute2 contributors, https://git.kernel.org/pub/scm/network/iproute2/iproute2.git |

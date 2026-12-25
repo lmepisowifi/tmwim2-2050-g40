@@ -333,6 +333,7 @@ setInterval(function () {
             { label: 'EPON Settings',    href: '/epon.html'          },
             { label: 'Tailscale',        href: '/tailscale.html', module: 'tailscale' },
             { label: 'TR-069',           href: '/tr069.html'         },
+            { label: 'Access Points',    href: '/acs.html',  module: 'acs' },
             { label: 'MIB Configuration', href: '/mibconfig.html'    },
             { label: 'System Log',       href: '/syslog.html'        },
             { label: 'Reboot',           href: '/reboot.html'        },
@@ -612,12 +613,12 @@ setInterval(function () {
         var hotspotRunning = (hsp.hotspot_running === true);
         // Safe defaults: keep an existing hotspot visible on a transient error;
         // tailscale is opt-in so it stays hidden unless the registry confirms it.
-        var installedMap = { hotspot: true, tailscale: false };
+        var installedMap = { hotspot: true, tailscale: false, acs: false };
         if (mod && mod.ok && mod.modules) {
             installedMap = {};
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
         }
         renderNav(isGpon, isEpon, hotspotRunning, installedMap, !!(ai && ai.enabled === true));
-    }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false }); });
+    }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false, acs: false }); });
 }());
 

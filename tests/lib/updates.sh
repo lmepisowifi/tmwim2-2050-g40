@@ -96,7 +96,7 @@ A
     BASE=$(main_ver manifest.txt); touch "$S/rel/v$BASE/.latest"; n=$(g tag -l 'v[0-9]*' | cut -c2- | vmax); NEXT=${n%.*}.$((${n##*.} + 1))
 }
 # a fresh checkout of main and the step in it, as GitHub does it
-gh_run() { rm -rf "$S/ci"; git clone -q --shared "$S/o.git" "$S/ci"; (cd "$S/ci" && PATH=$S/bin:$PATH GITHUB_REPOSITORY=lmepisowifi/$NAME GH_TOKEN=x RUNNER_TEMP=$S bash "$1" > "$S/log" 2>&1); echo $?; }
+gh_run() { rm -rf "$S/ci"; git clone -q --shared "$S/o.git" "$S/ci"; [ ! -d "$S/ci/src/acs" ] || echo "a program" > "$S/ci/acs/acsd"; (cd "$S/ci" && PATH=$S/bin:$PATH GITHUB_REPOSITORY=lmepisowifi/$NAME GH_TOKEN=x RUNNER_TEMP=$S bash "$1" > "$S/log" 2>&1); echo $?; }
 gh_release() { g fetch -q origin; g tag "v$1" origin/main 2>/dev/null && g push -q origin "refs/tags/v$1"; up_step "$S/w/.github/workflows/release.yml" Pack > "$S/step.sh" || return 1; GITHUB_REF_NAME=v$1 GITHUB_EVENT_NAME=push gh_run "$S/step.sh"; }
 gh_promote() { up_step "$S/w/.github/workflows/promote.yml" Give > "$S/step.sh"; GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=main IN_CHANNEL=$1 IN_VERSION=${2-} IN_FORCE=${3:-false} gh_run "$S/step.sh"; }
 gh_serve() { rm -rf "$SRV/main" "$SRV/rel"; mkdir -p "$SRV/main"; git -C "$S/o.git" archive main | tar -xf - -C "$SRV/main"; cp -r "$S/rel" "$SRV/rel"; }

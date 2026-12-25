@@ -18,7 +18,7 @@ GitHub runs these before each release. When one fails, there is no release, and 
 
 ## On your own computer
 
-Linux with root, git, gcc, make, python3 and node. For `pages/` and `admin/` also Chrome and `pip install playwright`.
+Linux with root, git, gcc, make, python3 and node. For `pages/` and `admin/` also Go 1.24, Chrome and `pip install playwright`.
 
     sudo tests/run.sh                                  # everything
     sudo tests/run.sh hotspot                          # one group

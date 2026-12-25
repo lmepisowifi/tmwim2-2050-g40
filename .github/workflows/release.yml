@@ -58,6 +58,17 @@ jobs:
             --output-dir build coin_nodemcu
           cp build/coin_nodemcu.ino.bin hotspot/firmware/coin_nodemcu.bin
           
+      # The server of the module "Access Points" is built from src/acs here: it is not in the repository as a program.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+      - name: Build the access point server
+        run: |
+          set -euo pipefail
+          cd src/acs
+          GOOS=linux GOARCH=mips GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o ../../acs/acsd .
+          file ../../acs/acsd | grep -q 'MSB.*MIPS.*statically linked'
       - name: Pack, manifest, commit, release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,6 +97,7 @@ jobs:
           tar -czf "$TAR" \
             --exclude='www2/tailscale.html' \
             --exclude='www2/cgi-bin/tailscale.cgi' \
+            --exclude='www2/acs.html' --exclude='www2/cgi-bin/acs.cgi' \
             startup.sh hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env module_ctl.sh sch iptables
           MD5=$(md5sum hotspot/firmware/coin_nodemcu.bin | awk '{print $1}')
 
@@ -117,6 +129,8 @@ jobs:
           # is also what is removed from the default bundle and on uninstall.
           HS_CARRY=(www2/telegram.html www2/cgi-bin/telegram.cgi www2/sh/notify.sh www2/sh/notify_templates.sh)
           TS_PATHS=(tailscale www2/tailscale.html www2/cgi-bin/tailscale.cgi)
+          # Access Points: the program acs/acsd was built by the step before, from src/acs (which counts for "changed", and is not packed)
+          AC_PATHS=(acs www2/acs.html www2/cgi-bin/acs.cgi)
 
           # --- Default (module-less) bundle -------------------------------------------
           # lmepisowifi-default.tar.gz = the base bundle MINUS every file owned by a
@@ -145,7 +159,7 @@ jobs:
           DEFSTAGE=$(mktemp -d)
           cp -a startup.sh www2 ota.sh defaults.env defaults.ota.env module_ctl.sh "$DEFSTAGE"/
           # unquoted on purpose: expands www2/hotspot*.html inside the staging dir
-          ( cd "$DEFSTAGE" && rm -rf ${HS_PATHS[@]} ${TS_PATHS[@]} )
+          ( cd "$DEFSTAGE" && rm -rf ${HS_PATHS[@]} ${TS_PATHS[@]} ${AC_PATHS[@]} )
           # No coin slot is preconfigured: the three keys are empty in defaults.env
           # already. Blanked here too, so that a value put back there by mistake
           # never reaches a new router; the check below stops the release if one
@@ -158,9 +172,9 @@ jobs:
           # (List into a variable first: `tar -t | grep -q` under pipefail can
           # SIGPIPE tar and flip the test.)
           DEF_LIST=$(tar -tzf "$DEFTAR")
-          if grep -qE '^(lmehspt\.sh|hotspot|sch|iptables|tailscale)(/|$)|^www2/(hotspot|tailscale)|^www2/cgi-bin/(hotspot|tailscale)\.cgi' <<<"$DEF_LIST"; then
+          if grep -qE '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs)(/|$)|^www2/(hotspot|tailscale|acs\.)|^www2/cgi-bin/(hotspot|tailscale|acs)\.cgi' <<<"$DEF_LIST"; then
             echo "ERROR: default bundle still contains module files:" >&2
-            grep -E '^(lmehspt\.sh|hotspot|sch|iptables|tailscale)(/|$)|^www2/(hotspot|tailscale)|^www2/cgi-bin/(hotspot|tailscale)\.cgi' <<<"$DEF_LIST" >&2
+            grep -E '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs)(/|$)|^www2/(hotspot|tailscale|acs\.)|^www2/cgi-bin/(hotspot|tailscale|acs)\.cgi' <<<"$DEF_LIST" >&2
             exit 1
           fi
           # The three coin-slot keys must be present AND empty in the bundle's
@@ -229,6 +243,7 @@ jobs:
 
           resolve_module hotspot   HS "${HS_PATHS[@]}" "${HS_CARRY[@]}"
           resolve_module tailscale TS "${TS_PATHS[@]}"
+          resolve_module acs       AC "${AC_PATHS[@]}" src/acs
 
           ASSET_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-$VER.tar.gz"
           # jsDelivr mirror of the base bundle: committed into dist/ on main
@@ -258,14 +273,25 @@ jobs:
             TS_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-tailscale-$VER.tar.gz"
             ASSETS+=("$MODTAR_TS")
           fi
+          if [ "$AC_CHANGED" = 1 ]; then
+            AC_VER="$VER"
+            [ -s acs/acsd ] || { echo "ERROR: acs/acsd was not built" >&2; exit 1; }
+            chmod 755 acs/acsd
+            MODTAR_AC="dist/lmepisowifi-acs-$VER.tar.gz"
+            tar -czf "$MODTAR_AC" ${AC_PATHS[@]}
+            AC_SIZE=$(wc -c < "$MODTAR_AC" | tr -d ' ')
+            AC_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-acs-$VER.tar.gz"
+            ASSETS+=("$MODTAR_AC")
+          fi
 
           # --- Step 1: publish the release + tarball(s) FIRST ---
           # manifest.txt is not committed yet, so no device can see an sha256
           # that references a tarball that is not uploaded yet.
-          NOTES=$(printf 'Release %s\n\nA Dev version until it is given to Stable (./release.sh promote stable).\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
+          NOTES=$(printf 'Release %s\n\nA Dev version until it is given to Stable (./release.sh promote stable).\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n- acs %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
             "$VER" \
             "$HS_VER" "$([ "$HS_CHANGED" = 1 ] || echo ' (unchanged)')" \
-            "$TS_VER" "$([ "$TS_CHANGED" = 1 ] || echo ' (unchanged)')")
+            "$TS_VER" "$([ "$TS_CHANGED" = 1 ] || echo ' (unchanged)')" \
+            "$AC_VER" "$([ "$AC_CHANGED" = 1 ] || echo ' (unchanged)')")
           # (a second run of a release that failed later finds it there)
           gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES" --prerelease || gh release upload "v$VER" "${ASSETS[@]}" --clobber
 
@@ -292,6 +318,7 @@ jobs:
           DEF_SHA=$(verify_served "default" "$DEF_URL" "$DEFTAR")
           [ "$HS_CHANGED" = 1 ] && HS_SHA=$(verify_served "hotspot module" "$HS_URL" "$MODTAR")
           [ "$TS_CHANGED" = 1 ] && TS_SHA=$(verify_served "tailscale module" "$TS_URL" "$MODTAR_TS")
+          [ "$AC_CHANGED" = 1 ] && AC_SHA=$(verify_served "acs module" "$AC_URL" "$MODTAR_AC")
 
           # --- Step 3: commit manifest.txt (base) + modules.txt (modules) of the Dev channel ---
           {
@@ -323,6 +350,14 @@ jobs:
             echo "sha256=$TS_SHA"
             echo "size=${TS_SIZE:-0}"
             echo "description=Tailscale VPN (kernel TUN when available, otherwise userspace mode) — advertise subnet routes and Tailscale SSH; configure on the www2 Tailscale page."
+            echo ""
+            echo "id=acs"
+            echo "name=Access Points (TR-069)"
+            echo "version=$AC_VER"
+            echo "url=$AC_URL"
+            echo "sha256=$AC_SHA"
+            echo "size=${AC_SIZE:-0}"
+            echo "description=Manage other access points that have TR-069: WiFi, LAN ports and WAN profiles, over the home or hotspot network."
           } > "$CH/modules.txt"
           cp CHANGELOG.md "$CH/CHANGELOG.md"
           git config user.name  github-actions
@@ -331,7 +366,7 @@ jobs:
           # sha256 values can never be stale on main; unchanged -> nothing to commit.
           sh sounds_manifest.sh
           git add -f "$CH/manifest.txt" "$CH/modules.txt" "$CH/CHANGELOG.md" sounds.txt hotspot/firmware/coin_nodemcu.bin "$TAR"
-          git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER)" || echo "nothing to commit"
+          git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER, acs $AC_VER)" || echo "nothing to commit"
           # A commit that arrived on main while this ran: the push was refused, the release existed, and no router heard of it.
           for n in 1 2 3 4 5; do
             git push origin HEAD:main && break
