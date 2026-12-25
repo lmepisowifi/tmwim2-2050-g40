@@ -1,4 +1,4 @@
-# env.sh - for the *.test.sh files. First line of a test:   . "$(dirname "$0")/../lib/env.sh"
+# env.sh - for the *.test.sh files. First line of a test:   . "$(dirname "$0")/../lib/env.sh" || exit 1
 # It starts the test again in its own mount, network and process space, so nothing on the machine changes: /tmp, /lmepisowifi and /config are empty
 # folders there, /bin/sh is the routers' old busybox shell, "busybox" is the newer one. Last line of a test:   finish
 #   REPO    the repository under test        MODEL  pgn or m2        PORTS  4 or 2      NAME  tmwipgn6401v or tmwim2-2050-g40
@@ -18,6 +18,8 @@ cp /run/bb/old /run/bb/sh; mount --bind /run/bb/sh "$(readlink -f /bin/sh)"
 mkdir -p /tmp/b /tmp/sessions; ln -s /run/bb/new /tmp/b/busybox; export PATH=/tmp/b:$PATH; unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 # stub NAME 'commands' - a stand-in for a program of the router
 stub() { printf '#!/bin/bash\n%s\n' "$2" > /tmp/b/$1; chmod 755 /tmp/b/$1; }
+# the routers have no command "sync" (only "busybox sync"): a script that calls it gets what it gets there
+stub sync 'exit 127'
 for x in logger sysconf iwpriv iwconfig diag nv flash dropbear crond boa insmod reboot wlan_apply ebtables; do stub $x "echo \"$x \$*\" >> /tmp/calls; exit 0"; done
 # mib: a file per value in /tmp/mib. mib_set KEY VALUE and mib_get KEY from a test. Tables answer in the vendor's two-line form.
 stub mib 'mkdir -p /tmp/mib; c=$1; shift; case $c in

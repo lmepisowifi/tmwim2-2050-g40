@@ -50,6 +50,7 @@ DL="/tmp/ota"                     # downloads live in RAM (ramfs) — no flash w
 LOG="/tmp/ota.log"
 STATUS_FILE="/tmp/ota_status"
 LOCK="/tmp/ota.lock"
+JOB="$ROOT/.ota_job"          # "update" or "rollback" while the parts are being exchanged: a power cut leaves it, and the next check goes on
 BB="busybox"
 
 # Components (top-level items) delivered by a release and swapped wholesale.
@@ -143,6 +144,13 @@ notify() {
     [ "$OTA_NOTIFY" = "1" ] || return 0
     [ -f "$ROOT/www2/sh/notify.sh" ] || return 0
     ( sh "$ROOT/www2/sh/notify.sh" "$1" >/dev/null 2>&1 </dev/null & )
+}
+
+# notify_once VERSION TEXT: the check comes every 6 hours, the same failure of the same version is told once
+notify_once() {
+    _no="$ROOT/hotspot_data/.ota_failed"
+    [ "$(cat "$_no" 2>/dev/null)" = "$1 $2" ] && return 0
+    printf '%s\n' "$1 $2" > "$_no" 2>/dev/null; notify "$2"
 }
 
 # The Telegram bot's boot line (www2/sh/startup.sh) as older releases wrote it runs hotspot/notify.sh, which is gone once the
@@ -409,19 +417,19 @@ ensure_module_ctl() {
 # which already knows how to fetch+verify+lay its files down again. Same
 # "heals within one cron tick, no reboot, no visit to the Modules page
 # needed" idiom as ensure_module_ctl.
-ensure_tailscale_www2() {
+ensure_module_www2() {
     [ -x "$ROOT/module_ctl.sh" ] || return 0
-    "$ROOT/module_ctl.sh" is-active tailscale >/dev/null 2>&1 || return 0
-    [ -f "$ROOT/www2/tailscale.html" ] && [ -f "$ROOT/www2/cgi-bin/tailscale.cgi" ] && return 0
-    log "ensure_tailscale_www2: tailscale installed but www2 page/cgi missing — reinstalling module"
-    if "$ROOT/module_ctl.sh" install tailscale >/dev/null 2>&1 && \
-       [ -f "$ROOT/www2/tailscale.html" ] && [ -f "$ROOT/www2/cgi-bin/tailscale.cgi" ]; then
-        log "ensure_tailscale_www2: restored www2/tailscale.html + cgi-bin/tailscale.cgi"
-        notify "OTA: restored the Tailscale page — an earlier update had removed it"
-        return 0
-    fi
-    log "ensure_tailscale_www2: reinstall failed (will retry next cron tick)"
-    return 1
+    for _em in tailscale acs; do
+        "$ROOT/module_ctl.sh" is-active $_em >/dev/null 2>&1 || continue
+        [ -f "$ROOT/www2/$_em.html" ] && [ -f "$ROOT/www2/cgi-bin/$_em.cgi" ] && continue
+        log "ensure_module_www2: $_em installed but www2 page/cgi missing — reinstalling module"
+        if "$ROOT/module_ctl.sh" install $_em >/dev/null 2>&1 && [ -f "$ROOT/www2/$_em.html" ] && [ -f "$ROOT/www2/cgi-bin/$_em.cgi" ]; then
+            log "ensure_module_www2: restored www2/$_em.html + cgi-bin/$_em.cgi"
+            case $_em in tailscale) _en=Tailscale ;; *) _en="Access Points" ;; esac
+            notify "OTA: restored the $_en page — an earlier update had removed it"
+        else log "ensure_module_www2: reinstall of $_em failed (will retry next cron tick)"; fi
+    done
+    return 0
 }
 
 # parse a key=value line from the manifest (strips CR)
@@ -531,11 +539,21 @@ wait_for_coins() {
 }
 
 # ---- one run at a time ------------------------------------------------------
+# True while an update or rollback runs, also its last part (coin slots, modules) after "success". A lock whose program is gone (it was killed) does not count.
+ota_busy() {
+    [ -f "$LOCK" ] || return 1
+    _ob=$(tr -cd '0-9' < "$LOCK" 2>/dev/null)
+    if [ -n "$_ob" ] && [ ! -d "/proc/$_ob" ]; then rm -f "$LOCK"; return 1; fi
+    return 0
+}
 take_lock() {
-    if ! ( set -C; : > "$LOCK" ) 2>/dev/null; then
+    if ota_busy; then log "another OTA run is in progress — aborting"; return 1; fi
+    if ! ( set -C; echo $$ > "$LOCK" ) 2>/dev/null; then
         log "another OTA run is in progress — aborting"; return 1
     fi
     trap 'rm -f "$LOCK"' EXIT
+    # Typed in the web Terminal: the restart of the web server ends the Terminal, which must not end this in the middle
+    trap '' HUP
 }
 # A portal sound that the admin removed stays removed, although the bundle ships a default for the slot (hotspot.cgi keeps the list)
 _drop_cleared_audio() {   # AUDIO_DIR
@@ -593,7 +611,7 @@ _carry_custom() {
 }
 # What self_heal would find in this backup has been carried over: it must not bring a setting back that the admin removes later (see there)
 _heal_mark_seen() {
-    for _HMS in LAN_SPEEDS REBOOT_SCHED WAN_REPURPOSE; do
+    for _HMS in LAN_SPEEDS REBOOT_SCHED WAN_REPURPOSE TAILSCALE TELEGRAM_BOT TIMEZONE; do
         awk -v beg="# --- BEGIN_${_HMS} ---" -v end="# --- END_${_HMS} ---" '$0==beg { insec=1; next } $0==end { insec=0; next } insec { print }' \
             "$ROOT/www2$BAK_SUFFIX/sh/startup.sh" > "/tmp/ota_hms.$$" 2>/dev/null
         [ -s "/tmp/ota_hms.$$" ] && sha256sum "/tmp/ota_hms.$$" | awk '{ printf "%s", $1 }' > "$ROOT/.ota_heal_seen_${_HMS}"
@@ -630,6 +648,10 @@ do_apply() {
     if ver_gt "$(now_ver)" "$_lat"; then
         set_status "failed"; log "this router has $(now_ver), the $OTA_CHANNEL channel is at $_lat — nothing was changed"; return 1
     fi
+    # A page that was left open still has its button: installed again, the version before would be gone, and with it the way back
+    if [ "$(now_ver)" = "$_lat" ]; then
+        rm -f "$JOB"; set_status "current"; log "this router has $_lat already — nothing was changed"; return 0
+    fi
     if ! _url_ok "$_url"; then
         set_status "failed"; log "ERROR: refusing url outside repo (Releases or jsDelivr): $_url"; return 1
     fi
@@ -656,7 +678,7 @@ do_apply() {
         fi
     fi
     if [ "$_dl_ok" -ne 0 ] && ! fetch "$_url" "$DL/bundle.tar.gz"; then
-        set_status "failed"; log "ERROR: download failed"; notify "OTA: download of $_lat failed"; return 1
+        set_status "failed"; log "ERROR: download failed"; notify_once "$_lat" "OTA: download of $_lat failed"; return 1
     fi
 
     set_status "verifying"; log "verifying sha256"
@@ -664,14 +686,25 @@ do_apply() {
     if [ -z "$_got" ] || [ "$_got" != "$_sum" ]; then
         set_status "failed"
         log "ERROR: sha256 MISMATCH — want=$_sum got=${_got:-<empty>} — discarding download"
-        rm -f "$DL/bundle.tar.gz"; notify "OTA: $_lat FAILED checksum (rejected)"; return 1
+        rm -f "$DL/bundle.tar.gz"; notify_once "$_lat" "OTA: $_lat FAILED checksum (rejected)"; return 1
     fi
 
     set_status "staging"; log "extracting"
-    rm -rf "$STAGE"; mkdir -p "$STAGE"
-    if ! tar -xzf "$DL/bundle.tar.gz" -C "$STAGE" 2>>"$LOG"; then
-        set_status "failed"; log "ERROR: extract failed"; rm -rf "$STAGE"; return 1
+    # The version before the present one takes room for a whole version. When there is too little, it goes now instead of a moment later (never when
+    # it is the only complete one, after a power cut)
+    _untar() { rm -rf "${STAGE:?}"; mkdir -p "$STAGE"; tar -xzf "$DL/bundle.tar.gz" -C "$STAGE" 2>>"$LOG"; }
+    if ! _untar; then
+        if [ ! -f "$JOB" ] && [ -e "$ROOT/www2$BAK_SUFFIX" ]; then
+            log "too little free flash — removing the backup of the previous version and trying again"
+            for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${BAK_SUFFIX:?}"; done; rm -f "$ROOT/VERSION$BAK_SUFFIX"; busybox sync 2>/dev/null
+            _untar
+        else false; fi
     fi
+    if [ $? -ne 0 ]; then
+        set_status "failed"; log "ERROR: extract failed"; rm -rf "${STAGE:?}"
+        notify_once "$_lat" "OTA: $_lat not installed: it could not be unpacked, the router's flash is probably full"; return 1
+    fi
+    rm -f "$DL/bundle.tar.gz"      # /tmp is RAM
     # Some tarballs wrap everything in a single top dir — flatten if so.
     if [ ! -f "$STAGE/lmehspt.sh" ]; then
         _inner=$(find "$STAGE" -maxdepth 2 -name lmehspt.sh 2>/dev/null | head -1)
@@ -680,17 +713,18 @@ do_apply() {
     # sanity-check the payload
     if [ ! -f "$STAGE/lmehspt.sh" ] || [ ! -d "$STAGE/www2" ] || [ ! -d "$STAGE/hotspot" ]; then
         set_status "failed"; log "ERROR: bundle missing expected files (lmehspt.sh/www2/hotspot)"
+        notify_once "$_lat" "OTA: $_lat not installed: files are missing in the package"
         rm -rf "$STAGE"; return 1
     fi
+
+    wait_for_coins
 
     # Carry user-customised files (inside replaced components) into the stage.
     log "preserving local customisations"
     if ! _carry_custom "$ROOT/www2" "$ROOT/hotspot" "$STAGE"; then
         set_status "failed"; log "ERROR: the settings and uploads could not be copied (flash full?) — nothing was changed"
-        notify "OTA: $_lat not installed: not enough free flash to keep your uploads"; rm -rf "${STAGE:?}"; return 1
+        notify_once "$_lat" "OTA: $_lat not installed: not enough free flash to keep your uploads"; rm -rf "${STAGE:?}"; return 1
     fi
-
-    wait_for_coins
 
     # ---- atomic swap (rename within the same ubifs volume) ----
     # Data-based rates: save running data customers' balances before the old code is replaced (R3). Takes effect from the
@@ -702,19 +736,23 @@ do_apply() {
     # the right names and nothing in them.
     busybox sync 2>/dev/null
     set_status "applying"; log "swapping components"
-    # clear any stale backups from a previous run
-    for c in $COMPONENTS; do rm -rf "$ROOT/$c$BAK_SUFFIX"; done
+    # An update that a power cut ended here before: its backups are the real old version, and some parts are new already. They must not become "the old version"
+    _cut=""; [ "$(cat "$JOB" 2>/dev/null)" = update ] && _cut=1
+    [ -n "$_cut" ] || for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${BAK_SUFFIX:?}"; done
+    echo update > "$JOB"; busybox sync 2>/dev/null
     _swapped=""
     for c in $COMPONENTS; do
         if [ ! -e "$STAGE/$c" ]; then
             log "  skip $c (not in bundle)"; continue
         fi
-        [ -e "$ROOT/$c" ] && mv "$ROOT/$c" "$ROOT/$c$BAK_SUFFIX"
-        if mv "$STAGE/$c" "$ROOT/$c"; then
-            _swapped="$_swapped $c"; log "  swapped $c"
+        _aside=$BAK_SUFFIX; [ -n "$_cut" ] && [ -e "$ROOT/$c$BAK_SUFFIX" ] && { _aside=.ota_rb; rm -rf "${ROOT:?}/${c:?}.ota_rb"; }
+        if aside "$c" "$_aside" && mv "$STAGE/$c" "$ROOT/$c"; then
+            _swapped="$_swapped $c"; log "  swapped $c"; rm -rf "${ROOT:?}/${c:?}.ota_rb"
         else
             log "  ERROR swapping $c — rolling back"
-            _do_rollback_set "$_swapped"; set_status "rolledback"; rm -rf "$STAGE"; return 1
+            [ "$_aside" = "$BAK_SUFFIX" ] || rm -rf "${ROOT:?}/${c:?}.ota_rb"
+            [ -n "$_cut" ] && _swapped=$COMPONENTS
+            _do_rollback_set "$_swapped $c"; rm -f "$JOB"; set_status "rolledback"; rm -rf "${STAGE:?}"; return 1
         fi
     done
     chmod +x "$ROOT/lmehspt.sh" "$ROOT/ota.sh" "$ROOT/startup.sh" "$ROOT/module_ctl.sh" 2>/dev/null
@@ -722,7 +760,7 @@ do_apply() {
 
     # Restore runtime-persisted WAN-repurpose/reboot-sched/LAN-speed settings
     # into the freshly-swapped www2/sh/startup.sh (see function comment).
-    case "$_swapped" in *www2*) _heal_mark_seen; fix_bot_boot_line ;; esac
+    case "$_swapped" in *www2*) _heal_mark_seen; fix_bot_boot_line; : > "$ROOT/www2$BAK_SUFFIX/.ota_carried" ;; esac      # this script has carried all over
 
     # Re-assert module install/uninstall state after the swap: the base bundle
     # always ships the hotspot files, so a device that had the hotspot module
@@ -735,7 +773,7 @@ do_apply() {
     # (back up the old VERSION so a failed health check can restore it)
     cp -a "$VERSION_FILE" "$ROOT/VERSION$BAK_SUFFIX" 2>/dev/null
     printf '%s\n' "$_lat" > "$VERSION_FILE"
-    busybox sync 2>/dev/null
+    busybox sync 2>/dev/null; rm -f "$JOB"
 
     # ---- restart services ----
     set_status "restarting"; log "restarting services"
@@ -850,10 +888,25 @@ self_heal() {
             && log "self-heal: kept the Unified SSID setting"
         : > "$ROOT/.ota_heal_merged"
     fi
+    # The ota.sh of before called "dirname". On a router without that command (the stock firmware has none, ours adds it) the owner's files of www2 were lost,
+    # and it said "success". They are still in the backup. Once for each backup, right after the update that brought this script.
+    if [ -d "$ROOT/www2$BAK_SUFFIX" ] && [ ! -f "$ROOT/www2$BAK_SUFFIX/.ota_carried" ]; then
+        _dn=dirname
+        if grep -q '[$](dirname "[$]rel")' "$ROOT/ota.sh$BAK_SUFFIX" 2>/dev/null && [ "$($_dn /a/b 2>/dev/null)" != /a ]; then
+            for rel in $PRESERVE; do
+                case "$rel" in www2/*) ;; *) continue ;; esac
+                _sc="$ROOT/www2$BAK_SUFFIX/${rel#www2/}"; [ -e "$_sc" ] || continue
+                mkdir -p "$ROOT/${rel%/*}"
+                if [ -d "$_sc" ]; then mkdir -p "$ROOT/$rel"; cp -a "$_sc/." "$ROOT/$rel/"; else cp -a "$_sc" "$ROOT/$rel"; fi 2>/dev/null && log "self-heal: kept $rel"
+            done
+            [ -f "$ROOT/www2/data/br0_static.env" ] && [ -f "$ROOT/www2/sh/br0static.sh" ] && ( sh "$ROOT/www2/sh/br0static.sh" >/dev/null 2>&1 </dev/null & )
+        fi
+        : > "$ROOT/www2$BAK_SUFFIX/.ota_carried"
+    fi
     _SH_OLD_S="$ROOT/www2$BAK_SUFFIX/sh/startup.sh"
     _SH_NEW_S="$ROOT/www2/sh/startup.sh"
     if [ -f "$_SH_OLD_S" ] && [ -f "$_SH_NEW_S" ]; then
-        for _SH_NAME in LAN_SPEEDS REBOOT_SCHED WAN_REPURPOSE; do
+        for _SH_NAME in LAN_SPEEDS REBOOT_SCHED WAN_REPURPOSE TAILSCALE TELEGRAM_BOT TIMEZONE; do
             _SH_BAK_C="/tmp/ota_heal_bak_${_SH_NAME}.$$"
             awk -v beg="# --- BEGIN_${_SH_NAME} ---" -v end="# --- END_${_SH_NAME} ---" '
                 $0==beg { insec=1; next }
@@ -958,8 +1011,6 @@ self_heal() {
                         ( sh "$ROOT/www2/sh/repurposeaswan.sh" "$_SH_IFACE" "$_SH_DEFR" ) &
                         log "self-heal: launched repurposeaswan.sh $_SH_IFACE immediately (was not running after OTA reboot)"
                         notify "OTA: WAN-repurpose on $_SH_IFACE re-started — no reboot needed"
-                    else
-                        log "self-heal: repurposeaswan.sh $_SH_IFACE already running — startup.sh fix will take effect on next reboot"
                     fi
                 done
             fi
@@ -967,7 +1018,8 @@ self_heal() {
     fi
 
     _SH_OLD_IMG="$ROOT/hotspot$BAK_SUFFIX/img"
-    if hotspot_on && [ -d "$_SH_OLD_IMG" ]; then
+    _SH_ONCE="$ROOT/hotspot$BAK_SUFFIX/.ota_rescued"      # once for each backup: what the owner deletes later came back every 6 hours
+    if hotspot_on && [ -d "$_SH_OLD_IMG" ] && [ ! -f "$_SH_ONCE" ]; then
         mkdir -p "$ROOT/hotspot/img"
         # favicon.ico is the default PORTAL_LOGO target; include it alongside
         # promo images and portal_logo so devices broken by a pre-fix OTA run
@@ -998,8 +1050,11 @@ self_heal() {
 
     # Repair a device whose tailscale module www2 page/cgi were wiped by an
     # older do_apply() that pre-dates PRESERVE covering them (see PRESERVE
-    # above and ensure_tailscale_www2()).
-    ensure_tailscale_www2
+    # above and ensure_module_www2()).
+    ensure_module_www2
+    refresh_repurposed
+    # the command "tmwi" in the Terminal: the start file writes it at a start only, and an update does not restart the router
+    [ ! -f "$ROOT/www2/sh/tmwi.sh" ] || busybox grep -q '^tmwi()' /tmp/.profile 2>/dev/null || printf 'tmwi() { sh /lmepisowifi/www2/sh/tmwi.sh "$@"; }\n' >> /tmp/.profile
 
     # Audio rescue: recover user-uploaded audio stranded in hotspot.ota_old/audio/
     # by a pre-fix OTA run that either lacked hotspot/audio in PRESERVE or had the
@@ -1011,7 +1066,7 @@ self_heal() {
     # ships. For bundle-shipped slots the do_apply PRESERVE fix (slot-aware copy)
     # handles future runs correctly; self-heal covers the gap for the transition.
     _SH_OLD_AUD="$ROOT/hotspot$BAK_SUFFIX/audio"
-    if hotspot_on && [ -d "$_SH_OLD_AUD" ]; then
+    if hotspot_on && [ -d "$_SH_OLD_AUD" ] && [ ! -f "$_SH_ONCE" ]; then
         mkdir -p "$ROOT/hotspot/audio"
         for f in "$_SH_OLD_AUD"/*; do
             [ -e "$f" ] || continue
@@ -1030,6 +1085,8 @@ self_heal() {
             fi
         done
     fi
+
+    [ -d "$ROOT/hotspot$BAK_SUFFIX" ] && hotspot_on && : > "$_SH_ONCE"
 
     # Patch older startup.sh files (pre-STEP-1.5b) to add the power-outage coin
     # session replay block. startup.sh is now a managed OTA component, so future
@@ -1342,10 +1399,16 @@ _ota_data_before_restore() {
 }
 
 # restore a specific set of components from their .ota_old backups
+# aside PART SUFFIX: puts a part out of the way. A file is copied: the new one then takes its place in one step, so startup.sh and ota.sh are never
+# missing, not even for a moment. A folder cannot be exchanged in one step; startup.sh puts it back when the power goes between the two.
+aside() {
+    [ -e "$ROOT/$1" ] || return 0
+    if [ -d "$ROOT/$1" ]; then mv "$ROOT/$1" "$ROOT/$1$2"; else cp -a "$ROOT/$1" "$ROOT/$1$2" || { rm -f "${ROOT:?}/${1:?}${2:?}"; return 1; }; fi
+}
 _do_rollback_set() {
     for c in $1; do
         if [ -e "$ROOT/$c$BAK_SUFFIX" ]; then
-            rm -rf "$ROOT/$c"
+            [ ! -d "$ROOT/$c" ] || rm -rf "${ROOT:?}/${c:?}"
             mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"
             log "  restored $c"
         fi
@@ -1361,18 +1424,21 @@ do_rollback() {
     wait_for_coins; set_status "restarting"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
     _any=""; RB=".ota_rb"
+    # one that a power cut ended half-way: the parts that are back already have only the .ota_rb of today
+    [ "$(cat "$JOB" 2>/dev/null)" = rollback ] && [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && _any=rest
+    echo rollback > "$JOB"
     for c in $COMPONENTS; do
         [ -e "$ROOT/$c$BAK_SUFFIX" ] || continue
         # aside first, deleted at the end: a power cut finds one of the two in place, not neither
         rm -rf "${ROOT:?}/${c:?}${RB:?}"
-        [ -e "$ROOT/$c" ] && mv "$ROOT/$c" "$ROOT/$c$RB"
+        aside "$c" "$RB"
         if mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"; then
             _any="$_any $c"; log "  restored $c"
         else
             [ -e "$ROOT/$c$RB" ] && mv "$ROOT/$c$RB" "$ROOT/$c"; log "  ERROR restoring $c — kept the current one"
         fi
     done
-    if [ -z "$_any" ]; then set_status "failed"; log "no backup to roll back to"; return 1; fi
+    if [ -z "$_any" ]; then rm -f "$JOB"; set_status "failed"; log "no backup to roll back to"; return 1; fi
     # The settings and uploads of today, not those of the day of the update
     if [ -d "$ROOT/www2$RB" ]; then
         _rb_h="$ROOT/hotspot$RB"; [ -d "$_rb_h" ] || _rb_h=/nonexistent
@@ -1383,13 +1449,35 @@ do_rollback() {
     fi
     [ -x "$ROOT/module_ctl.sh" ] && "$ROOT/module_ctl.sh" reconcile >/dev/null 2>&1      # and one that was removed after the update stays removed
     [ -f "$ROOT/VERSION.ota_old" ] && mv "$ROOT/VERSION.ota_old" "$VERSION_FILE"
+    rm -f "$JOB" "$ROOT/www2/.ota_carried" "$ROOT/hotspot/.ota_rescued"
     # the scheduled update installed the same version again within hours
     [ "$_rb_from" = "$(now_ver)" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"
     busybox sync 2>/dev/null
     for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${RB:?}"; done
+    # Everybody's time (or data) is used up: the older versions do not know these notes, took the empty list for a damaged one and gave the last customers
+    # their time back from the copies
+    [ ! -e "$ROOT/hotspot_data/.users_empty" ] || [ -s "$ROOT/hotspot_data/users.txt" ] || rm -f "$ROOT/hotspot_data/users.txt_backup_a" "$ROOT/hotspot_data/users.txt_backup_b" "$ROOT/hotspot_data/users.txt_backup_gen"
+    [ ! -e "$ROOT/hotspot_data/.data_empty" ] || [ -s "$ROOT/hotspot_data/data_balances.txt" ] || rm -f "$ROOT/hotspot_data/data_balances.txt_backup_a" "$ROOT/hotspot_data/data_balances.txt_backup_b" "$ROOT/hotspot_data/data_balances.txt_backup_gen"
     restart_services
     set_status "success"; log "rollback complete — now on $(now_ver). $_rb_from is not installed again by the scheduled update"
     return 0
+}
+
+# ---- a port or WiFi used as WAN: its program goes on with the code of before until it is started again ----
+# It notes the checksum of its file when it starts (the versions before did not). Started again only when that is another one.
+refresh_repurposed() {
+    _rr_sh="$ROOT/www2/sh/repurposeaswan.sh"; [ -f "$_rr_sh" ] || return 0
+    _rr_now=$(sha256sum "$_rr_sh" 2>/dev/null | awk '{ print $1 }'); [ -n "$_rr_now" ] || return 0
+    for _rr_i in $(cat /tmp/repurpose_active 2>/dev/null); do
+        case "$_rr_i" in *[!A-Za-z0-9._-]*) continue ;; esac
+        _rr_p=$(busybox tr -cd '0-9' < "/tmp/repurpose_$_rr_i.pid" 2>/dev/null)
+        [ -n "$_rr_p" ] && busybox grep -q repurposeaswan "/proc/$_rr_p/cmdline" 2>/dev/null || continue
+        [ "$_rr_now" != "$(cat "/tmp/repurpose_$_rr_i.sum" 2>/dev/null)" ] || continue
+        kill -9 "$_rr_p" 2>/dev/null
+        _rr_m=$(busybox tr -cd '0-9' < "/tmp/repurpose_$_rr_i.monitor.pid" 2>/dev/null); [ -z "$_rr_m" ] || kill "$_rr_m" 2>/dev/null
+        ( sh "$_rr_sh" "$_rr_i" "$(cat "/tmp/repurpose_defroute_$_rr_i" 2>/dev/null)" >/dev/null 2>&1 </dev/null & )
+        log "self-heal: $_rr_i as WAN runs the new code now"
+    done
 }
 
 # ---- restart the portal httpd, admin httpd and hotspot watchdog ----
@@ -1464,6 +1552,10 @@ do_cron() {
     # this very script — see self_heal() for the full explanation.
     self_heal
     fix_bot_boot_line
+    case "$(cat "$JOB" 2>/dev/null)" in
+        rollback) log "cron: finishing the rollback that was interrupted"; do_rollback; return ;;
+        update)   log "cron: finishing the update that was interrupted"; do_apply; return ;;
+    esac
     # Alerts that could not be sent wait in a queue which the hotspot's watchdog empties every minute; with no hotspot running, do it here.
     if [ ! -f /tmp/hotspot_watchdog.pid ] && [ -f "$ROOT/www2/sh/notify.sh" ]; then
         ( sh "$ROOT/www2/sh/notify.sh" --drain >/dev/null 2>&1 </dev/null & )
@@ -1504,7 +1596,7 @@ do_cron() {
             [ -x "$ROOT/module_ctl.sh" ] && "$ROOT/module_ctl.sh" auto_update >> "$LOG" 2>&1
         fi
     else
-        log "cron: portal up to date"
+        case "$_json" in *'"error"'*) log "cron: could not look for an update: $(printf '%s' "$_json" | sed -n 's/.*"error":"\([^"]*\)".*/\1/p')" ;; *) log "cron: portal up to date" ;; esac
         # Even when no portal update is available, the NodeMCU may have missed its
         # firmware push because it was offline (or mid-coin-session) when the last
         # do_apply() called sync_nodemcu(). Re-check every cron tick so a late-coming
@@ -1536,12 +1628,12 @@ do_get_auto() { [ "$OTA_AUTO" = "1" ] && echo 1 || echo 0; }
 
 do_set_auto() {
     case "$1" in 1) _v=1 ;; *) _v=0 ;; esac
-    if [ -f "$ENV_FILE" ] && grep -q '^OTA_AUTO=' "$ENV_FILE"; then
-        _tmp=$(mktemp /tmp/ota.env.XXXXXX)
-        sed "s/^OTA_AUTO=.*/OTA_AUTO=\"$_v\"/" "$ENV_FILE" > "$_tmp" && mv "$_tmp" "$ENV_FILE"
-    else
-        printf 'OTA_AUTO="%s"\n' "$_v" >> "$ENV_FILE"
-    fi
+    # as in do_set_channel. It was made in /tmp before: a power cut could leave no file at all (then: Stable, automatic updates on)
+    _tmp=$(mktemp "$ENV_FILE.XXXXXX") || return 1
+    { [ ! -f "$ENV_FILE" ] || sed '/^OTA_AUTO=/d' "$ENV_FILE"; } > "$_tmp" || { rm -f "$_tmp"; return 1; }
+    printf '\nOTA_AUTO="%s"\n' "$_v" >> "$_tmp" && $BB sed -i '/./,$!d' "$_tmp" && grep -q "^OTA_AUTO=\"$_v\"" "$_tmp" \
+        && mv "$_tmp" "$ENV_FILE" || { rm -f "$_tmp"; return 1; }
+    busybox sync 2>/dev/null
     echo "$_v"
 }
 
@@ -1769,6 +1861,7 @@ case "$1" in
     _postapply_cron) _wait_for_unlock; do_cron ;;
     changelog) do_changelog ;;
     get_auto) do_get_auto ;;
+    busy)     ota_busy ;;
     set_auto) do_set_auto "$2" ;;
     get_channel) echo "$OTA_CHANNEL" ;;
     set_channel) do_set_channel "$2" ;;

@@ -4452,17 +4452,17 @@ if qs_has "action=portal_get"; then
     done
     # Build audio paths — detect bg_music, coin_sound, and insert_bg_music
     _bg=""; _cs=""; _ins_bg=""
-    for _e in mp3 ogg wav; do
+    for _e in ogg wav mp3; do
         if [ -f "/lmepisowifi/hotspot/audio/bg_music.${_e}" ]; then
             _bg="/audio/bg_music.${_e}"; break
         fi
     done
-    for _e in mp3 ogg wav; do
+    for _e in ogg wav mp3; do
         if [ -f "/lmepisowifi/hotspot/audio/coin_sound.${_e}" ]; then
             _cs="/audio/coin_sound.${_e}"; break
         fi
     done
-    for _e in mp3 ogg wav; do
+    for _e in ogg wav mp3; do
         if [ -f "/lmepisowifi/hotspot/audio/insert_bg_music.${_e}" ]; then
             _ins_bg="/audio/insert_bg_music.${_e}"; break
         fi

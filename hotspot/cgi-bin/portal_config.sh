@@ -81,14 +81,14 @@ BG_MUSIC=""
 COIN_SOUND=""
 INSERT_BG_MUSIC=""
 
-for _e in mp3 ogg wav; do
+for _e in ogg wav mp3; do
     if [ -f "/lmepisowifi/hotspot/audio/bg_music.${_e}" ]; then
         BG_MUSIC="$(bust "/lmepisowifi/hotspot/audio/bg_music.${_e}" "/audio/bg_music.${_e}")"
         break
     fi
 done
 
-for _e in mp3 ogg wav; do
+for _e in ogg wav mp3; do
     if [ -f "/lmepisowifi/hotspot/audio/coin_sound.${_e}" ]; then
         COIN_SOUND="$(bust "/lmepisowifi/hotspot/audio/coin_sound.${_e}" "/audio/coin_sound.${_e}")"
         break
@@ -96,7 +96,7 @@ for _e in mp3 ogg wav; do
 done
 
 # NEW: Auto-detect insert coin background music
-for _e in mp3 ogg wav; do
+for _e in ogg wav mp3; do
     if [ -f "/lmepisowifi/hotspot/audio/insert_bg_music.${_e}" ]; then
         INSERT_BG_MUSIC="$(bust "/lmepisowifi/hotspot/audio/insert_bg_music.${_e}" "/audio/insert_bg_music.${_e}")"
         break

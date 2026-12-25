@@ -143,7 +143,9 @@ case "$ACT" in
                 _LOCKD="/lmepisowifi/modules/${_sid}.installing"
                 _lp=$($BB cat "$_LOCKD/pid" 2>/dev/null | $BB tr -d ' \t\r\n')
                 if [ ! -d "$_LOCKD" ] || { [ -n "$_lp" ] && ! kill -0 "$_lp" 2>/dev/null; }; then
-                    ST="done"; RES='{"ok":false,"error":"install_interrupted"}'
+                    # or it ended just now: the lock goes first, then the result is written
+                    sleep 1; ST=$(cat "$_STATUSF" 2>/dev/null); RES=$(cat "$_RESULTF" 2>/dev/null)
+                    case "$RES" in {*}) ST="done" ;; *) ST="done"; RES='{"ok":false,"error":"install_interrupted"}' ;; esac
                 fi
                 ;;
         esac

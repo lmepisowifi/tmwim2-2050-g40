@@ -444,7 +444,9 @@ var _errorMessages = {
     'extract_failed':        'Could not unpack the downloaded module — try again.',
     'bad_module_payload':    'The downloaded module was missing expected files — try again.',
     'install_interrupted':   'The device lost track of this install (possibly a reboot or power loss) — please try again.',
-    'apply_failed':          'Could not write the module to flash (the device may be out of storage) — nothing was changed; free some space and try again.'
+    'apply_failed':          'Could not write the module to flash (the device may be out of storage) — try again when some space is free. If it was an update, press Update again until it works.',
+    'no_space':              'There is too little free space in the router\'s flash. Nothing was changed. Remove a module or uploaded pictures and sounds, and try again.',
+    'no_ram':                'There is too little free memory to unpack this module. Nothing was changed. Restart the router and try again.'
 };
 function errorMessage(code){ return _errorMessages[code] || ('Failed (' + (code || 'unknown_error') + ').'); }
 

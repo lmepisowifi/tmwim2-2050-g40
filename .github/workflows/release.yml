@@ -76,6 +76,15 @@ jobs:
           set -euo pipefail
           VER="${GITHUB_REF_NAME#v}"
           REPO="${GITHUB_REPOSITORY}"
+          # A run that is started again for a version that is out would exchange its files on GitHub, and the checksums that the routers know would be
+          # wrong. An older version would take Dev back.
+          DEV=$(sed -n 's/^version=//p' channels/dev/manifest.txt 2>/dev/null | head -n 1); DEV=${DEV:-$(sed -n 's/^version=//p' manifest.txt | head -n 1)}
+          if [ "$DEV" = "$VER" ]; then echo "::notice::$VER is out already. Nothing was changed."; exit 0; fi
+          if [ "$(printf '%s\n%s\n' "$DEV" "$VER" | sort -V | tail -n 1)" = "$DEV" ]; then echo "::error::Dev has $DEV already, $VER is older. Nothing was changed."; exit 1; fi
+          # The tests looked at the tag, this packs main. What was pushed meanwhile is not tested.
+          if ! git diff --quiet "refs/tags/$GITHUB_REF_NAME" HEAD -- . ':(exclude)dist' ':(exclude)channels' ':(exclude)manifest.txt' ':(exclude)modules.txt' ':(exclude)sounds.txt' ':(exclude)hotspot/firmware' ':(exclude)*.md' ':(exclude)tests'; then
+            echo "::error::The code on main changed after $GITHUB_REF_NAME was tagged. $VER is not released, make a new release."; exit 1
+          fi
           FW=$(sed -n 's/.*#define[[:space:]]\+FW_VERSION[[:space:]]\+"\([^"]*\)".*/\1/p' hotspot/nodemcucodeholder)
           mkdir -p dist
           TAR="dist/lmepisowifi-$VER.tar.gz"
@@ -366,6 +375,14 @@ jobs:
           # sha256 values can never be stale on main; unchanged -> nothing to commit.
           sh sounds_manifest.sh
           git add -f "$CH/manifest.txt" "$CH/modules.txt" "$CH/CHANGELOG.md" sounds.txt hotspot/firmware/coin_nodemcu.bin "$TAR"
+          # dist/ is only the copy at jsDelivr, which officially takes repositories up to 50 MB: above its limit no router would hear of an update any
+          # more. Kept: the versions of the channels and the newest three. For all others the routers use the release on GitHub.
+          KEEP=$( { cat manifest.txt channels/*/manifest.txt | sed -n 's/^version=//p'; git ls-files dist | sed -n 's,^dist/lmepisowifi-\([0-9][0-9.]*\)\.tar\.gz$,\1,p' | sort -V | tail -n 3; } | sort -u)
+          for x in $(git ls-files dist | sed -n 's,^dist/lmepisowifi-\([0-9][0-9.]*\)\.tar\.gz$,\1,p'); do
+            grep -qxF "$x" <<<"$KEEP" || git rm -q --cached "dist/lmepisowifi-$x.tar.gz"
+          done
+          MB=$(git ls-files -s | awk '{print $2}' | git cat-file --batch-check='%(objectsize)' | awk '{s += $1} END {print int(s / 1000000)}')
+          [ "$MB" -lt 45 ] || echo "::warning::The files on main are $MB MB together. jsDelivr, where the routers look for updates, officially allows 50."
           git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER, acs $AC_VER)" || echo "nothing to commit"
           # A commit that arrived on main while this ran: the push was refused, the release existed, and no router heard of it.
           for n in 1 2 3 4 5; do

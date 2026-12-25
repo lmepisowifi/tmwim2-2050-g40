@@ -2,12 +2,13 @@
 # The most important test: a router with the release before, and the one that Stable has, installs this version with ITS OWN ota.sh and keeps everything.
 # The packages come from the real steps of release.yml and promote.yml. Hotspot on, switched off, not installed; automatic updates on and off.
 # timeout: 300
-. "$(dirname "$0")/../lib/env.sh"
+. "$(dirname "$0")/../lib/env.sh" || exit 1
 [ -n "$1" ] || { mount -t tmpfs t /mnt; S=/mnt/gh; SRV=/mnt/srv; }
 . "$LIB/updates.sh"
 
 if [ -n "$1" ]; then # one router: REF on|off|gone AUTO NEW-VERSION then(next|rollback)
     FROM_=$1 HS=$2 AUTO=$3 NEW=$4 THEN=$5; was=${FROM_#v}; N="$was, hotspot $HS"; cp -rs /mnt/srv/. "$SRV"
+    [ $HS != gone ] || stub dirname 'exit 127' # one router without our extra commands: the old ota.sh loses files of www2 there, and the new one has to bring them back
     REG=$(git -C "$REPO" show "$FROM_:modules.txt" | awk '/^id=/{c=substr($0,4)} c=="hotspot"&&/^version=/{print substr($0,9);exit}'); HOTSPOT_VERSION=$REG up_router $FROM_ $HS; [ -s $L/ota.sh ] || { ck "the files of $FROM_ are in the repository's history" no yes; finish; }
     if [ $HS = on ]; then want=$HS_ON; wait_for '[ "$(hs_state)" = "$want" ]' 60 && ! busy || ck "$N: the hotspot runs before the update" "$(hs_state)" "$want"; quiet; else want=$HS_OFF; fi
     state() { [ $HS != on ] || wait_for '[ "$(hs_state)" = "$want" ]' 60; ck "$1: the hotspot is in the state it was in" "$(hs_state)" "$want"; ck "$1: HOTSPOT_ENABLED" "$(gget HOTSPOT_ENABLED)" "$([ $HS = on ] && echo 1 || echo 0)"
@@ -49,7 +50,7 @@ ck "promote.yml gives it to Stable" "$(gh_promote stable)" 0; ck "every router h
 gh_serve; rm -rf "$S/ci" "$S/w"
 # Stable can be some releases behind: the routers of the customers jump from there
 stable=$(sed -n 's/^version=//p' "$REPO/manifest.txt"); git -C "$REPO" rev-parse -q --verify "v$stable^{commit}" > /dev/null && [ "v$stable" != "$OLD" ] || stable=
-one() { IN_TEST= S= SRV= bash "$0" "$@" > "/mnt/out.$1.$2" 2>&1 < /dev/null; grep -q '^RESULT' "/mnt/out.$1.$2" || printf '  FAIL this part of the test stopped half-way\nRESULT 0 ok, 1 failed\n' >> "/mnt/out.$1.$2"; }
+one() { IN_TEST= S= SRV= PATH=${PATH#/tmp/b:} bash "$0" "$@" > "/mnt/out.$1.$2" 2>&1 < /dev/null; grep -q '^RESULT' "/mnt/out.$1.$2" || printf '  FAIL this part of the test stopped half-way\nRESULT 0 ok, 1 failed\n' >> "/mnt/out.$1.$2"; }
 # They wait most of the time, so all of them run at once
 one "$OLD" on 1 "$NEXT" next & one "$OLD" off 0 "$NEXT" rollback & one "$OLD" gone 0 "$NEXT" next &
 if [ -n "$stable" ]; then one "v$stable" on 0 "$NEXT" rollback & one "v$stable" off 1 "$NEXT" next & fi; wait

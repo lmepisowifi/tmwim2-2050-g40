@@ -1,7 +1,7 @@
 #!/bin/bash
 # WLAN > WiFi Basic, "2.4 GHz backup" of the repeater: it takes over when 5 GHz is gone, also after an update, whose files come without the right to run.
 # Real bridges and packets: two cables are the two radios, their other ends are in a second network, the one of the main router. Both open at once = a loop.
-. "$(dirname "$0")/../lib/env.sh"
+. "$(dirname "$0")/../lib/env.sh" || exit 1
 command -v /usr/sbin/ebtables > /dev/null || { echo "ebtables is not installed"; exit 2; }
 mount -t sysfs s /sys; router; rm /tmp/b/ebtables; mkdir -p /tmp/{proc,up,uz}; export RB_PROC=/tmp/proc RB_UDP=/tmp/uz RB_STEP=1 RB_DOWN=3 RB_BOOTWAIT=5 RB_STABLE=3 RB_TRY=8 RB_PAUSE=8
 # the settings as they are in the flash: what "mib commit" saved

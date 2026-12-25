@@ -19,7 +19,7 @@ sect "installing that goes wrong"
 cp -r $SRV /tmp/good; again() { rm -rf $SRV; cp -r /tmp/good $SRV; }; none() { ck "$1: the page says why" "$R" "$2"; off "$1"; ck "$1: no lock is left" "$(ls $L/modules | grep -c installing)" 0; again; }
 sed -i '0,/^sha256=..../s//sha256=0000/' $SRV/main/modules.txt; install "wrong checksum"; none "wrong checksum" checksum_mismatch; echo 200000 > $SRV/cutpack; install "cut off"; none "cut off" checksum_mismatch
 sed -i '0,/^url=/s,^url=.*,url=https://github.com/somebody/else/releases/download/v1/x.tar.gz,' $SRV/main/modules.txt; install "package of another repository"; none "package of another repository" url_outside_repo
-touch $SRV/down; install "no server"; none "no server" registry_fetch_failed; mount -o remount,size=$(($(du -sk $L | cut -f1) + 700))k $L; install "full flash"; mount -o remount,size=300m $L; none "full flash" apply_failed
+touch $SRV/down; install "no server"; none "no server" registry_fetch_failed; mount -o remount,size=$(($(du -sk $L | cut -f1) + 700))k $L; install "full flash"; mount -o remount,size=300m $L; none "full flash" no_space
 
 sect "install it"
 install "installed"; ck "installed: the version" "$R $(cat $L/modules/hotspot.version)" "9.0.0 9.0.0"; on "installed"; ck "installed: all its files and pages" "$(files) $(page_code hotspot.html)" "$ALL 200"; settings "installed"

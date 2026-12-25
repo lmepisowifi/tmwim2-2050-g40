@@ -228,8 +228,10 @@ reg_field() { # reg_field <file> <id> <key>
 # ── State helpers ───────────────────────────────────────────────────────────
 state_of()   { [ -f "$MODDIR/$1.state" ] && $BB tr -d ' \t\r\n' < "$MODDIR/$1.state" || echo ""; }
 version_of() { [ -f "$MODDIR/$1.version" ] && $BB tr -d ' \t\r\n' < "$MODDIR/$1.version" || echo ""; }
-set_state()  { printf '%s\n' "$2" > "$MODDIR/$1.state"; busybox sync 2>/dev/null; }
-set_version(){ printf '%s\n' "$2" > "$MODDIR/$1.version"; busybox sync 2>/dev/null; }
+# Beside it and renamed: emptied first and then written, a power cut left it empty, and an empty state of Tailscale or Access Points means "remove"
+put_word()   { [ "$(cat "$1" 2>/dev/null)" = "$2" ] && return 0; printf '%s\n' "$2" > "$1.new" && busybox sync 2>/dev/null; mv "$1.new" "$1"; busybox sync 2>/dev/null; }
+set_state()  { put_word "$MODDIR/$1.state" "$2"; }
+set_version(){ put_word "$MODDIR/$1.version" "$2"; }
 
 # ── Install lock ─────────────────────────────────────────────────────────────
 # Stops two installs of the SAME module from running at once — an impatient
@@ -335,6 +337,12 @@ hotspot_data_flush() {
     return 0
 }
 hotspot_stop() {
+    # One that is still starting too: the new one gave way to it, while it went on without the coin slot, or read on in the middle of the new file
+    _hs_p=""; { read -r _hs_p < /tmp/lmehspt.starting/pid; } 2>/dev/null
+    if [ -n "$_hs_p" ] && $BB grep -q lmehspt "/proc/$_hs_p/cmdline" 2>/dev/null; then
+        kill -9 "$_hs_p" 2>/dev/null; log "the hotspot was still starting: ended, it starts again afterwards"
+    fi
+    rm -f /tmp/lmehspt.starting/pid; rmdir /tmp/lmehspt.starting 2>/dev/null
     hotspot_data_flush
     [ -f /tmp/hotspot_watchdog.pid ] && { kill -9 "$(cat /tmp/hotspot_watchdog.pid)" 2>/dev/null; rm -f /tmp/hotspot_watchdog.pid; }
     [ -f /tmp/hotspot_dhcp.pid ] && { kill -9 "$(cat /tmp/hotspot_dhcp.pid)" 2>/dev/null; rm -f /tmp/hotspot_dhcp.pid; }
@@ -376,14 +384,25 @@ preserve_assets() {
     # snapshot untouched whenever there's no live install to take it from.
     [ "$(state_of "$1")" = "installed" ] || return 0
     _a="$ROOT/hotspot_data/$1.assets"
-    rm -rf "$_a"; mkdir -p "$_a/img" "$_a/audio"
-    if [ -d "$ROOT/hotspot/img" ]; then
-        for f in "$ROOT"/hotspot/img/promo[1-5].* "$ROOT"/hotspot/img/portal_logo.* "$ROOT/hotspot/img/favicon.ico"; do
-            [ -e "$f" ] && cp -a "$f" "$_a/img/" 2>/dev/null
-        done
-    fi
-    [ -d "$ROOT/hotspot/audio" ] && cp -a "$ROOT"/hotspot/audio/* "$_a/audio/" 2>/dev/null
+    rm -rf "${_a:?}"; mkdir -p "$_a/img" "$_a/audio"
+    # moved, not copied: this is only for a removal, and a full flash (a good reason to remove something) has no room for a second copy
+    for f in "$ROOT"/hotspot/img/promo[1-5].* "$ROOT"/hotspot/img/portal_logo.* "$ROOT/hotspot/img/favicon.ico"; do
+        [ -e "$f" ] && mv "$f" "$_a/img/" 2>/dev/null
+    done
+    for f in "$ROOT"/hotspot/audio/*; do [ -e "$f" ] && mv "$f" "$_a/audio/" 2>/dev/null; done
     busybox sync 2>/dev/null
+}
+# keep_uploads STAGE: takes out of a new version what the owner has a file of his own for, or has switched off. So these files are never touched.
+keep_uploads() {
+    for f in "$ROOT"/hotspot/img/promo[1-5].* "$ROOT"/hotspot/img/portal_logo.* "$ROOT/hotspot/img/favicon.ico"; do
+        [ -e "$f" ] && rm -f "${1:?}/hotspot/img/${f##*/}" 2>/dev/null
+    done
+    # by slot: a shipped coin_sound.mp3 beside an uploaded coin_sound.ogg was played instead of it
+    for f in "$ROOT"/hotspot/audio/*; do [ -e "$f" ] || continue; f=${f##*/}; rm -f "${1:?}/hotspot/audio/${f%.*}".* 2>/dev/null; done
+    [ -f "$ROOT/hotspot_data/.audio_cleared" ] && while read -r f; do
+        case "$f" in ''|*[!a-z_]*) ;; *) rm -f "${1:?}/hotspot/audio/${f:?}".* 2>/dev/null ;; esac
+    done < "$ROOT/hotspot_data/.audio_cleared"
+    return 0
 }
 restore_assets() {
     _a="$ROOT/hotspot_data/$1.assets"
@@ -446,9 +465,9 @@ mod_postinstall() {   # $2 = stopped: an update of a hotspot that the admin had 
         acs)       [ -f "$ACS_CTL" ] && sh "$ACS_CTL" postinstall >/dev/null 2>&1 </dev/null ;;
     esac
 }
-mod_prestop() {   # stop services + rescue data BEFORE files are removed
+mod_prestop() {   # stop services; $2 = remove: also rescue data, BEFORE files are removed
     case "$1" in
-        hotspot)   hotspot_stop; preserve_assets hotspot ;;
+        hotspot)   hotspot_stop; [ "$2" = remove ] && preserve_assets hotspot ;;
         tailscale) [ -x "$TS_CTL" ] && "$TS_CTL" preuninstall >/dev/null 2>&1 ;;
         acs)       [ -f "$ACS_CTL" ] && sh "$ACS_CTL" preuninstall >/dev/null 2>&1 </dev/null ;;
     esac
@@ -527,6 +546,56 @@ postremove_pending() {
 # and after every base OTA. Migrates first-seen devices, and makes an
 # uninstall stick (a base OTA that re-lays a module's files gets undone here).
 # ============================================================
+# An update of Tailscale takes its line out of the start file and puts it back at the end. After a power cut in between it was on, and never started.
+heal_ts_boot() {
+    _hs="$ROOT/www2/sh/startup.sh"
+    $BB grep -q '^TS_ENABLED="*1"*' /config/tailscale/config.env 2>/dev/null || return 0
+    $BB grep -q '^# --- BEGIN_TAILSCALE ---' "$_hs" 2>/dev/null && ! $BB grep -q '^( */lmepisowifi/tailscale/tailscale_ctl.sh boot )' "$_hs" || return 0
+    $BB awk '{ print } /^# --- BEGIN_TAILSCALE ---/ { print "( /lmepisowifi/tailscale/tailscale_ctl.sh boot ) &" }' "$_hs" > "$_hs.new" && [ -s "$_hs.new" ] \
+        && chmod 755 "$_hs.new" && mv "$_hs.new" "$_hs" && log "reconcile: Tailscale is on, its line in the start file was missing"
+    rm -f "${_hs:?}.new" 2>/dev/null; busybox sync 2>/dev/null
+}
+
+# ── Room, and putting the new files in place ────────────────────────────────
+kb_free() { $BB df -k "$1" 2>/dev/null | $BB awk 'END { print $(NF-2) + 0 }'; }
+kb_total() { $BB df -k "$1" 2>/dev/null | $BB awk 'END { print $(NF-4) + 0 }'; }
+# room_ram BYTES: the package and its unpacked files are in /tmp, which is RAM, at the same time
+room_ram() {
+    [ "${1:-0}" -gt 0 ] 2>/dev/null || return 0
+    _rr=$(( $1 / 1000 * 22 / 10 + 4000 ))
+    _rm=$($BB awk '/^MemAvailable:/ { a = $2 } /^MemFree:/ { f = $2 } END { print (a == "" ? f : a) + 0 }' /proc/meminfo 2>/dev/null)
+    [ "${_rm:-0}" -eq 0 ] || [ "$_rm" -ge "$_rr" ] || { log "install: $_rr kB of memory are needed, $_rm are free"; return 1; }
+    [ "$(kb_total /tmp)" -eq 0 ] || [ "$(kb_free /tmp)" -ge "$_rr" ] || { log "install: $_rr kB are needed in /tmp, $(kb_free /tmp) are free"; return 1; }
+    return 0
+}
+# place STAGE ID: 0 = all is ready beside the old files (PLACE=stage), or there is room to do it one by one (PLACE=each). 1 = too little flash.
+# Until here the module runs and nothing of it was touched.
+place() {
+    _pt="$ROOT/.mod_stage.$2"; rm -rf "${_pt:?}"
+    _pn=$($BB du -sk "$1" | $BB awk '{ print $1 }'); _pf=$(kb_free "$ROOT")
+    if [ "$_pf" -gt $((_pn + 1000)) ] && cp -a "$1" "$_pt" 2>>"$LOG"; then busybox sync 2>/dev/null; PLACE=stage; return 0; fi
+    rm -rf "${_pt:?}"; busybox sync 2>/dev/null
+    # not enough for a second copy of all: enough for what it grows, and a second copy of its biggest file?
+    _po=$(cd "$1" && $BB find . -type f | while read -r _x; do [ -f "$ROOT/$_x" ] && $BB du -k "$ROOT/$_x"; done | $BB awk '{ s += $1 } END { print s + 0 }')
+    _pb=$(cd "$1" && $BB find . -type f | while read -r _x; do $BB du -k "$_x"; done | $BB sort -rn | $BB awk 'NR == 1 { print $1 + 0 }')
+    _pf=$(kb_free "$ROOT"); _pn=$((_pn > _po ? _pn - _po : 0)); PLACE=each; mkdir -p "$_pt"
+    [ "$_pf" -gt $((_pn + _pb + 1000)) ] && return 0
+    rm -rf "${_pt:?}"; log "install: $((_pn + _pb + 1000)) kB of flash are needed, $_pf are free"; return 1
+}
+# move_in STAGE ID: every file is replaced by a rename, so there is an old or a new one, never a half one
+move_in() {
+    _mt="$ROOT/.mod_stage.$2"; [ "$PLACE" = stage ] && _ms="$_mt" || _ms="$1"
+    (cd "$_ms" && $BB find . -type d) | while read -r _x; do mkdir -p "$ROOT/$_x" || echo x; done | $BB grep -q x && return 1
+    _mb=$( (cd "$_ms" && $BB find . ! -type d) | while read -r _x; do
+        # onto a link to a folder (hotspot/custom, the owner's portal) mv would put the file INTO that folder
+        [ -L "$ROOT/$_x" ] && rm -f "$ROOT/${_x:?}"
+        if [ "$PLACE" = stage ]; then mv "$_ms/$_x" "$ROOT/$_x"
+        else cp -a "$_ms/$_x" "$ROOT/$_x.mod_new" && mv "$ROOT/$_x.mod_new" "$ROOT/$_x" || { rm -f "$ROOT/${_x:?}.mod_new"; false; }; fi 2>>"$LOG" || { echo "$_x"; break; }
+    done)
+    rm -rf "${_mt:?}"; busybox sync 2>/dev/null
+    [ -z "$_mb" ] || { log "install: could not write $_mb"; return 1; }
+}
+
 do_reconcile() {
     for _id in $MODULES; do
         # The install lock is on ubifs, so one orphaned by a power cut outlives
@@ -539,7 +608,15 @@ do_reconcile() {
             log "reconcile: cleared stale install lock for $_id"
         fi
         gc_legacy_assets "$_id"
+        # what an update that a power cut ended left behind
+        if [ -d "$ROOT/.mod_stage.$_id" ]; then
+            rm -rf "${ROOT:?}/.mod_stage.${_id:?}"
+            $BB find "$ROOT" -name '*.mod_new' -type f | while read -r _x; do rm -f "${_x:?}"; done
+        fi
         _st=$(state_of "$_id")
+        # an empty state file (a power cut), but the program and its version are there: it was installed
+        if [ -z "$_st" ] && [ -f "$MODDIR/$_id.state" ] && files_present "$_id" && [ -n "$(version_of "$_id")" ]; then _st=installed; set_state "$_id" installed; fi
+        [ "$_id" = tailscale ] && [ "$_st" = installed ] && heal_ts_boot
         if [ -z "$_st" ]; then
             if migrate_installed "$_id"; then
                 _st="installed"; set_state "$_id" installed
@@ -553,7 +630,7 @@ do_reconcile() {
         if [ "$_st" = "uninstalled" ]; then
             if files_present "$_id"; then
                 log "reconcile: removing $_id files (state=uninstalled)"
-                mod_prestop "$_id"
+                mod_prestop "$_id" remove
                 mod_preremove "$_id"
                 remove_files "$_id"
                 mod_postremove "$_id"
@@ -581,6 +658,7 @@ do_install() {
     case " $MODULES " in *" $_id "*) : ;; *) echo '{"ok":false,"error":"unknown_module"}'; return 1 ;; esac
 
     if ! acquire_install_lock "$_id"; then
+        [ -d "$(lock_dir_for "$_id")" ] || { log "install: cannot write to the flash"; echo '{"ok":false,"error":"no_space"}'; return 1; }
         log "install: $_id already has an install in progress — refusing to start a second one"
         echo '{"ok":false,"error":"install_in_progress"}'; return 1
     fi
@@ -619,6 +697,9 @@ do_install() {
         *) release_install_lock "$_id"; echo '{"ok":false,"error":"url_outside_repo"}'; return 1 ;;
     esac
 
+    if ! room_ram "${_size:-0}"; then
+        rm -rf "${_DL:?}"; release_install_lock "$_id"; echo '{"ok":false,"error":"no_ram"}'; return 1
+    fi
     # fetch_large_retry sets its own "downloading"/"download_retry_N" status
     # as it goes — see its definition above for why a single stall no longer
     # means giving up immediately.
@@ -655,12 +736,14 @@ do_install() {
     [ "$_id" = hotspot ] && [ "$_was" = installed ] && $BB grep -Eq '^HOTSPOT_ENABLED="?0"?[[:space:]]*$' "$GLOBALS" 2>/dev/null && _run=stopped
     [ "$_id" = tailscale ] && [ "$_was" != installed ] && _run=fresh
     set_mod_status "applying"
+    [ "$_id" = hotspot ] && [ "$_was" = installed ] && keep_uploads "$_base"
+    if ! place "$_base" "$_id"; then
+        rm -rf "${_DL:?}"; release_install_lock "$_id"; echo '{"ok":false,"error":"no_space"}'; return 1
+    fi
     mod_prestop "$_id" 2>/dev/null
-    # cp's exit status used to be ignored: on a full ubifs the module was left
-    # half-copied but recorded as installed (ok:true) with the service stopped.
-    if ! cp -a "$_base/." "$ROOT/" 2>>"$LOG"; then
-        log "install: $_id apply FAILED (cp error, flash full?) — state/version left unchanged"
-        rm -rf "$_DL"
+    if ! move_in "$_base" "$_id"; then
+        log "install: $_id apply FAILED — state/version left unchanged"
+        rm -rf "${_DL:?}"
         if [ "$_was" = installed ]; then
             mod_postinstall "$_id" "$_run"      # upgrade: best effort to bring the service back
         else
@@ -670,7 +753,9 @@ do_install() {
         echo '{"ok":false,"error":"apply_failed"}'; return 1
     fi
     chmod +x "$ROOT"/www2/cgi-bin/* 2>/dev/null
-    [ "$_id" = hotspot ]   && { chmod +x "$ROOT/lmehspt.sh" "$ROOT"/hotspot/cgi-bin/*.sh 2>/dev/null; restore_assets hotspot; }
+    [ "$_id" = hotspot ]   && { chmod +x "$ROOT/lmehspt.sh" "$ROOT"/hotspot/cgi-bin/*.sh 2>/dev/null
+                                # back from a removal. After an update a copy that an older version of this script had made is only old
+                                if [ "$_was" = installed ]; then rm -rf "${ROOT:?}/hotspot_data/hotspot.assets"; else restore_assets hotspot; fi; }
     [ "$_id" = tailscale ] && chmod +x "$ROOT"/tailscale/* 2>/dev/null
     rm -rf "$_DL"
 
@@ -693,7 +778,7 @@ do_uninstall() {
     # deleting anything, so a power cut mid-removal leaves "uninstalled" and the
     # next boot's reconcile finishes the job (it used to leave "installed" with
     # half the files gone, which nothing ever repaired).
-    mod_prestop "$_id"
+    mod_prestop "$_id" remove
     mod_preremove "$_id"
     # The Telegram bot is not part of the module (www2/sh/notify.sh): a boot line written by an older release still names the module's copy.
     if [ "$_id" = hotspot ] && $BB grep -q '^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &' "$ROOT/www2/sh/startup.sh" 2>/dev/null; then

@@ -109,6 +109,7 @@ _remove_self_from_registry() {
 # together at boot (startup.sh backgrounds them in parallel) cannot splice
 # their names together.
 echo $$ > "$PID_FILE"
+sha256sum "$0" 2>/dev/null | awk '{ print $1 }' > "/tmp/repurpose_${TARGET_IFACE}.sum"      # ota.sh starts this program again when an update changed it
 rp_registry_add "$TARGET_IFACE"
 printf '%s' "$DEFAULT_ROUTE" > "$DEFROUTE_FILE"
 printf '[%s] repurposeaswan started  iface=%s  pid=%s  default_route=%s\n' \

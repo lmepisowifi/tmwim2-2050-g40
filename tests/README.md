@@ -16,6 +16,11 @@ GitHub runs these before each release. When one fails, there is no release, and 
 2. Repair it and run `./release.sh "message"` again. It makes the next version number. The missing number does not matter.
 3. Only in an emergency, for example when GitHub itself has a problem: `./release.sh --skip-checks "message"`. Then nothing is tested. It still goes to Dev only.
 
+Two things to avoid:
+
+- **Do not press "Re-run" on an older release.** It would put its old packages and version numbers in place again. The newer releases refuse that, the ones made before this rule do not.
+- **Wait until Actions is empty** before the next `./release.sh` or `./release.sh promote`. GitHub keeps only one waiting job and drops the one before it.
+
 ## On your own computer
 
 Linux with root, git, gcc, make, python3 and node. For `pages/` and `admin/` also Go 1.24, Chrome and `pip install playwright`.

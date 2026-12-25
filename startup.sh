@@ -38,6 +38,19 @@
         grep -q '/etc/version' /proc/mounts || mount --bind /lmepisowifi/httpd/version.txt /etc/version
     fi
 
+    # --- STEP 1.1: Power cut in the middle of an update or rollback ---
+    # Two renames exchange a folder; between them it is only there under its other name. ota.sh goes on with the job at its next check.
+    _uj=$(busybox cat /lmepisowifi/.ota_job 2>/dev/null)
+    for _uc in www2 ota.sh module_ctl.sh defaults.env defaults.ota.env hotspot lmehspt.sh sch iptables; do
+        [ -e "/lmepisowifi/$_uc" ] && continue
+        case $_uc in hotspot|lmehspt.sh|sch|iptables) busybox grep -q '^uninstalled' /lmepisowifi/modules/hotspot.state 2>/dev/null && continue ;; esac
+        for _ux in .ota_rb .ota_old; do
+            [ -e "/lmepisowifi/$_uc$_ux" ] && busybox mv "/lmepisowifi/$_uc$_ux" "/lmepisowifi/$_uc" && break
+        done
+    done
+    # what such a job had unpacked or put aside fills the flash. A rollback still needs its parts
+    [ -d /lmepisowifi/.ota_stage ] && busybox rm -rf /lmepisowifi/.ota_stage
+    [ "$_uj" = rollback ] || busybox rm -rf /lmepisowifi/*.ota_rb
     # --- STEP 1.4: Block HTTP from WAN ---
     iptables -I INPUT ! -i br0 -p tcp --dport 80 -j DROP 2>/dev/null
     

@@ -26,7 +26,7 @@ touch $SRV/down; cgi ota.cgi check; ck "no server: the page gets an error and th
 
 sect "the flash is full"
 full() { mount -o remount,size=$(($(du -sk $L | cut -f1) + $1))k $L; }
-full 700; apply; same "no room for the package" failed; mount -o remount,size=300m $L
+for c in $COMP; do rm -rf "$L/$c.ota_old"; done; BEFORE=$(now | tr '\n' ' '); full 700; apply; same "no room for the package" failed; mount -o remount,size=300m $L
 # room for the package, but not for a big upload of the owner beside it
 head -c 9000000 /dev/zero > $L/hotspot/audio/bg_music.mp3; mkdir /tmp/x2; tar -xzf /tmp/good2/rel/v9.0.2/lmepisowifi-9.0.2.tar.gz -C /tmp/x2; for c in $COMP; do rm -rf "$L/$c.ota_old"; done; BEFORE=$(now | tr '\n' ' ')
 full $(($(du -sk /tmp/x2 | cut -f1) + 4000)); apply; same "no room for the owner's uploads" failed; ck "the upload is still there" "$(stat -c %s $L/hotspot/audio/bg_music.mp3)" 9000000; mount -o remount,size=300m $L; rm $L/hotspot/audio/bg_music.mp3
@@ -45,4 +45,8 @@ sect "good again"
 rm -f /tmp/ota.lock; for c in $COMP; do [ -e "$L/$c" ] || mv "$L/$c.ota_old" "$L/$c"; done; mkdir -p $SRV/main/dist; echo '<html>' > $SRV/main/dist/lmepisowifi-9.0.2.tar.gz; echo "url_mirror=$CDN/dist/lmepisowifi-9.0.2.tar.gz" >> $M
 mkdir -p /tmp/coin_sessions; echo 1 > /tmp/coin_sessions/0123456789abcdef; rm -f /tmp/ota_status; (sh $L/ota.sh apply > /tmp/out 2>&1 &); wait_for '[ "$(ota_state)" = waiting ]' 30; ck "a customer is inserting coins: the update waits" "$(ota_state) $(ver)" "waiting 9.0.1"; rm /tmp/coin_sessions/*
 wait_for '[ "$(ver)" = 9.0.2 ]' 30; quiet; ck "the mirror sends something else: taken from GitHub, and installed when the coins are in" "$(ver) $(ota_state)" "9.0.2 success"; settings "at the end"
+
+sect "the backup of the version before is in the way"
+rm -rf $SRV; mkdir -p /tmp/x3; tar -xzf /tmp/good2/rel/v9.0.2/lmepisowifi-9.0.2.tar.gz -C /tmp/x3; FROM=/tmp/x3 small_release 9.0.3; full 700; apply; mount -o remount,size=300m $L
+ck "it makes room and the update is installed" "$(ls -d $L/www2.ota_old 2>/dev/null) $(ver) $(ota_state)" "$L/www2.ota_old 9.0.3 success"
 finish

@@ -1274,6 +1274,10 @@ fi
 # ota.sh after an update, so a router without the Hotspot module is covered too. A bot that is off stays off; without sha256sum
 # nothing is done.
 if [ "$MSG" = "--bot-refresh" ] || [ "$MSG" = "--bot-restart" ]; then
+    # One at a time: of two at the same moment (ota.sh and the hotspot), each started a bot, and only one of them could be switched off
+    _RF_L=/tmp/telegram_bot.refresh; _RF_I=0
+    while ! mkdir "$_RF_L" 2>/dev/null; do _RF_I=$((_RF_I + 1)); [ "$_RF_I" -lt 15 ] || break; bb sleep 1; done
+    trap 'rmdir "$_RF_L" 2>/dev/null' EXIT
     _bot_alive || exit 0
     _RF_WHY="its settings were changed"
     if [ "$MSG" = "--bot-refresh" ]; then

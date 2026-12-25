@@ -1,6 +1,6 @@
 # A change of the WiFi, the LAN port or the DHCP mode that nobody confirms (because the router can't be reached any more) goes back completely
 # after 90 seconds. Here the 90 seconds are 2. And a change that is confirmed stays.
-. "$(dirname "$0")/../lib/env.sh"
+. "$(dirname "$0")/../lib/env.sh" || exit 1
 router; C=$L/www2/cgi-bin; sed -i 's/^\([A-Z_]*REVERT_TIMEOUT\)=90/\1=2/; s/^ADV_TIMEOUT=90/ADV_TIMEOUT=2/' $C/wlanbasic.cgi $C/wlanadvanced.cgi $C/lme.cgi
 ck "the time to confirm can be shortened for this test" "$(grep -cE '^(LAN_REVERT|DHCP_REVERT|REVERT|ADV)_TIMEOUT=2$' $C/wlanbasic.cgi $C/wlanadvanced.cgi $C/lme.cgi | cut -d: -f2 | tr '\n' ' ')" "1 1 3 "
 stub wlanapply 'echo "wlanapply $*" >> /tmp/calls; exit 0'; cp /tmp/b/wlanapply $L/www2/tool/wlanapply; for x in tc ip iptables ifconfig brctl arp; do stub $x "echo \"$x \$*\" >> /tmp/calls; exit 0"; done

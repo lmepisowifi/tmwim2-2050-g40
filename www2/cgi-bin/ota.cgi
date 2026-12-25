@@ -93,6 +93,11 @@ fi
 
 if [ "$REQUEST_METHOD" = "POST" ]; then
 
+    # The end of an update (coin slots, modules) runs on for some minutes after "success". A second job would not start then, and the page would wait for it
+    if echo "$QUERY_STRING $POST" | busybox grep -qE "action=(apply|rollback)" && busybox grep -q '^    busy)' "$OTA" && sh "$OTA" busy; then
+        printf 'Status: 409 Conflict\r\nContent-Type: text/plain\r\n\r\nAnother update is still being finished. Try again in a few minutes.'; exit 0
+    fi
+
     if echo "$QUERY_STRING $POST" | busybox grep -q "action=apply"; then
         # optional explicit version: version=1.2.3
         VER=$(echo "$POST" | busybox sed -n 's/.*version=\([0-9.][0-9.]*\).*/\1/p')
@@ -112,7 +117,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     if echo "$QUERY_STRING $POST" | busybox grep -q "action=setauto"; then
         AUTO=$(echo "$POST" | busybox sed -n 's/.*auto=\([01]\).*/\1/p'); [ -z "$AUTO" ] && AUTO=0
         _v=$(sh "$OTA" set_auto "$AUTO" 2>/dev/null)
-        json_hdr; printf '{"auto":"%s"}\n' "$_v"; exit 0
+        json_hdr
+        case "$_v" in 0|1) printf '{"auto":"%s"}\n' "$_v" ;; *) printf '{"error":"could not save the setting"}\n' ;; esac
+        exit 0
     fi
 
     if echo "$QUERY_STRING $POST" | busybox grep -q "action=setchannel"; then

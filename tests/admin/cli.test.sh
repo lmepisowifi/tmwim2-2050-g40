@@ -1,6 +1,6 @@
 #!/bin/bash
 # The command "tmwi" does the same as the pages: it asks the same programs, with the values unharmed, and leaves no session behind.
-. "$(dirname "$0")/../lib/env.sh"
+. "$(dirname "$0")/../lib/env.sh" || exit 1
 router; echo 1.2.3 > $L/VERSION; t() { sh $L/www2/sh/tmwi.sh "$@" 2>&1; }; echo 'HOTSPOT_INTERFACES="wlan0"' >> $L/globals.env
 for T in WLAN_MBSSIB_TBL WLAN1_MBSSIB_TBL; do for i in 0 1 2 3 4 5; do mib_set $T.$i.ssid "Net $i"; mib_set $T.$i.wlanDisabled $((i > 1)); mib_set $T.$i.encrypt 4; mib_set $T.$i.wlanMode 0; mib_set $T.$i.wlanBand 11; mib_set $T.$i.wpaPSK oldpassword; done; done; mib_set CHANNEL 36
 stub wanapply 'exit 0'; stub ip 'exit 0'; M=aa:bb:cc:00:00:01; : > /tmp/active_sessions.txt
