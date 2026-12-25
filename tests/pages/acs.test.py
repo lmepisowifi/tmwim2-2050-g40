@@ -38,6 +38,7 @@ try:
         t.answers.update({'acs/status': lambda f: ST, 'acs/api': lambda f: ask(t.query['m'], t.query['p'], f, t.query.get('q', '')), 'acs/set_enabled': lambda f: (ST.update(enabled=f['enabled'] == '1', running=f['enabled'] == '1'), {'ok': True})[1],
             'acs/allow_add': lambda f: (ST['allow'].append({'mac': f['mac'].lower(), 'name': f['name']}), {'ok': True})[1], 'acs/allow_del': lambda f: (ST.update(allow=[a for a in ST['allow'] if a['mac'] != f['mac']]), {'ok': True})[1],
             'modules/list': {'ok': True, 'modules': [{'id': 'hotspot', 'installed': True}, {'id': 'acs', 'installed': True}]}}); t.open('acs.html')
+        p.evaluate('FRESH = 1e9')       # the page asks for new values by itself: not in the middle of the checks below
         def said(): x = t.said(); t.hush(); return x
         ck('what to type into the access point', all(x in t.text('#login') for x in ('http://192.168.1.1:7557/acs', 'http://10.0.0.1:7557/acs', 'acs', 'pw')))
         ck('a name with < and > is text', 'Terrace <b>' in t.text('#allow')); ck('both are listed', P('#devs button').count(), 2); ck('Online', t.text('#devs').count('Online'), 2)
@@ -46,6 +47,10 @@ try:
         p.fill('#a-mac', '02:00:00'); t.hush(); t.posts.clear(); p.click('#a-add'); t.quiet(); ck('half a MAC address is not sent', t.posts, []); ck('and said', 'MAC address' in said())
         p.fill('#a-mac', '0200000000AA'); p.fill('#a-name', 'Garden & "bar"'); p.click('#a-add'); t.quiet(); ck('MAC without : and a name', ('acs/allow_add', {'mac': '02:00:00:00:00:AA', 'name': 'Garden & "bar"'}) in t.posts); ck('it is shown', 'Garden & "bar"' in t.text('#allow'))
         P('#allow button').first.click(); t.yes(); t.quiet(); ck('removed', 'Terrace' in t.text('#allow'), False)
+        # opened later: old values are shown at once, then those of now; what somebody types is left alone
+        P('#devs button', has_text='SER1').click(); t.quiet(); p.evaluate('FRESH = 0'); t.posts.clear(); P('#tabs [data-tab="wifi"]').click(); p.wait_for_function("document.querySelector('[data-role=read]') && /just now\\.$/.test(document.querySelector('[data-role=read]').textContent) && !/Asking/.test(document.querySelector('[data-role=read]').textContent)", timeout=30000); t.quiet()
+        ck('the values of now are asked for, once', [f.get('group') for k, f in t.posts], ['wifi']); P('#tabs [data-tab="wifi"]').click(); P('#tab .part [data-role="ssid"]').first.fill('typing'); p.wait_for_selector('[data-role=read] button', timeout=30000); ck('typing meanwhile: nothing is replaced', P('#tab .part [data-role="ssid"]').first.input_value(), 'typing')
+        P('[data-role=read] button').click(); t.quiet(); ck('until it is wanted', P('#tab .part [data-role="ssid"]').first.input_value() != 'typing'); ck('only one line in the history', sum(x['title'] == 'Refresh values' for x in ask('GET', f'devices/{DEV[1]}/tasks')), 1); p.evaluate('FRESH = 1e9'); p.click('#b-back'); t.quiet(); t.hush(); t.posts.clear()
         for m in (1, 2):
             n = {1: 'TR-098', 2: 'TR-181'}[m]; part = lambda i: P('#tab .part').nth(i); fld = lambda i, r: part(i).locator(f'[data-role="{r}"]')
             def tab(x): p.click(f'#tabs [data-tab="{x}"]'); t.quiet()
@@ -67,10 +72,10 @@ try:
             fld(0, 'password').fill('short'); ck(f'{n}: a short password is not sent', ('8 to 63' in save(0), t.posts), (True, []))
             fld(0, 'password').fill('p&ss=wörd1'); ck(f'{n}: nor one that phones write in different ways', ('8 to 63' in save(0), t.posts), (True, []))
             fld(0, 'password').fill('p&ss = <word>'); ck(f'{n}: a password', 'Saved' in save(0)); ck(f'{n}: it arrives', real(m, 'wifi', 'password', 0), 'p&ss = <word>')
-            t.pick(f'#tab .part:nth-child(1) [data-role="security"]', 'open'); ck(f'{n}: an open WiFi asks first', 'Saved' in save(0, yes=True)); ck(f'{n}: it is open', ask('GET', f'devices/{DEV[m]}/view/wifi')['instances'][0]['security']['mode'], 'open')
+            t.pick(f'#tab .part:nth-child(2) [data-role="security"]', 'open'); ck(f'{n}: an open WiFi asks first', 'Saved' in save(0, yes=True)); ck(f'{n}: it is open', ask('GET', f'devices/{DEV[m]}/view/wifi')['instances'][0]['security']['mode'], 'open')
             fld(0, 'enabled').click(); save(0); ck(f'{n}: switched off', real(m, 'wifi', 'enabled', 0), '0')
             if m == 2: ck('TR-181: the kinds of security that it has', part(1).locator('[data-role="security"] option').all_inner_texts(), ['Open, no password', 'WPA2', 'WPA3', 'WPA2 and WPA3'])
-            tab('ethernet'); ck(f'{n}: its ports', P('#tab .part').count(), 4 if m == 1 else 3); t.pick('#tab .part:nth-child(2) [data-role="speed"]', '100'); ck(f'{n}: speed of a port', ('Saved' in save(1, yes=True), real(m, 'ethernet', 'speed', 1)), (True, '100'))
+            tab('ethernet'); ck(f'{n}: its ports', P('#tab .part').count(), 4 if m == 1 else 3); t.pick('#tab .part:nth-child(3) [data-role="speed"]', '100'); ck(f'{n}: speed of a port', ('Saved' in save(1, yes=True), real(m, 'ethernet', 'speed', 1)), (True, '100'))
             tab('wan'); ck(f'{n}: one WAN profile', (part(0).locator('.part-head').inner_text().replace('\n', ' ').lower()), 'internet dhcp')
             if m == 1: ck('an address from the provider cannot be typed', fld(0, 'ip').count(), 0)
             N = lambda k: P(f'[data-role="new-{k}"]'); P('#tab > details > summary').click(); ck(f'{n}: only the fields of the kind', (N('username').is_visible(), N('ip').is_visible()), (False, False)); t.pick('[data-role="new-type"]', 'pppoe'); ck(f'{n}: PPPoE has a login', (N('username').is_visible(), N('ip').is_visible()), (True, False))

@@ -33,7 +33,9 @@ with chrome() as b:
         t = Admin(b, 'wan-profile.html', {'wan-profile/list': lambda f: dict(ANSWERS['wan-profile/list'], profiles=W4), 'wan-profile/set_dgw': dgw}); p = t.p; now = lambda: p.input_value('#dgw-sel'); t.open_()
         ck('WAN: the list shows the present default route, and there is nothing to apply', (now(), p.is_disabled('#dgw-save')), ('0', True)); ck('WAN: a bridge is not offered, a disabled profile cannot be chosen', p.evaluate("[...document.getElementById('dgw-sel').options].filter(o=>+o.value>=0).map(o=>[o.value,o.disabled])"), [['0', False], ['2', False], ['3', True]])
         t.pick('#dgw-sel', '2'); p.click('#dgw-save'); t.quiet(120); ck('WAN: it asks before the internet is moved', (t.posts, '<b>pppoe' in t.text('.lme-dlg-body')), ([], True)); t.yes(); t.open_(); ck('WAN: the default route is sent once', t.posts, [('wan-profile/set_dgw', {'idx': '2'})]); ck('WAN: and shown', now(), '2')
-        t.hush(); no.append(1); t.pick('#dgw-sel', '0'); p.click('#dgw-save'); t.yes(); t.open_(); ck('WAN: refused: said, and the list shows what the router has', ('could not stop it' in t.said(), now()), (True, '2')); ck('WAN: no script error', t.errors, []); t.close()
+        t.hush(); no.append(1); t.pick('#dgw-sel', '0'); p.click('#dgw-save'); t.yes(); t.open_(); ck('WAN: refused: said, and the list shows what the router has', ('could not stop it' in t.said(), now()), (True, '2')); 
+        t.answers['wan-profile/list'] = lambda f: dict(ANSWERS['wan-profile/list'], profiles=W4, other_wan='eth0.3.0'); t.open('wan-profile.html'); ck('WAN: a LAN port is the WAN: shown, and a profile cannot be chosen', (p.evaluate("document.getElementById('dgw-sel').selectedOptions[0].text"), p.is_disabled('#dgw-sel'), p.is_disabled('#dgw-save'), 'DHCP Client' in t.text('#dgw-hint')), ('eth0.3.0', True, True, True))
+        ck('WAN: no script error', t.errors, []); t.close()
 
     # ── Reboot ──
     with part('Reboot'):

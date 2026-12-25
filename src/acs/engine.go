@@ -119,6 +119,7 @@ type Session struct {
 	crawling  bool
 	crawlQ    []string
 	crawlSeen map[string]bool
+	names     map[string]bool // all that the running "getnames" has brought
 	gotNames  int
 	gotValues int
 	skipped   int
@@ -128,6 +129,7 @@ func (s *Session) resetOp(idx int) {
 	s.opIdx = idx
 	s.bulk, s.bulkInit = nil, false
 	s.crawling, s.crawlQ, s.crawlSeen = false, nil, nil
+	s.names = nil
 	s.gotNames, s.gotValues, s.skipped = 0, 0, 0
 }
 
@@ -237,6 +239,56 @@ func nonIdempotentBefore(t *Task, idx int) bool {
 	return false
 }
 
+// onlyReadingLeft: everything that changes something was accepted, and only the look at the result is missing
+func onlyReadingLeft(t *Task) bool {
+	changed := false
+	for i, o := range t.Ops {
+		reads := strings.HasPrefix(o.Kind, "get")
+		if i >= t.Idx && !reads {
+			return false
+		}
+		changed = changed || i < t.Idx && !reads
+	}
+	return changed
+}
+
+// transferDone takes the report about a file (firmware) that a device was told to load. It comes minutes later, often after a restart.
+func (e *Engine) transferDone(dev string, n *cwmp.Node) {
+	var id int64
+	if _, err := fmt.Sscanf(n.ChildText("CommandKey"), "acs-task-%d", &id); err != nil {
+		return
+	}
+	code, text := "0", ""
+	if f := n.Child("FaultStruct"); f != nil {
+		code, text = strings.TrimSpace(f.ChildText("FaultCode")), f.ChildText("FaultString")
+	}
+	e.st.UpdateTask(dev, id, func(d *Device, t *Task) {
+		if code == "" || code == "0" {
+			t.Results = append(t.Results, OpResult{Kind: "download", Status: "ok", Detail: "the device has loaded the file"})
+			return
+		}
+		t.State, t.Error = "failed", strings.TrimSpace(code+": "+text)
+		log.Printf("acs: %s could not load the file of task %d: %s", dev, id, t.Error)
+	})
+}
+
+// prune removes the names that a complete list of the device does not have any more: a WAN profile deleted on its own page, for example
+func (e *Engine) prune(s *Session, path string) {
+	seen := s.names
+	s.names = nil
+	e.st.Update(s.DeviceID, func(d *Device) {
+		// a list that is much shorter than before is more likely a device that does not tell all
+		if path != d.Root || s.skipped > 0 || len(seen)*2 < len(d.Params) {
+			return
+		}
+		for n := range d.Params {
+			if !seen[n] && n != d.Root {
+				delete(d.Params, n)
+			}
+		}
+	})
+}
+
 // abort is called when a session ends with its task unfinished.
 func (e *Engine) abort(s *Session, why string) {
 	if s.TaskID == 0 {
@@ -248,6 +300,8 @@ func (e *Engine) abort(s *Session, why string) {
 			return
 		}
 		switch {
+		case onlyReadingLeft(t): // a new name or a WAN profile restarts the network of many devices, so they leave before it is read again
+			t.State = "done"
 		case nonIdempotentBefore(t, t.Idx):
 			t.State, t.Error = "failed", "session ended mid-way ("+why+"); not retried automatically because earlier steps already changed the device"
 		case t.Attempts >= 3:
@@ -348,6 +402,7 @@ func (e *Engine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case env.Method == "TransferComplete":
+		e.transferDone(sess.DeviceID, env.Body)
 		e.writeEnvelope(w, sess, env.ID, cwmp.TransferCompleteResponseBody())
 	case env.Method == "GetRPCMethods":
 		e.writeEnvelope(w, sess, env.ID, cwmp.GetRPCMethodsResponseBody([]string{"GetRPCMethods", "Inform", "TransferComplete"}))
@@ -411,7 +466,7 @@ func (e *Engine) handleInform(w http.ResponseWriter, r *http.Request, env *cwmp.
 
 	known := e.st.UpsertDevice(id, func(d *Device, created bool) {
 		d.Manufacturer, d.OUI, d.ProductClass, d.Serial = inf.DeviceID.Manufacturer, inf.DeviceID.OUI, inf.DeviceID.ProductClass, inf.DeviceID.SerialNumber
-		d.NS, d.IP, d.LastInform, d.LastEvents = env.NS, ip, now, inf.Events
+		d.NS, d.IP, d.LastInform, d.LastEvents, d.seen = env.NS, ip, now, inf.Events, time.Now()
 		for _, p := range inf.Params {
 			d.setParam(p.Name, p.Value, p.Type, now)
 			switch {
@@ -440,8 +495,13 @@ func (e *Engine) handleInform(w http.ResponseWriter, r *http.Request, env *cwmp.
 	need := false
 	if bootstrap { // new, or everything was erased: the login that it had is gone too
 		e.st.Update(id, func(d *Device) {
-			if d.Discovered {
+			if d.Discovered || d.Provisioned || d.CRPass != "" { // (after a restart of this program only the login is known)
 				d.CRUser, d.CRPass, d.Provisioned, d.Discovered = "", "", false, false
+				now := map[string]*Param{} // the old passwords and WAN profiles do not exist any more either
+				for _, p := range inf.Params {
+					now[p.Name] = d.Params[p.Name]
+				}
+				d.Params = now
 			}
 		})
 	}
@@ -581,6 +641,9 @@ func (e *Engine) next(s *Session) []byte {
 			continue
 		}
 		if sent == nil {
+			if op.Kind == "getnames" && !op.NextLevel {
+				e.prune(s, op.Path)
+			}
 			e.advance(s, "ok", e.summary(s, op))
 			continue
 		}
@@ -825,6 +888,12 @@ func (e *Engine) onResponse(s *Session, env *cwmp.Envelope) {
 			}
 		})
 		s.gotNames += len(infos)
+		if s.names == nil {
+			s.names = map[string]bool{}
+		}
+		for _, i := range infos {
+			s.names[i.Name] = true
+		}
 		if s.crawling {
 			for _, i := range infos {
 				if strings.HasSuffix(i.Name, ".") && i.Name != sent.Path && !s.crawlSeen[i.Name] {
@@ -833,6 +902,9 @@ func (e *Engine) onResponse(s *Session, env *cwmp.Envelope) {
 			}
 			s.sent = nil
 			return
+		}
+		if !sent.Next {
+			e.prune(s, sent.Path)
 		}
 		e.advance(s, "ok", fmt.Sprintf("%d names", len(infos)))
 	case "get", "getall":

@@ -241,7 +241,26 @@ async function head() {
     fill($id('tabs')); TABS.forEach(function(t) { $id('tabs').append(el('button', { type:'button', role:'tab', class:t[0] === tab ? 'on' : '', 'aria-selected':String(t[0] === tab), 'data-tab':t[0], onclick:function(){ show(t[0]); } }, t[1])); });
     return true;
 }
-async function show(t) {
+// "Read 5 min ago" above the values, and the device is asked for new ones. What somebody is typing meanwhile is left alone
+function readText(s) { return s < 0 ? '' : s < 90 ? 'Read just now.' : 'Read ' + (s < 5400 ? Math.round(s / 60) + ' min' : s < 129600 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' days') + ' ago.'; }
+var FRESH = 60;       // seconds
+async function live(b, t, n, age, again) {
+    var h = el('p', { class:'hint', role:'status', 'data-role':'read' }, readText(age)), used = false, use = function() { used = true; }; b.prepend(h);
+    if (again || age < FRESH || !(cur.ago >= 0 && cur.ago < 700)) return;
+    ['pointerdown', 'keydown', 'input'].forEach(function(e) { b.addEventListener(e, use); });
+    h.textContent = readText(age) + ' Asking for the values of now…';
+    var r = await api('POST', dev('refresh'), { group:t, connect:true }), id = r && r.task && r.task.id, t0 = Date.now(), k = null;
+    while (id && n === seq && cur && Date.now() - t0 < 25000 && !(k && /done|failed|cancelled/.test(k.state))) {
+        await new Promise(function(x){ setTimeout(x, 1200); });
+        var L = n === seq && cur && await api('GET', dev('tasks')); k = Array.isArray(L) && L.filter(function(x){ return x.id === id; })[0];
+    }
+    ['pointerdown', 'keydown', 'input'].forEach(function(e) { b.removeEventListener(e, use); });
+    if (n !== seq || !cur) return;
+    if (!k || k.state !== 'done') { h.textContent = readText(age); return; }
+    if (!used) { show(t, true); return; }
+    fill(h, 'There are newer values. ', el('button', { type:'button', class:'btn btn-sm btn-outline-secondary', onclick:function(){ show(t, true); } }, 'Show them'));
+}
+async function show(t, again) {
     tab = t; var n = ++seq, b = $id('tab');
     [].forEach.call($id('tabs').children, function(x) { var on = x.getAttribute('data-tab') === t; x.className = on ? 'on' : ''; x.setAttribute('aria-selected', String(on)); });
     fill(b, el('div', { class:'empty-state' }, 'Loading…'));
@@ -258,6 +277,7 @@ async function show(t) {
     if (!d.instances.length) b.append(el('div', { class:'empty-state' }, { wifi:'This device tells nothing about WiFi over TR-069.', ethernet:'This device tells nothing about its LAN ports over TR-069.', wan:'No WAN profile. An access point that only extends the network has none.' }[t]));
     d.instances.forEach(function(x, i) { b.append(part(t, x, i)); });
     if (t === 'wan') b.append(newWan());
+    if (d.instances.length) live(b, t, n, d.readAgo, again);
 }
 
 /* a change goes into the list of the access point, which is called and fetches it. Then we wait for its answer */
@@ -274,8 +294,8 @@ async function send(path, body, okText, m) {
     }
     wait(); toastr.info('It is saved here and goes to the access point when it reports the next time.'); return null;
 }
-var FAULTS = { 9001:'it does not allow this', 9003:'a value is not allowed', 9004:'it has no room for more', 9005:'it does not know this setting', 9006:'wrong kind of value', 9007:'a value is not allowed', 9008:'this can only be read' };
-function fault(e) { var m = /\b(900\d)\b/.exec(e || ''); return (m && FAULTS[m[1]] ? FAULTS[m[1]] + '. ' : '') + (e || 'no reason given'); }
+var FAULTS = { 9001:'it does not allow this', 9003:'a value is not allowed', 9004:'it has no room for more', 9005:'it does not know this setting', 9006:'wrong kind of value', 9007:'a value is not allowed', 9008:'this can only be read', 9010:'it could not load the file', 9015:'it could not reach the server with the file', 9016:'it could not find the file', 9017:'the file did not arrive whole', 9018:'the file is damaged, or not for this model' };
+function fault(e) { var m = /\b(90[01]\d)\b/.exec(e || ''); return (m && FAULTS[m[1]] ? FAULTS[m[1]] + '. ' : '') + (e || 'no reason given'); }
 
 var LABEL = { enabled:'On', enabled2:'WiFi service', radio:'Radio', ssid:'Name', password:'Password', visible:'Name visible', channel:'Channel', auto:'Automatic channel', width:'Channel width', power:'Power (%)', band:'Band', clients:'Devices connected', status:'Status',
     speed:'Speed', duplex:'Duplex', port:'Port', rate:'Speed now (Mbps)', name:'Name', username:'PPPoE username', service:'Service name', mru:'MRU', mtu:'MTU', ip:'IP address', mask:'Subnet mask', gateway:'Gateway', dns:'DNS servers', nat:'NAT', vlan:'VLAN ID', error:'Last error',

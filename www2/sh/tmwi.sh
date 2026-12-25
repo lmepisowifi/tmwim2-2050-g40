@@ -103,6 +103,7 @@ num() { case $1 in ''|*[!0-9]*|????????*) return 1 ;; esac; }
 # amount TEXT: 30m 2h 1d (also 1h30m) -> KIND=time MIN=minutes;   500MB 2GB -> KIND=data MB=megabytes
 amount() {
     local s n; s=$(printf '%s' "$1" | $BB tr 'A-Z' 'a-z'); KIND=time; MIN=0; MB=0
+    while case $s in 0[0-9]*) true ;; *) false ;; esac; do s=${s#0}; done      # 0500 is not an octal number
     case $s in *mb) n=${s%mb}; num "$n" && [ "$n" -gt 0 ] || return 1; KIND=data; MB=$((n + 0)); return 0 ;; *gb) n=${s%gb}; num "$n" && [ "$n" -gt 0 ] || return 1; KIND=data; MB=$((n * 1000)); return 0 ;; esac
     while [ -n "$s" ]; do
         n=${s%%[dhm]*}; num "$n" || return 1; n=$(printf '%s' "$n" | $BB sed 's/^0*\(.\)/\1/')
@@ -132,6 +133,7 @@ c_status() {
     if [ -f "$CGI/wan-profile.cgi" ] && ask wan-profile action=list; then
         v=$(flat "$T/out" | $BB awk -F'\t' '{ split($1, a, "."); if (a[1] == "profiles") V[a[2], a[3]] = $2; if (a[2] + 1 > n) n = a[2] + 1 }
             END { for (i = 0; i < n; i++) if (V[i, "dgw"] == 1 && V[i, "enable"] == 1) print V[i, "ifname"] ", " (V[i, "live_ip"] != "" ? V[i, "live_ip"] : V[i, "status"]) }' | $BB head -n 1)
+        [ -z "$(val other_wan)" ] || v="$(val other_wan) (Interfaces > DHCP Client)"
         echo "WAN        ${v:-no profile has the default route}"
     fi
 }
@@ -191,7 +193,10 @@ c_vouchers() {
                 ask hotspot action=vouchers_get || die "$(why)"; flat "$T/out" | $BB awk -F'\t' '$1 ~ /^vouchers\..*\.code$/ { print $2 }' > "$T/codes"; n=$($BB grep -c . "$T/codes")
                 [ "$n" -gt 0 ] || { echo "There are no vouchers."; return; }
                 sure "Delete all $n vouchers, also printed and sold ones?"
-            else for x; do echo "$x"; done > "$T/codes"; fi
+            else # as it is in the list; "add" makes capitals, so small letters mean those
+                ask hotspot action=vouchers_get || die "$(why)"; flat "$T/out" | $BB awk -F'\t' '$1 ~ /^vouchers\..*\.code$/ { print $2 }' > "$T/have"
+                for x; do $BB grep -qxF -e "$x" "$T/have" || x=$(printf '%s' "$x" | $BB tr 'a-z' 'A-Z'); echo "$x"; done | $BB awk '!s[$0]++' > "$T/codes"
+            fi
             n=0
             while [ -s "$T/codes" ]; do
                 $BB head -n 500 "$T/codes" > "$T/part"; $BB tail -n +501 "$T/codes" > "$T/rest"; mv "$T/rest" "$T/codes"
@@ -281,8 +286,10 @@ c_wifi() {
             need "The WiFi (5, 24, 5.1 ...)" "$2"; wifi_of "$2"
             if [ -n "$3" ]; then b=$3; else printf 'New password for "%s" (not shown): ' "$(wl ifaces.$IDX.ssid)"; stty -echo 2>/dev/null; IFS= read -r b; stty echo 2>/dev/null; echo; fi
             case ${#b} in 0|1|2|3|4|5|6|7) die "a WiFi password has 8 to 63 characters" ;; esac; [ ${#b} -le 63 ] || die "a WiFi password has 8 to 63 characters"
-            n=$(wl ifaces.$IDX.encrypt); case $n in 4|6|16|20) ;; *) n=4 ;; esac        # an open or old one becomes WPA2
-            form encrypt=$n unicastCipher=0 wpa2UnicastCipher=2 psk="$b"; do_ wlanbasic "action=save_security&band=$BAND&idx=$IDX" "$BODY"; later "$BAND" ;;
+            [ "$(wl ifaces.$IDX.radius)" != 1 ] || die "\"$(wl ifaces.$IDX.ssid)\" uses RADIUS: everybody signs in with an own name and password. Change that on the Security page."
+            n=$(wl ifaces.$IDX.encrypt); local u=0 u2=2
+            case $n in 4|6|16|20) u=$(wl ifaces.$IDX.unicastCipher); u2=$(wl ifaces.$IDX.wpa2UnicastCipher) ;; *) n=4 ;; esac        # an open or old one becomes WPA2
+            form encrypt=$n unicastCipher=${u:-0} wpa2UnicastCipher=${u2:-2} psk="$b"; do_ wlanbasic "action=save_security&band=$BAND&idx=$IDX" "$BODY"; later "$BAND" ;;
         *) die "wifi list | name WIFI NAME | password WIFI [PASSWORD] | on WIFI | off WIFI" ;;
     esac
 }
@@ -294,12 +301,16 @@ c_confirm() {
 }
 c_wan() {
     case $1 in
-        ''|list) ask wan-profile action=list || die "$(why)"; table profiles INTERFACE=ifname NAME=name STATUS=status ADDRESS=live_ip DEFAULT=dgw:yes ;;
+        ''|list) ask wan-profile action=list || die "$(why)"; table profiles INTERFACE=ifname NAME=name STATUS=status ADDRESS=live_ip DEFAULT=dgw:yes
+            [ -z "$(val other_wan)" ] || echo "The internet comes over $(val other_wan) (Interfaces > DHCP Client), not over one of these." ;;
         default) need "The interface, for example nas0_0" "$2"; local i=none
             ask wan-profile action=list || die "$(why)"
+            [ -z "$(val other_wan)" ] || die "$(val other_wan) is the WAN with the default route. Change that first, on Interfaces > DHCP Client."
             [ "$2" = none ] || { i=$(flat "$T/out" | $BB awk -F'\t' -v w="$2" '$1 ~ /^profiles\.[0-9]+\.ifname$/ && $2 == w { split($1, a, "."); print a[2]; exit }'); [ -n "$i" ] || die "there is no $2. See: tmwi wan"; i=$(val "profiles.$i.index"); }
             sure "Use $2 for the internet? The connection is down for some seconds."; form idx="$i"; do_ wan-profile action=set_dgw "$BODY"
-            [ "$(val changed)" = 0 ] && ok "It is that one already." || ok "Saved. See: tmwi wan" ;;
+            if [ "$(val changed)" = 0 ]; then ok "It is that one already."
+            elif [ "$(val applied)" = reboot ]; then ok "Saved. It is used after a restart of the router: tmwi reboot"
+            else ok "Saved. See: tmwi wan"; fi ;;
         *) die "wan list | wan default INTERFACE | wan default none" ;;
     esac
 }
@@ -317,7 +328,7 @@ c_update() {
     esac
 }
 c_leases() { hs_here; ask hotspot action=dhcp_leases || die "$(why)"; table leases IP=ip MAC=mac NAME=hostname LEFT=remaining:dur; }
-c_reboot() { sure "Restart the router now?"; do_ lme action=reboot ""; ok "The router restarts."; }
+c_reboot() { sure "Restart the router now?"; do_ lme action=reboot confirm=1; ok "The router restarts."; }
 # call PROGRAM ACTION [name=value ...]: any other action. With values, or with "post", it is a change.
 c_call() {
     local p=$1 a=$2; need "The program, for example hotspot" "$p"; need "The action, for example config_get" "$a"; shift 2
@@ -326,7 +337,10 @@ c_call() {
     local r=$?; if [ "$FLAT" = 1 ]; then flat "$T/out" | $BB awk -F'\t' '{ print $1 " = " $2 }'; else cat "$T/out"; echo; fi; return $r
 }
 c_actions() { # what "call" can reach
-    local f; if [ -n "$1" ]; then [ -f "$CGI/$1.cgi" ] || die "there is no program $1"; $BB grep -oE 'action=[a-z_0-9]+' "$CGI/$1.cgi" | $BB sed 's/action=//' | $BB sort -u
+    local f; if [ -n "$1" ]; then [ -f "$CGI/$1.cgi" ] || die "there is no program $1"
+        # most programs ask for "action=NAME"; a few have a list of cases instead
+        { $BB grep -oE 'action=[a-z_0-9]+' "$CGI/$1.cgi" | $BB sed 's/action=//'
+          $BB awk '/^case "\$(ACT|\(arg action\))" in/ { on = 1; next } /^esac/ { on = 0 } on && /^    [a-z_]+\)/ { sub(/\).*/, ""); print $1 }' "$CGI/$1.cgi"; } | $BB sort -u
     else for f in "$CGI"/*.cgi; do f=${f##*/}; echo "${f%.cgi}"; done; echo; echo "The actions of one of them: tmwi actions hotspot"; fi
 }
 c_help() { cat <<'H'

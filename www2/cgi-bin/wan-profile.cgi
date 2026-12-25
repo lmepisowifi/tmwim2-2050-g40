@@ -341,7 +341,13 @@ if echo "$QS" | $BB grep -q "action=list"; then
     printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
     if apply_running; then _ap=true; else _ap=false; fi
     if [ -x "$WANAPPLY" ]; then _hp=true; else _hp=false; fi
-    printf '{"ok":true,"total":%s,"applying":%s,"live_apply":%s,"wan_port":%s,"profiles":[' "$TOTAL" "$_ap" "$_hp" "$(wan_claimed_port)"
+    # A LAN port or WiFi that is the WAN with the default route (Interfaces > DHCP Client): its program takes the route back from every profile
+    _ow=""
+    for _oi in $(cat /tmp/repurpose_active 2>/dev/null); do
+        case "$_oi" in *[!A-Za-z0-9._-]*) continue ;; esac
+        [ "$(cat "/tmp/repurpose_defroute_$_oi" 2>/dev/null)" = 1 ] && [ -s "/tmp/repurpose_gw_$_oi" ] && _ow=$_oi && break
+    done
+    printf '{"ok":true,"total":%s,"applying":%s,"live_apply":%s,"wan_port":%s,"other_wan":"%s","profiles":[' "$TOTAL" "$_ap" "$_hp" "$(wan_claimed_port)" "$_ow"
     _i=0; _sep=""
     while [ "$_i" -lt "$TOTAL" ]; do
         printf '%s' "$_sep"; profile_json "$_i"; _sep=","

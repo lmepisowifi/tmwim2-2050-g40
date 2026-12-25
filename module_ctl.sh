@@ -385,6 +385,7 @@ preserve_assets() {
     [ "$(state_of "$1")" = "installed" ] || return 0
     _a="$ROOT/hotspot_data/$1.assets"
     rm -rf "${_a:?}"; mkdir -p "$_a/img" "$_a/audio"
+    : > "$_a/.moving"; busybox sync 2>/dev/null      # until the state says "uninstalled": after a power cut in between, do_reconcile brings them back
     # moved, not copied: this is only for a removal, and a full flash (a good reason to remove something) has no room for a second copy
     for f in "$ROOT"/hotspot/img/promo[1-5].* "$ROOT"/hotspot/img/portal_logo.* "$ROOT/hotspot/img/favicon.ico"; do
         [ -e "$f" ] && mv "$f" "$_a/img/" 2>/dev/null
@@ -614,6 +615,11 @@ do_reconcile() {
             $BB find "$ROOT" -name '*.mod_new' -type f | while read -r _x; do rm -f "${_x:?}"; done
         fi
         _st=$(state_of "$_id")
+        # a removal that a power cut ended before it had begun: the owner's pictures and sounds are only in the copy
+        if [ -e "$ROOT/hotspot_data/$_id.assets/.moving" ]; then
+            if [ "$_st" = installed ]; then restore_assets "$_id"; rm -rf "${ROOT:?}/hotspot_data/${_id:?}.assets"; log "reconcile: the removal of $_id was cut short, pictures and sounds are back"
+            else rm -f "$ROOT/hotspot_data/$_id.assets/.moving"; fi
+        fi
         # an empty state file (a power cut), but the program and its version are there: it was installed
         if [ -z "$_st" ] && [ -f "$MODDIR/$_id.state" ] && files_present "$_id" && [ -n "$(version_of "$_id")" ]; then _st=installed; set_state "$_id" installed; fi
         [ "$_id" = tailscale ] && [ "$_st" = installed ] && heal_ts_boot
@@ -785,7 +791,7 @@ do_uninstall() {
         $BB sed -i 's#^( /lmepisowifi/hotspot/notify.sh --bot-autostart ) &#( sh /lmepisowifi/www2/sh/notify.sh --bot-autostart ) \&#' "$ROOT/www2/sh/startup.sh"
     fi
     set_state "$_id" uninstalled
-    rm -f "$MODDIR/$_id.version" 2>/dev/null
+    rm -f "$MODDIR/$_id.version" "$ROOT/hotspot_data/$_id.assets/.moving" 2>/dev/null
     remove_files "$_id"
     mod_postremove "$_id"
     log "uninstall: $_id removed (data/config kept)"

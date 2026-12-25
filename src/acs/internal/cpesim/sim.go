@@ -36,6 +36,8 @@ type Config struct {
 	NS                       string
 	Model181                 bool   // the newer data model
 	VLANBelowDevice          bool   // TR-098: the VLAN is in the WANConnectionDevice, as with many GPON brands
+	DropAfterSet             bool   // answers a "set" and is gone (its network restarts)
+	First                    string // sent as the first message after the Inform
 	RefuseAdd                string // no new entry in the table that ends like this
 }
 
@@ -51,6 +53,7 @@ type Sim struct {
 	tree     map[string]*param
 	objs     map[string]bool // object path -> instances may be added/deleted
 	boots    int
+	Sets     int
 	sessions int
 	pending  []string // events for the next Inform
 
@@ -440,11 +443,21 @@ func (s *Sim) Session() error {
 	}
 
 	rebooted, factory := false, false
+	last := ""
 	out := []byte(nil) // empty POST: "I have nothing to send"
+	s.mu.Lock()
+	if s.cfg.First != "" {
+		out = cwmp.BuildEnvelope(s.cfg.NS, "first", s.cfg.First)
+		s.cfg.First = ""
+	}
+	s.mu.Unlock()
 	for i := 0; i < 5000; i++ {
 		data, code, err = post(out)
 		if err != nil {
 			return err
+		}
+		if s.cfg.DropAfterSet && last == "SetParameterValues" {
+			return nil
 		}
 		if code == http.StatusNoContent || len(strings.TrimSpace(string(data))) == 0 {
 			break
@@ -465,6 +478,14 @@ func (s *Sim) Session() error {
 		s.mu.Lock()
 		body := s.handle(env)
 		s.mu.Unlock()
+		if env.Method == "SetParameterValues" {
+			s.Sets++
+		}
+		last = env.Method
+		if last == "TransferCompleteResponse" {
+			out = nil
+			continue
+		}
 		out = cwmp.BuildEnvelope(s.cfg.NS, env.ID, body)
 	}
 	if rebooted || factory {
@@ -736,4 +757,15 @@ func (s *Sim) delObject(path string) string {
 		}
 	}
 	return `<cwmp:DeleteObjectResponse><Status>0</Status></cwmp:DeleteObjectResponse>`
+}
+
+func (s *Sim) First(b string)       { s.mu.Lock(); s.cfg.First = b; s.mu.Unlock() }
+func (s *Sim) Drop(b bool)          { s.cfg.DropAfterSet = b }
+func (s *Sim) Quiet(name, v string) { s.mu.Lock(); s.tree[name].v = v; s.mu.Unlock() }
+func (s *Sim) QuietDel(p string)    { s.mu.Lock(); s.delObject(p); s.mu.Unlock() }
+func (s *Sim) QuietReset() {
+	s.mu.Lock()
+	s.seed()
+	s.pending = []string{"0 BOOTSTRAP", "1 BOOT"}
+	s.mu.Unlock()
 }

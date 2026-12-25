@@ -148,8 +148,8 @@ func summarize(d *Device) deviceSummary {
 		ConnReqURL: d.ConnReqURL, CRUser: d.CRUser, CRPassSet: d.CRPass != "", FirstSeen: d.FirstSeen,
 		Ago: -1, MAC: macOf(d.IP), Events: d.LastEvents, Discovered: d.Discovered, ParamCount: len(d.Params),
 	}
-	if d.LastInform > 0 {
-		s.Ago = max(0, time.Now().Unix()-d.LastInform)
+	if !d.seen.IsZero() {
+		s.Ago = int64(time.Since(d.seen).Seconds())
 	}
 	for _, t := range d.Tasks {
 		switch t.State {
@@ -284,8 +284,19 @@ func (a *API) device(w http.ResponseWriter, r *http.Request, id string, rest []s
 func (a *API) view(w http.ResponseWriter, id, key string) {
 	var insts []ViewInstance
 	var root string
-	a.st.View(id, func(d *Device) { root = d.Root; insts = viewOf(d, key) })
-	writeJSON(w, 200, map[string]any{"group": key, "root": root, "instances": insts})
+	read := int64(-1) // seconds since the oldest of these values was read
+	a.st.View(id, func(d *Device) {
+		root = d.Root
+		insts = viewOf(d, key)
+		for _, i := range insts {
+			for _, f := range i.Fields {
+				if p := d.Params[f.Name]; p != nil && p.U > 0 && !isSecretName(f.Name) {
+					read = max(read, time.Now().Unix()-p.U)
+				}
+			}
+		}
+	})
+	writeJSON(w, 200, map[string]any{"group": key, "root": root, "instances": insts, "readAgo": read})
 }
 
 func (a *API) params(w http.ResponseWriter, r *http.Request, id string) {
@@ -451,7 +462,24 @@ func (a *API) action(w http.ResponseWriter, r *http.Request, id string, rest []s
 			writeErr(w, 400, "nothing to refresh (give a group or paths)")
 			return
 		}
-		a.queue(w, id, "Refresh values", []Op{{Kind: "getprefix", Paths: paths}}, req.Connect)
+		// the page does this at every look, so only the newest one stays in the history
+		busy := false
+		a.st.Update(id, func(d *Device) {
+			var kept []*Task
+			for _, t := range d.Tasks {
+				open := t.State == "pending" || t.State == "running"
+				busy = busy || open && t.Title == refreshTitle
+				if open || t.Title != refreshTitle {
+					kept = append(kept, t)
+				}
+			}
+			d.Tasks = kept
+		})
+		if busy {
+			writeErr(w, 409, "they are being read already")
+			return
+		}
+		a.queue(w, id, refreshTitle, []Op{{Kind: "getprefix", Paths: paths}}, req.Connect)
 
 	case "wifi/security":
 		var req struct {

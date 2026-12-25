@@ -56,6 +56,11 @@ with chrome() as b:
         t.pick('#v-show', 'new'); p.click('#v-delall'); t.yes(); ck('Vouchers: deleting what is shown leaves the rest', (len(V), items()), (n, n))
         for q, c in (('0', ''), ('501', ''), ('2.5', ''), ('5', 'TOOLONGX'), ('5', 'A-B')): t.posts.clear(); p.fill('#v-qty', q); p.fill('#v-code', c); p.fill('#v-duration', '5'); p.click('#v-add-btn'); t.quiet(60); ck(f'Vouchers: how many "{q}", beginning "{c}": nothing is sent', t.posts, [])
         p.fill('#v-code', ''); p.fill('#v-qty', '5'); t.hush(); say.append('too_many'); p.click('#v-add-btn'); t.quiet(); ck('Vouchers: many at once refused: said, what was typed stays', ('5,000' in t.said(), p.input_value('#v-qty'), p.input_value('#v-duration')), (True, '5', '5'))
+        # the answer gets lost after the router has stored them
+        p.fill('#v-qty', '3'); p.fill('#v-code', 'LOST'); p.fill('#v-duration', '5'); n = len(V); t.answers['hotspot/voucher_bulk'] = lambda f: (add(f, f['codes'].split(',')), FAIL)[1]; t.hush(); p.click('#v-add-btn'); t.quiet()
+        ck('Vouchers: stored, but the answer is lost: it looks at the list, and nobody makes them twice', (len(V) - n, '3 vouchers added' in t.said(), items()), (3, True, 3)); t.answers['hotspot/voucher_bulk'] = lambda f: FAIL; p.fill('#v-qty', '3'); p.fill('#v-duration', '5'); t.hush(); p.click('#v-add-btn'); t.quiet(); ck('Vouchers: no answer, and nothing stored', ('did not answer' in t.said(), len(V) - n), (True, 3))
+        V.extend([dict(code='BIG1', duration=0, type='data', amount_mb=1000), dict(code='BIG2', duration=0, type='data', amount_mb=1024), dict(code='BIG3', duration=0, type='data', amount_mb=1500)]); t.open('hotspot-vouchers.html'); K = p.locator('#v-show option').all_inner_texts()
+        ck('Vouchers: 1000 MB and 1024 MB are two kinds', [any(k.startswith(x + ' data (1)') for k in K) for x in ('1 GB', '1024 MB', '1.5 GB')], [True, True, True])
         ck('Vouchers: no script error', t.errors, []); t.close()
 
     # ── Sessions ──

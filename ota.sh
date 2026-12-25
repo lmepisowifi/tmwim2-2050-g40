@@ -50,7 +50,7 @@ DL="/tmp/ota"                     # downloads live in RAM (ramfs) — no flash w
 LOG="/tmp/ota.log"
 STATUS_FILE="/tmp/ota_status"
 LOCK="/tmp/ota.lock"
-JOB="$ROOT/.ota_job"          # "update" or "rollback" while the parts are being exchanged: a power cut leaves it, and the next check goes on
+JOB="$ROOT/.ota_job"          # "update VERSION" or "rollback" while the parts are being exchanged: a power cut leaves it, and the next check goes on
 BB="busybox"
 
 # Components (top-level items) delivered by a release and swapped wholesale.
@@ -645,12 +645,21 @@ do_apply() {
     if [ -z "$_lat" ] || [ -z "$_url" ] || [ -z "$_sum" ]; then
         set_status "failed"; log "ERROR: manifest incomplete (need version/url/sha256)"; return 1
     fi
+    # A power cut ended an update to another version than the one that is wanted now (the channel was changed, for example): its parts go back first
+    _j=$(cat "$JOB" 2>/dev/null)
+    case "$_j" in "update "*)
+        if [ "${_j#update }" = "$(now_ver)" ]; then rm -f "$JOB"                 # everything was in place already
+        elif ! ver_gt "$_lat" "$(now_ver)"; then
+            log "the update to ${_j#update } was interrupted — putting $(now_ver) back"
+            wait_for_coins; _ota_data_before_restore; _do_rollback_set "$COMPONENTS"; busybox sync 2>/dev/null; rm -f "$JOB"; restart_services
+        fi ;;
+    esac
     if ver_gt "$(now_ver)" "$_lat"; then
         set_status "failed"; log "this router has $(now_ver), the $OTA_CHANNEL channel is at $_lat — nothing was changed"; return 1
     fi
     # A page that was left open still has its button: installed again, the version before would be gone, and with it the way back
     if [ "$(now_ver)" = "$_lat" ]; then
-        rm -f "$JOB"; set_status "current"; log "this router has $_lat already — nothing was changed"; return 0
+        set_status "current"; log "this router has $_lat already — nothing was changed"; return 0
     fi
     if ! _url_ok "$_url"; then
         set_status "failed"; log "ERROR: refusing url outside repo (Releases or jsDelivr): $_url"; return 1
@@ -737,9 +746,9 @@ do_apply() {
     busybox sync 2>/dev/null
     set_status "applying"; log "swapping components"
     # An update that a power cut ended here before: its backups are the real old version, and some parts are new already. They must not become "the old version"
-    _cut=""; [ "$(cat "$JOB" 2>/dev/null)" = update ] && _cut=1
+    _cut=""; case "$(cat "$JOB" 2>/dev/null)" in update*) _cut=1 ;; esac
     [ -n "$_cut" ] || for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${BAK_SUFFIX:?}"; done
-    echo update > "$JOB"; busybox sync 2>/dev/null
+    echo "update $_lat" > "$JOB"; busybox sync 2>/dev/null
     _swapped=""
     for c in $COMPONENTS; do
         if [ ! -e "$STAGE/$c" ]; then
@@ -790,6 +799,7 @@ do_apply() {
         notify "OTA: updated to $_lat"
         # a running Telegram bot goes on with the old code until it is restarted (lmehspt.sh does this too, but only with a hotspot)
         [ -f "$ROOT/www2/sh/notify.sh" ] && sh "$ROOT/www2/sh/notify.sh" --bot-refresh >/dev/null 2>&1
+        refresh_repurposed
         # Coin-slot firmware: version-gated, so a portal-only release that didn't
         # bump nodemcu_version is a no-op here. Never fails the portal OTA.
         sync_nodemcu
@@ -832,8 +842,8 @@ do_apply() {
 
     log "health check FAILED — rolling back"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
-    _do_rollback_set "$_swapped"
-    [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && mv "$ROOT/VERSION$BAK_SUFFIX" "$VERSION_FILE"
+    echo rollback > "$JOB"
+    _do_rollback_set "$_swapped" "$_lat"
     restart_services
     printf '%s\n' "$_lat" > "$ROOT/.ota_skip"     # the scheduled update leaves this version alone
     busybox sync 2>/dev/null
@@ -896,6 +906,7 @@ self_heal() {
             for rel in $PRESERVE; do
                 case "$rel" in www2/*) ;; *) continue ;; esac
                 _sc="$ROOT/www2$BAK_SUFFIX/${rel#www2/}"; [ -e "$_sc" ] || continue
+                case "$rel" in *tailscale.*|*acs.*) [ -e "$ROOT/$rel" ] && continue ;; esac      # their module has brought the new page already
                 mkdir -p "$ROOT/${rel%/*}"
                 if [ -d "$_sc" ]; then mkdir -p "$ROOT/$rel"; cp -a "$_sc/." "$ROOT/$rel/"; else cp -a "$_sc" "$ROOT/$rel"; fi 2>/dev/null && log "self-heal: kept $rel"
             done
@@ -1405,8 +1416,15 @@ aside() {
     [ -e "$ROOT/$1" ] || return 0
     if [ -d "$ROOT/$1" ]; then mv "$ROOT/$1" "$ROOT/$1$2"; else cp -a "$ROOT/$1" "$ROOT/$1$2" || { rm -f "${ROOT:?}/${1:?}${2:?}"; return 1; }; fi
 }
+# PARTS [SKIP]. ota.sh goes last: after a power cut only this one knows how to go on. With SKIP (the version that did not work) also VERSION goes back
 _do_rollback_set() {
-    for c in $1; do
+    _drs=""; for c in $1; do [ "$c" = ota.sh ] || _drs="$_drs $c"; done
+    for c in $_drs ota.sh; do
+        if [ "$c" = ota.sh ] && [ -n "$2" ]; then
+            printf '%s\n' "$2" > "$ROOT/.ota_skip"
+            [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && mv "$ROOT/VERSION$BAK_SUFFIX" "$VERSION_FILE"
+            busybox sync 2>/dev/null; rm -f "$JOB"      # before ota.sh: an older one would leave the note, and the next update would be taken back because of it
+        fi
         if [ -e "$ROOT/$c$BAK_SUFFIX" ]; then
             [ ! -d "$ROOT/$c" ] || rm -rf "${ROOT:?}/${c:?}"
             mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"
@@ -1423,22 +1441,29 @@ do_rollback() {
     _rb_from=$(now_ver)
     wait_for_coins; set_status "restarting"
     _ota_data_before_restore                    # flush, or pause every data session when the old hotspot has no datalib.sh (D-34)
-    _any=""; RB=".ota_rb"
-    # one that a power cut ended half-way: the parts that are back already have only the .ota_rb of today
-    [ "$(cat "$JOB" 2>/dev/null)" = rollback ] && [ -f "$ROOT/VERSION$BAK_SUFFIX" ] && _any=rest
-    echo rollback > "$JOB"
+    RB=".ota_rb"; _any=""
+    for c in $COMPONENTS; do [ ! -e "$ROOT/$c$BAK_SUFFIX" ] || _any=1; done
+    if [ -z "$_any" ]; then set_status "failed"; log "no backup to roll back to"; return 1; fi
+    # An update that a power cut ended before it had written its version: the version is the one of the backup already
+    _j=$(cat "$JOB" 2>/dev/null)
+    case "$_j" in "update "*) [ "${_j#update }" = "$_rb_from" ] || { rm -f "$ROOT/VERSION$BAK_SUFFIX"; _rb_from=${_j#update }; } ;; esac
+    # the scheduled update installed the same version again within hours
+    _rb_to=$(cat "$ROOT/VERSION$BAK_SUFFIX" 2>/dev/null); [ -n "$_rb_to" ] || _rb_to=$(now_ver)
+    [ "$_rb_from" = "$_rb_to" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"
+    echo rollback > "$JOB"; busybox sync 2>/dev/null
+    # startup.sh and ota.sh go last: the older ones do not know this job, and a power cut before the settings are copied would leave it unfinished
     for c in $COMPONENTS; do
+        case $c in startup.sh|ota.sh) continue ;; esac
         [ -e "$ROOT/$c$BAK_SUFFIX" ] || continue
         # aside first, deleted at the end: a power cut finds one of the two in place, not neither
         rm -rf "${ROOT:?}/${c:?}${RB:?}"
         aside "$c" "$RB"
         if mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c"; then
-            _any="$_any $c"; log "  restored $c"
+            log "  restored $c"
         else
             [ -e "$ROOT/$c$RB" ] && mv "$ROOT/$c$RB" "$ROOT/$c"; log "  ERROR restoring $c — kept the current one"
         fi
     done
-    if [ -z "$_any" ]; then rm -f "$JOB"; set_status "failed"; log "no backup to roll back to"; return 1; fi
     # The settings and uploads of today, not those of the day of the update
     if [ -d "$ROOT/www2$RB" ]; then
         _rb_h="$ROOT/hotspot$RB"; [ -d "$_rb_h" ] || _rb_h=/nonexistent
@@ -1449,11 +1474,14 @@ do_rollback() {
     fi
     [ -x "$ROOT/module_ctl.sh" ] && "$ROOT/module_ctl.sh" reconcile >/dev/null 2>&1      # and one that was removed after the update stays removed
     [ -f "$ROOT/VERSION.ota_old" ] && mv "$ROOT/VERSION.ota_old" "$VERSION_FILE"
-    rm -f "$JOB" "$ROOT/www2/.ota_carried" "$ROOT/hotspot/.ota_rescued"
-    # the scheduled update installed the same version again within hours
-    [ "$_rb_from" = "$(now_ver)" ] || printf '%s\n' "$_rb_from" > "$ROOT/.ota_skip"
-    busybox sync 2>/dev/null
+    rm -f "$ROOT/www2/.ota_carried" "$ROOT/hotspot/.ota_rescued"; busybox sync 2>/dev/null
     for c in $COMPONENTS; do rm -rf "${ROOT:?}/${c:?}${RB:?}"; done
+    for c in startup.sh ota.sh; do
+        # the note goes before ota.sh: an older one would leave it, and the next update would be taken back because of it
+        [ $c = startup.sh ] || { busybox sync 2>/dev/null; rm -f "$JOB"; }
+        [ -e "$ROOT/$c$BAK_SUFFIX" ] && mv "$ROOT/$c$BAK_SUFFIX" "$ROOT/$c" && log "  restored $c"
+    done
+    busybox sync 2>/dev/null
     # Everybody's time (or data) is used up: the older versions do not know these notes, took the empty list for a damaged one and gave the last customers
     # their time back from the copies
     [ ! -e "$ROOT/hotspot_data/.users_empty" ] || [ -s "$ROOT/hotspot_data/users.txt" ] || rm -f "$ROOT/hotspot_data/users.txt_backup_a" "$ROOT/hotspot_data/users.txt_backup_b" "$ROOT/hotspot_data/users.txt_backup_gen"
@@ -1554,7 +1582,7 @@ do_cron() {
     fix_bot_boot_line
     case "$(cat "$JOB" 2>/dev/null)" in
         rollback) log "cron: finishing the rollback that was interrupted"; do_rollback; return ;;
-        update)   log "cron: finishing the update that was interrupted"; do_apply; return ;;
+        update*)  log "cron: finishing the update that was interrupted"; do_apply; return ;;
     esac
     # Alerts that could not be sent wait in a queue which the hotspot's watchdog empties every minute; with no hotspot running, do it here.
     if [ ! -f /tmp/hotspot_watchdog.pid ] && [ -f "$ROOT/www2/sh/notify.sh" ]; then

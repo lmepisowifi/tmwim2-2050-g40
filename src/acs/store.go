@@ -51,6 +51,7 @@ type Device struct {
 	Provisioned     bool              `json:"provisioned,omitempty"`
 	Params          map[string]*Param `json:"params"`
 	Tasks           []*Task           `json:"tasks"`
+	seen            time.Time         // of the last report; not LastInform, because the router's clock can be set in between
 }
 
 type Op struct {
@@ -142,6 +143,8 @@ type Store struct {
 // maxDevices: each one takes about 1 MB of the router's memory
 const maxDevices = 40
 
+const refreshTitle = "Refresh values"
+
 // keep is what goes to the flash: who the device is, its login, the passwords (it never tells them again) and what is still to be done. The
 // rest is read from the device at its first contact after a start. A device reports every few minutes; writing that down would wear out the flash.
 func keep(d *Device) ([]byte, error) {
@@ -154,6 +157,9 @@ func keep(d *Device) ([]byte, error) {
 		}
 	}
 	for _, t := range d.Tasks {
+		if t.Title == refreshTitle { // the page asks again at the next look
+			continue
+		}
 		if t.State == "pending" || t.State == "running" && t.OnDone == "" {
 			k := *t
 			k.State, k.Idx, k.Vars, k.Results, k.Updated, k.Attempts = "pending", 0, nil, nil, 0, 0

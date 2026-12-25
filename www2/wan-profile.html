@@ -81,7 +81,7 @@
                                 <div class="flex-grow-1" style="min-width:0"><select class="form-select" id="dgw-sel" onchange="dgwPicked = true; dgwButton()"></select></div>
                                 <button type="button" class="btn btn-primary" id="dgw-save" onclick="saveDgw()" disabled>Apply</button>
                             </div>
-                            <div class="field-hint mt-1">The router and its clients use this connection for the internet.</div>
+                            <div class="field-hint mt-1" id="dgw-hint">The router and its clients use this connection for the internet.</div>
                         </div>
                         <div class="table-wrap">
                             <table class="table table-sm" id="wan-table">
@@ -377,7 +377,8 @@ function dgwNow() {
     var p = profiles.filter(function (p) { return p.cmode !== 0 && p.dgw && p.enable; })[0];
     return p ? String(p.index) : 'none';
 }
-function dgwButton() { E('dgw-save').disabled = E('dgw-sel').value === dgwNow(); }
+var otherWan = '';              // a LAN port or WiFi with the default route (Interfaces > DHCP Client): it takes the route back from a profile
+function dgwButton() { E('dgw-save').disabled = !!otherWan || E('dgw-sel').value === dgwNow(); }
 function renderDgw() {
     var routed = profiles.filter(function (p) { return p.cmode !== 0; }), s = E('dgw-sel'), was = s.value;
     show('dgw-row', routed.length > 0);
@@ -386,7 +387,11 @@ function renderDgw() {
         var t = (p.ifname || p.name) + (x ? ' (' + x + ')' : '');
         return '<option value="' + p.index + '"' + (p.enable ? '' : ' disabled') + '>' + esc(t) + '</option>';
     }).join('');
+    if (otherWan) { h = '<option>' + esc(otherWan) + '</option>'; dgwPicked = false; }
+    s.disabled = !!otherWan;
+    E('dgw-hint').textContent = otherWan ? otherWan + ' is the WAN now and has the default route. To use a WAN profile instead, change it on Interfaces > DHCP Client.' : 'The router and its clients use this connection for the internet.';
     if (s._h !== h) { s._h = h; s.innerHTML = h; }
+    if (otherWan) { s.selectedIndex = 0; dgwButton(); return; }
     s.value = dgwPicked ? was : dgwNow();
     if (s.selectedIndex < 0) { dgwPicked = false; s.value = dgwNow(); }
     dgwButton();
@@ -423,7 +428,7 @@ function loadList(quiet) {
         .then(function (d) {
             if (!quiet) hideOv();
             if (!d.ok) { toastr.error('Could not read WAN profiles'); return; }
-            profiles = d.profiles;
+            profiles = d.profiles; otherWan = d.other_wan || '';
             wanPort = (typeof d.wan_port === 'number') ? d.wan_port : -1;
             applyWanPort();
             renderTable();

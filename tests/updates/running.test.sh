@@ -3,13 +3,14 @@
 # timeout: 300
 . "$(dirname "$0")/../lib/env.sh" || exit 1; . "$LIB/updates.sh"
 fast_sleep '4|5'; N=$L/www2/sh/notify.sh
-count() { pgrep -fc "$1"; }; lib_() { sh -c 'LMEHSPT_LIB_ONLY=1; . /lmepisowifi/lmehspt.sh; [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env; '"$1" > /dev/null 2>&1; }
+# (a shell that runs $(...) is there twice for a moment, under the same name: only those count whose parent is not one of them)
+count() { local p l=" $(pgrep -f "$1" | tr '\n' ' ')" n=0; for p in $l; do case "$l" in *" $(ps -o ppid= -p $p 2>/dev/null | tr -d ' ') "*) ;; *) [ ! -d /proc/$p ] || n=$((n + 1)) ;; esac; done; echo $n; }; oldest() { pgrep -of "$1"; }; lib_() { sh -c 'LMEHSPT_LIB_ONLY=1; . /lmepisowifi/lmehspt.sh; [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env; '"$1" > /dev/null 2>&1; }
 new_files() { rm -rf /tmp/new; mkdir /tmp/new; (cd "$REPO" && tar -cf - --exclude=./.git --exclude=./tests --exclude=./dist .) | tar -xf - -C /tmp/new; }
 
 sect "the Telegram bot: two refreshes at the same moment"
 router; mv /tmp/b/wget /tmp/wget.up; stub wget 'sleep 3; exit 1'; printf 'BOT_AUTOSTART="1"\nBOT_TOKEN="1:x"\nALLOWED_USER_IDS="1"\n' > $D/telegram_bot.env; printf 'TG_BOT_TOKEN="1:x"\nTG_CHAT_ID="1"\nNOTIFY_ENABLED="1"\n' > $D/notify.env
 sh $N --bot-autostart > /dev/null 2>&1; wait_for '[ "$(count "notify.sh --bot$")" = 1 ]' 10; for i in 1 2 3 4; do echo "# $i" >> $N; sh $N --bot-refresh & a=$!; sh $N --bot-refresh & wait $a $!; sleep .4; n="$n$(count 'notify.sh --bot$')"; done
-ck "one bot afterwards, the one that the switch knows" "$n $(pgrep -f 'notify.sh --bot$')" "1111 $(cat /tmp/telegram_bot.pid)"; ck "no lock is left" "$(ls -d /tmp/telegram_bot.refresh 2>/dev/null)" ""
+ck "one bot afterwards, the one that the switch knows" "$n $(oldest 'notify.sh --bot$')" "1111 $(cat /tmp/telegram_bot.pid)"; ck "no lock is left" "$(ls -d /tmp/telegram_bot.refresh 2>/dev/null)" ""
 mkdir /tmp/telegram_bot.refresh; echo "# old lock" >> $N; p=$(cat /tmp/telegram_bot.pid); sh $N --bot-refresh; ck "a lock that was left does not stop it for ever" "$([ "$(cat /tmp/telegram_bot.pid)" != "$p" ] && count 'notify.sh --bot$')" 1; kill -9 $(pgrep -f 'notify.sh --bot$'); mv /tmp/wget.up /tmp/b/wget
 
 sect "a module arrives while the hotspot is still starting"
@@ -21,7 +22,7 @@ mv /tmp/b/wget.r /tmp/b/wget
 
 [ -n "$OLD" ] || finish
 sect "$OLD, updated, and back"
-pkill -f "httpd -h $L/www2"; pkill -9 -f lmehspt.sh; new_files; rm -rf "$SRV/main" "$SRV/rel" /tmp/active_sessions.txt; HOTSPOT_VERSION=1.0.0 up_router $OLD on; wait_for '[ "$(hs_state)" = "$HS_ON" ]' 60; quiet; was=$(ver); small_release 9.0.0
+pkill -f "httpd -h $L/www2"; pkill -9 -f lmehspt.sh; new_files; echo "# newer" >> /tmp/new/www2/sh/repurposeaswan.sh; rm -rf "$SRV/main" "$SRV/rel" /tmp/active_sessions.txt; HOTSPOT_VERSION=1.0.0 up_router $OLD on; wait_for '[ "$(hs_state)" = "$HS_ON" ]' 60; quiet; was=$(ver); small_release 9.0.0
 # a port used as WAN: the program of the version before runs
 ip link add eth0.3.0 type veth peer name p-e03; ip link set eth0.3.0 up; rm -f /tmp/.profile; stub udhcpc 'exec sleep 600'
 sh $L/www2/sh/repurposeaswan.sh eth0.3.0 0 < /dev/null > /dev/null 2>&1 & wait_for '[ -s /tmp/repurpose_eth0.3.0.pid ]' 20; p=$(cat /tmp/repurpose_eth0.3.0.pid)

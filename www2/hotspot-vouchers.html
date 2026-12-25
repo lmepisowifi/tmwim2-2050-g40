@@ -296,7 +296,7 @@ function longTime(t){
     if(d) p.push(plural(d,'day')); if(h) p.push(plural(h,'hour')); if(m) p.push(plural(m,'minute')); return p.join(' ');
 }
 function what(v){       // "1 hour", "500 MB"
-    if (v.type==='data') return fmtBytes((Number(v.amount_mb)||0)*1000000);
+    if (v.type==='data'){ var mb=Number(v.amount_mb)||0; return mb>=1000&&mb%100===0 ? mb/1000+' GB' : mb+' MB'; }     // exact: 1024 MB is not 1 GB
     return longTime(Math.floor(v.duration/60))||plural(Math.round(v.duration),'second');
 }
 function kind(v){ return v.bad ? 'unusable' : what(v)+(v.type==='data'?' data':'')+(v.validity_min?', use within '+longTime(v.validity_min):''); }
@@ -467,7 +467,7 @@ function addVoucher(){
             loadVouchers();
         } else { toastr.error('Add failed: '+(ERR_TEXT[d.error]||d.error||'')); }
     })
-    .catch(function(){ toastr.error('Network error'); })
+    .catch(function(){ toastr.error('The router did not answer. Look at the list before you try again.'); loadVouchers(); })
     .then(function(){ _adding=false; });
 }
 
@@ -479,7 +479,12 @@ async function addMany(qty,start,params){
         for (k=0;k<3;k++){
             codes=[]; seen={};
             while (codes.length<qty){ var c=start+randomCode(); if (!seen[c]&&!/^\d+(E\d+)?$/.test(c)){ seen[c]=1; codes.push(c); } }     // no code that Excel takes for a number
-            d=await postCodes('voucher_bulk',params,codes);
+            try { d=await postCodes('voucher_bulk',params,codes); }
+            catch(e){       // no answer, but they can be stored: a second try would make them twice
+                await loadVouchers(); var have={}; ALL.forEach(function(v){ have[v.code]=1; });
+                if (!codes.every(function(c){ return have[c]; })) throw new Error('The router did not answer. Look at the list before you try again.');
+                d={ok:true};
+            }
             if (d.ok||d.error!=='exists') break;
         }
         if (!d.ok) throw new Error(ERR_TEXT[d.error]||d.error||'');
@@ -525,10 +530,10 @@ function quickGenData(mb){
 async function delVoucher(code, btn){
     if (!(await lmeConfirm('Delete voucher '+code+'?', {title:'Delete voucher', okText:'Delete', danger:true}))) return;
     btn.disabled=true;
-    fetch('/cgi-bin/hotspot.cgi?action=voucher_del',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'code='+encodeURIComponent(code)})
-    .then(function(r){ return r.json(); })
+    // exactly this one, also when somebody wrote it into the file by hand (AB-C2 is not ABC2)
+    postCodes('vouchers_delete','',[encodeURIComponent(code)])
     .then(function(d){
-        if (d.ok){ toastr.success('Deleted '+code); loadVouchers(); }
+        if (d.ok&&d.deleted){ toastr.success('Deleted '+code); loadVouchers(); }
         else { toastr.error('Delete failed'); btn.disabled=false; }
     })
     .catch(function(){ toastr.error('Network error'); btn.disabled=false; });
