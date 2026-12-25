@@ -916,6 +916,25 @@ open_wifi_check() {
     http_err "403 Forbidden" "This would switch on a WiFi without a password in the home network. Your login needs Change on the Security page for that. Nothing was changed."
 }
 
+# open_wifi_again BAND IDX: the same question once more, after "on" was written. The hotspot can have been stopped or its list changed between the
+# check and the write. Whoever writes looks again afterwards, here and in hotspot.cgi, so one of two requests always sees the other.
+open_wifi_again() {
+    [ "$LME_ROLE" = user ] && [ "$2" != 5 ] && ! user_changes wlansecurity || return 1
+    if [ "$2" = 0 ]; then [ -n "$(open_home_list "$1")" ]; else open_home "$1" "$2"; fi
+}
+# open_wifi_undo BAND IDX OLD_SSID NEW_SSID: it was one: off again, a coin slot gets the old name back, and the page is told
+open_wifi_undo() {
+    mib set "$(tbl_pfx_for "$1").$2.wlanDisabled" 1; mib commit
+    if [ -n "$4" ] && [ "$3" != "$4" ]; then
+        nm_sync_iface "$1" "$2" "$3" "$(nm_effective_pass "$(tbl_pfx_for "$1")" "$2")"
+        resolve_partner "$1" "$2"; [ -z "$PART_PFX" ] || nm_sync_iface "$PART_BAND" "$PART_IDX" "$3" "$(nm_effective_pass "$PART_PFX" "$PART_IDX")"
+    fi
+    http_err "409 Conflict" "The hotspot was changed at the same moment. This WiFi has no password and would be part of the home network now, so it stays off. Nothing was changed."
+}
+
+# What sta_connect writes into a radio in client mode besides the name of the network. It goes back together with the mode (save_ap)
+AP_SEC="encrypt wpaAuth enable1X unicastCipher wpa2UnicastCipher wpaPSK wscPsk dotIEEE80211W sha256 wep wepKeyType wepDefaultKey authType wep64Key1 wep64Key2 wep64Key3 wep64Key4 wep128Key1 wep128Key2 wep128Key3 wep128Key4"
+
 # nm_sync_iface BAND IDX NEW_SSID NEW_PASS
 #   → 0 if no unit is bound here (nothing to do) OR every unit bound here ACKed
 #   → 1 if at least one unit bound here failed to acknowledge (caller must abort)
@@ -1533,9 +1552,16 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
         fi
 
+        # The password and encryption of the access point: as soon as the radio is a client, Site Survey writes those of another network there
+        RV_SEC=""
+        if [ "$FORM_MODE" != "$RV_MODE" ]; then
+            RV_SEC=$(for _sf in $AP_SEC; do _sv=$(mib_field "${TBL_PFX}.0.$_sf"); [ -z "$_sv" ] || printf '%s=%s\n' "$_sf" "$_sv"; done)
+        fi
+
         # Apply new settings
-        mib set "${TBL_PFX}.0.ssid"         "$FORM_SSID"
         mib set "${TBL_PFX}.0.wlanDisabled" "$FORM_DIS"
+        if [ "$FORM_DIS" = 0 ] && [ "$CUR_DIS" != 0 ] && open_wifi_again "$BAND" 0; then open_wifi_undo "$BAND" 0 "$RV_SSID" "$FORM_SSID"; fi
+        mib set "${TBL_PFX}.0.ssid"         "$FORM_SSID"
         mib set "${TBL_PFX}.0.wlanMode"     "$FORM_MODE"
         [ "$FORM_WBD" != "0" ] && mib set "${TBL_PFX}.0.wlanBand" "$FORM_WBD"
         mib set "$AC_KEY" "$FORM_AUTO_CH"
@@ -1629,7 +1655,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             exit 0
         fi
 
-        # Write revert files
+        # Write revert files. IH_WAIT: a WiFi of a hotspot that is starting right now is the hotspot's, not one of the home network
+        IH_WAIT=1
+        rm -f "${RV_PFX}_sec"; [ -z "$RV_SEC" ] || ( umask 077; printf '%s\n' "$RV_SEC" > "${RV_PFX}_sec" )
         printf '%s' "$RV_SSID"  > "${RV_PFX}_ssid"
         printf '%s' "$RV_DIS"   > "${RV_PFX}_dis"
         # which WiFis without a password were in the home network already: see the way back
@@ -1665,6 +1693,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 #    are left associated to an SSID that's about to stop
                 #    existing. Best-effort: an unreachable unit must not
                 #    block the safety rollback.
+                [ ! -f "${RV_PFX}_sec" ] || rs_put "${TBL_PFX}.0" < "${RV_PFX}_sec"
                 _RB_PASS=$(nm_effective_pass "$TBL_PFX" 0)
                 nm_sync_iface "$BAND" 0 "$_RB_SSID" "$_RB_PASS" \
                     || dbg "save_ap: revert - NodeMCU(s)${NM_FAILED_UNITS} did not ACK rollback SSID (continuing anyway)"
@@ -1838,8 +1867,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             fi
         fi
 
-        [ -n "$FORM_SSID" ] && mib set "${TBL_PFX}.${IDX}.ssid"         "$FORM_SSID"
         mib set "${TBL_PFX}.${IDX}.wlanDisabled" "$FORM_DIS"
+        if [ "$FORM_DIS" = 0 ] && [ "$CUR_DIS" != 0 ] && open_wifi_again "$BAND" "$IDX"; then open_wifi_undo "$BAND" "$IDX" "$CUR_SSID" "$FORM_SSID"; fi
+        [ -n "$FORM_SSID" ] && mib set "${TBL_PFX}.${IDX}.ssid"         "$FORM_SSID"
         mib commit
 
         # ── Repeater MIB sync (VXD/idx=5 only): REPEATER_ENABLED1/SSID1 is
@@ -1869,6 +1899,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ -n "$PART_PFX" ]; then
             [ -n "$FORM_SSID" ] && mib set "${PART_PFX}.${PART_IDX}.ssid" "$FORM_SSID"
             mib set "${PART_PFX}.${PART_IDX}.wlanDisabled" "$FORM_DIS"
+            if [ "$FORM_DIS" = 0 ] && [ "$PART_DIS" != 0 ] && open_wifi_again "$PART_BAND" "$PART_IDX"; then mib set "${PART_PFX}.${PART_IDX}.wlanDisabled" 1; fi
             mib commit
             [ "$FORM_DIS" = "0" ] || [ "$PART_DIS" = "0" ] && FORCE_RESTART=1
             dbg "save_iface idx=$IDX: merged mirror -> band $PART_BAND idx $PART_IDX dis=$FORM_DIS (force_restart=$FORCE_RESTART)"
@@ -2291,7 +2322,8 @@ rs2Password=$FORM_RS2KEY"
             exit 0
         fi
 
-        # Write per-interface rollback files
+        # Write per-interface rollback files (IH_WAIT: see save_ap)
+        IH_WAIT=1
         printf '%s' "$SV_ENC" > "${SP}_enc"
         printf '%s' "$SV_UC"  > "${SP}_uc"
         printf '%s' "$SV_U2C" > "${SP}_u2c"

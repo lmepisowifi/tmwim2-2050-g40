@@ -1365,9 +1365,12 @@ fi
 # ================================================================
 if qs_has "action=hotspot_stop"; then
     open_wifi_leaves "$(read_lmehspt_var HOTSPOT_INTERFACES)" "" && err_json "open_wifi_needs_security"
+    _en_old=$(read_lmehspt_var HOTSPOT_ENABLED)
+    set_globals_var   "HOTSPOT_ENABLED" "0"
+    # Once more, now that it is written: a WiFi can have been switched on since the check above (open_wifi_again in wlanbasic.cgi)
+    if open_wifi_leaves "$(read_lmehspt_var HOTSPOT_INTERFACES)" ""; then set_globals_var "HOTSPOT_ENABLED" "${_en_old:-1}"; err_json "open_wifi_needs_security"; fi
     set_lmehspt_var "HOTSPOT_ENABLED" "0"
     save_coin_env_var "HOTSPOT_ENABLED" "0"
-    set_globals_var   "HOTSPOT_ENABLED" "0"
 
     # Data sessions (spec 2.6, 3.7, D-34): while the counters still exist, snapshot every
     # running data client, flush the balances to flash and stop the meter. The rows of
@@ -4320,10 +4323,14 @@ if qs_has "action=ifaces_set"; then
     OLD_PIP=$(read_lmehspt_var PORTAL_IP)
     OLD_PPT=$(read_lmehspt_var PORTAL_PORT)
 
+    set_globals_var "HOTSPOT_INTERFACES" "$IF"
+    # Once more, now that it is written (see hotspot_stop)
+    if open_wifi_leaves "$_if_old" "$IF"; then
+        _if_old=${_if_old# }; set_globals_var "HOTSPOT_INTERFACES" "${_if_old% }"; err_json "open_wifi_needs_security"
+    fi
+    set_globals_var "HOTSPOT_BR"         "$BR"
     set_lmehspt_var "HOTSPOT_BR"         "$BR"
     set_lmehspt_var "HOTSPOT_INTERFACES" "$IF"
-    set_globals_var "HOTSPOT_BR"         "$BR"
-    set_globals_var "HOTSPOT_INTERFACES" "$IF"
     save_coin_env_var "HOTSPOT_BR"         "$BR"
     save_coin_env_var "HOTSPOT_INTERFACES" "$IF"
 

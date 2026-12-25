@@ -159,6 +159,7 @@ case "$1" in
             fi
             if [ "$W" -lt 30 ]; then $BB sleep 2; else $BB sleep 10; fi
         done
+        [ -z "$U" ] || [ "$U" != "$A" ] || log_to login warning "the vendor's second account has the same name as the admin, so it cannot be closed: give the admin another name (System > Accounts)"
         [ -n "$U" ] && [ "$U" != "$A" ] || exit 0
         # It can also have read the old password already and write the file later. Watched until it is gone, and for two minutes more
         # (on the M2 another program writes the file for it).

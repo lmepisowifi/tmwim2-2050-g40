@@ -1988,6 +1988,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 . /lmepisowifi/www2/sh/webuser_lib.sh; wu_read
                 [ "$WU_ON" = 1 ] && wu_same "$FORM_SUSER" "$WU_NAME" && _taken="This is the regular user's name. Choose another one."
             fi
+            # (an account without a name answers "USER_NAME=", no answer is nothing at all)
+            mib get USER_NAME 2>/dev/null | busybox grep -q '^USER_NAME[[:space:]]*=' || _taken="The router's settings do not answer. Nothing was changed. Try again."
             [ "$FORM_SUSER" = "$(_acc USER_NAME)" ] && _taken="The router uses this name itself. Choose another one."
             if [ -n "$_taken" ]; then
                 printf "Status: 400 Bad Request\r\n"

@@ -223,6 +223,9 @@
 - **A LAN port or WiFi used as WAN gets the fixes of an update at once,** not only after the next restart. Its internet is gone for some seconds then. The same goes for the command `tmwi` in the Terminal.
 - **Access Points and Tailscale: their pages come back by themselves** when Roll Back and another update removed them.
 - **Telegram: an update no longer starts a second bot.** The second one could not be switched off and took messages from the first.
+- **Regular user without the Security page: a WiFi without a password can no longer end up in the home network** when the hotspot is just starting, or when "switch on" and "leave the hotspot" are saved at the same moment.
+- **A main WiFi that goes back from client to access point by itself has its own password again.** When the change was not confirmed and Site Survey had connected to another network meanwhile, the home WiFi came back with that network's password, or without one.
+- **The admin's name cannot become the one of the vendor's second account** while the router's settings do not answer. If it is that name already, the system log says so.
 - **Every release now has the installer that runs on the ONT itself,** `lme-ont-M2-2050-G40.tar.gz`, with that release's TMWI in it. GitHub Actions makes it (workflow `ont-bundle`).
 - **WLAN Advanced: Band Steering and Regulatory Domain take less room on a phone.** The text was squeezed into a narrow column beside the list.
 - **Telegram: the bot restarts by itself** when you save a new token, Chat ID, command switch or reply text (it kept the old settings until you switched it off and on). The alert for too many wrong voucher codes can be edited on the page, and saving the other texts no longer erases it. New Sale and Coins Inserted offer `*nodemcu*`.
