@@ -570,9 +570,9 @@ room_ram() {
     return 0
 }
 # place STAGE ID: 0 = all is ready beside the old files (PLACE=stage), or there is room to do it one by one (PLACE=each). 1 = too little flash.
-# Until here the module runs and nothing of it was touched.
+# PLACE_DROP: old files that move_in removes before it writes the new ones. Until here the module runs and nothing of it was touched.
 place() {
-    _pt="$ROOT/.mod_stage.$2"; rm -rf "${_pt:?}"
+    _pt="$ROOT/.mod_stage.$2"; rm -rf "${_pt:?}"; PLACE_DROP=""
     _pn=$($BB du -sk "$1" | $BB awk '{ print $1 }'); _pf=$(kb_free "$ROOT")
     if [ "$_pf" -gt $((_pn + 1000)) ] && cp -a "$1" "$_pt" 2>>"$LOG"; then busybox sync 2>/dev/null; PLACE=stage; return 0; fi
     rm -rf "${_pt:?}"; busybox sync 2>/dev/null
@@ -581,12 +581,17 @@ place() {
     _pb=$(cd "$1" && $BB find . -type f | while read -r _x; do $BB du -k "$_x"; done | $BB sort -rn | $BB awk 'NR == 1 { print $1 + 0 }')
     _pf=$(kb_free "$ROOT"); _pn=$((_pn > _po ? _pn - _po : 0)); PLACE=each; mkdir -p "$_pt"
     [ "$_pf" -gt $((_pn + _pb + 1000)) ] && return 0
+    # Tailscale's two programs are nearly all of it, and it is stopped for an update: with the old ones gone first, no second copy is needed
+    [ "$2" = tailscale ] && [ "$_pf" -gt $((_pn + 1000)) ] && { PLACE_DROP="tailscale/tailscaled-small tailscale/tailscale-small"; return 0; }
     rm -rf "${_pt:?}"; log "install: $((_pn + _pb + 1000)) kB of flash are needed, $_pf are free"; return 1
 }
 # move_in STAGE ID: every file is replaced by a rename, so there is an old or a new one, never a half one
 move_in() {
     _mt="$ROOT/.mod_stage.$2"; [ "$PLACE" = stage ] && _ms="$_mt" || _ms="$1"
     (cd "$_ms" && $BB find . -type d) | while read -r _x; do mkdir -p "$ROOT/$_x" || echo x; done | $BB grep -q x && return 1
+    # Only a file that the package has again. A power cut from here on leaves it missing until the next update, which the old version number asks for
+    for _x in $PLACE_DROP; do [ ! -f "$1/$_x" ] || rm -f "$ROOT/${_x:?}"; done
+    [ -z "$PLACE_DROP" ] || busybox sync 2>/dev/null
     _mb=$( (cd "$_ms" && $BB find . ! -type d) | while read -r _x; do
         # onto a link to a folder (hotspot/custom, the owner's portal) mv would put the file INTO that folder
         [ -L "$ROOT/$_x" ] && rm -f "$ROOT/${_x:?}"
