@@ -15,8 +15,8 @@
 # (bootpart.html = boot-slot manager / downloader, fwupload.html = tar upload).
 # Auth model matches ota.cgi / lme.cgi (session cookie -> /tmp/sessions/<hex>).
 #
-#   GET  ?action=status | log | dump&slot=0|1&part=kernel|rootfs
-#   POST ?action=setdefault&slot=N | bootonce&slot=N&keep=0|1 | cancel | reboot
+#   GET  ?action=status | trial | log | dump&slot=0|1&part=kernel|rootfs
+#   POST ?action=setdefault&slot=N | bootonce&slot=N&keep=0|1 | cancel | keep | reboot
 #   POST ?action=upload      body = the raw .tar (Content-Length required)
 #   POST ?action=fetch       body = url=<urlencoded https URL>
 #   POST ?action=flash&slot=N | discard
@@ -70,6 +70,7 @@ is_busy() { sh "$FW" status 2>/dev/null | busybox grep -q '"busy":true'; }
 if [ "$REQUEST_METHOD" = "GET" ]; then
     case "$ACTION" in
         status) json_hdr; sh "$FW" status; exit 0 ;;
+        trial)  json_hdr; sh "$FW" trial; exit 0 ;;
         log)    text_hdr; sh "$FW" log; exit 0 ;;
         dump)
             DEV=$(sh "$FW" devpath "$SLOT" "$PART" 2>/dev/null)
@@ -89,6 +90,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         bootonce)   json_hdr; sh "$FW" bootonce "$SLOT" "$KEEP"; exit 0 ;;
         cancel)     json_hdr; sh "$FW" cancel; exit 0 ;;
         discard)    json_hdr; sh "$FW" discard; exit 0 ;;
+        keep)       json_hdr; sh "$FW" keep; exit 0 ;;
         reboot)     json_hdr; sh "$FW" reboot; exit 0 ;;
 
         upload)

@@ -31,6 +31,8 @@
 #   fwboot.sh setdefault <0|1>            make slot N the normal boot slot
 #   fwboot.sh bootonce <0|1> <keep 0|1>   trial-boot slot N once (keep=1: keep it if it boots)
 #   fwboot.sh cancel                      drop a pending trial boot
+#   fwboot.sh trial                       JSON: is the running slot not the default one (a trial boot)?
+#   fwboot.sh keep                        make the running slot the default, and tidy up after the on-ONT installer
 #   fwboot.sh check [tar]                 validate a Luna fwu tar (default: staged upload)
 #   fwboot.sh fetch <https-url>           download a tar into the staging area, then check it
 #   fwboot.sh flash <0|1> [tar]           write uImage+rootfs into slot N (never the running/default slot)
@@ -39,7 +41,7 @@
 #   fwboot.sh state | log | discard | reboot
 #
 # Test hooks: FWBOOT_NV, FWBOOT_UBINFO, FWBOOT_UBIUPDATE, FWBOOT_PROCMTD,
-# FWBOOT_DEVDIR, FWBOOT_WORK, FWBOOT_ETCVER, FWBOOT_FLASH, FWBOOT_OTA.
+# FWBOOT_DEVDIR, FWBOOT_WORK, FWBOOT_ETCVER, FWBOOT_FLASH, FWBOOT_OTA, FWBOOT_INSTALLER.
 
 NV="${FWBOOT_NV:-nv}"
 UBINFO="${FWBOOT_UBINFO:-ubinfo}"
@@ -51,6 +53,7 @@ WORK="${FWBOOT_WORK:-/tmp/fwboot}"
 ETCVER="${FWBOOT_ETCVER:-/etc/version}"
 FLASHCMD="${FWBOOT_FLASH:-flash}"
 OTA="${FWBOOT_OTA:-/lmepisowifi/ota.sh}"
+INSTALLER="${FWBOOT_INSTALLER:-/lmepisowifi/lme-ont}"   # the on-ONT installer's second half, kept over its reboot
 SKIP_HW=/tmp/skip_hwver_check          # same sentinel the vendor fwu.sh honours
 TAR="$WORK/upload.tar"
 MAX_DL_BYTES=67108864                  # refuse downloads past 64 MiB
@@ -181,7 +184,35 @@ cmd_setdefault() {
     is_present "$(nvget sw_version$1)" || { res_err "slot $1 has no firmware recorded; flash it first"; return; }
     nvset sw_commit "$1"; nvset sw_tryactive 2; nvset sw_updater
     [ "$(nvget sw_commit)" = "$1" ] || { res_err "bootloader did not accept the change (nv setenv failed)"; return; }
+    [ "$1" != "$(nvget sw_active)" ] || installer_tidy
     res_ok "Slot $1 will boot by default after the next reboot"
+}
+
+# The two files the on-ONT installer left on the volume for its second run, and their folder when nothing else is in it.
+installer_tidy() {
+    [ -d "$INSTALLER" ] && [ ! -L "$INSTALLER" ] || return 0
+    rm -f "${INSTALLER:?}/lme-ont.sh" "${INSTALLER:?}/lme-flash.sh"
+    for _e in "$INSTALLER"/* "$INSTALLER"/.[!.]*; do [ -e "$_e" ] && return 0; done
+    rm -rf "${INSTALLER:?}"
+}
+
+# A trial boot: the slot that runs is not the one a restart starts. Two reads of the boot variables, every page asks.
+cmd_trial() {
+    _act=$(nvget sw_active); _com=$(nvget sw_commit); _t=false; _i=false
+    is_slot "$_act" && is_slot "$_com" && [ "$_act" != "$_com" ] && _t=true
+    [ -f "$INSTALLER/lme-ont.sh" ] && _i=true
+    printf '{"ok":true,"trial":%s,"active":"%s","commit":"%s","installer":%s}\n' "$_t" "$(jesc "$_act")" "$(jesc "$_com")" "$_i"
+}
+
+# Make the running slot the default. Unlike setdefault this needs no recorded version: the slot is running.
+cmd_keep() {
+    busy && { res_err "an operation is running"; return; }
+    _act=$(nvget sw_active)
+    is_slot "$_act" || { res_err "cannot read which slot is running"; return; }
+    nvset sw_updater; nvset sw_commit "$_act"; nvset sw_tryactive 2
+    [ "$(nvget sw_commit)" = "$_act" ] || { res_err "bootloader did not accept the change (nv setenv failed)"; return; }
+    installer_tidy
+    res_ok "This firmware is now the default"
 }
 
 cmd_bootonce() {
@@ -329,6 +360,8 @@ case "$1" in
     setdefault) cmd_setdefault "$2" ;;
     bootonce)   cmd_bootonce "$2" "$3" ;;
     cancel)     cmd_cancel ;;
+    trial)      cmd_trial ;;
+    keep)       cmd_keep ;;
     check)      cmd_check "$2" ;;
     fetch)      cmd_fetch "$2" ;;
     flash)      cmd_flash "$2" "$3" ;;
@@ -340,5 +373,5 @@ case "$1" in
     discard)    busy && { res_err "an operation is running"; exit 0; }
                 rm -f "$TAR" "$WORK/meta" "$WORK/uImage" "$WORK/rootfs"; setstate idle ""; res_ok "Staged firmware discarded" ;;
     reboot)     ( sleep 3; [ -f /lmepisowifi/www2/sh/data_flush_reboot.sh ] && sh /lmepisowifi/www2/sh/data_flush_reboot.sh; busybox sync 2>/dev/null; reboot ) >/dev/null 2>&1 & res_ok "Rebooting" ;;
-    *)          echo "usage: $0 status|setdefault N|bootonce N KEEP|cancel|check [tar]|fetch URL|flash N [tar]|devpath N kernel|rootfs|avail|state|log|discard|reboot" >&2; exit 2 ;;
+    *)          echo "usage: $0 status|setdefault N|bootonce N KEEP|cancel|trial|keep|check [tar]|fetch URL|flash N [tar]|devpath N kernel|rootfs|avail|state|log|discard|reboot" >&2; exit 2 ;;
 esac

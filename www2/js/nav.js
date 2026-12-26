@@ -595,6 +595,49 @@ setInterval(function () {
 
     if (isUser) { startUser(3); return; }
 
+    // ================================================================
+    // TRIAL BOOT — the running firmware is not the default one: say so on every page of the admin, with the two ways out.
+    // ================================================================
+    function bootBanner() {
+        navFetchJson('/cgi-bin/bootpart.cgi?action=trial', null).then(function (d) {
+            if (!d || d.trial !== true || document.getElementById('lme-trial')) return;
+            var bar = document.createElement('div'), text = document.createElement('div'), row = document.createElement('div');
+            bar.id = 'lme-trial';
+            bar.setAttribute('role', 'alert');
+            bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:1030;padding:10px 12px;text-align:center;font-size:14px;background:#fff3cd;color:#664d03;border-top:2px solid #ffc107';
+            text.textContent = (d.installer ? 'The installation is not finished. ' : '') +
+                'This firmware (slot ' + d.active + ') is not permanent: a restart or power cut starts the one in slot ' + d.commit + '.';
+            row.className = 'mt-2';
+            function button(label, cls, act) {
+                var b = document.createElement('button');
+                b.type = 'button'; b.className = 'btn btn-sm mx-1 ' + cls; b.textContent = label; b.onclick = act;
+                row.appendChild(b);
+            }
+            function send(action, done) {
+                row.style.display = 'none';
+                rawFetch('/cgi-bin/bootpart.cgi?action=' + action, { method: 'POST', cache: 'no-store' })
+                    .then(function (r) { return r.json(); })
+                    .then(function (j) {
+                        if (!j || !j.ok) throw new Error((j && j.error) || 'no answer');
+                        text.textContent = done;
+                        if (action === 'keep') setTimeout(function () { window.location.reload(); }, 2500);
+                    })
+                    .catch(function (e) { text.textContent = 'That did not work: ' + e.message + '. Reload the page and try again.'; });
+            }
+            button('Make permanent', 'btn-warning', function () {
+                window.lmeConfirm('Do Wi-Fi and the internet work? From now on every restart starts this firmware.', { title: 'Make permanent', okText: 'Make permanent' })
+                    .then(function (yes) { if (yes) send('keep', 'This firmware is permanent now.'); });
+            });
+            button('Restart into slot ' + d.commit, 'btn-outline-dark', function () {
+                window.lmeConfirm('Restart now and start the firmware in slot ' + d.commit + '? Everyone is disconnected while the router restarts.', { title: 'Restart', okText: 'Restart' })
+                    .then(function (yes) { if (yes) send('reboot', 'Restarting. Wait a few minutes, then reload the page.'); });
+            });
+            bar.appendChild(text); bar.appendChild(row);
+            document.body.appendChild(bar);
+            document.body.style.paddingBottom = (bar.offsetHeight + 12) + 'px';
+        });
+    }
+
     // Fetch system_status (for GPON/EPON visibility), hotspot status (for Hotspot sub-items)
     // and the module list in parallel — render nav only after all resolve so items are
     // correct first paint.
@@ -619,6 +662,7 @@ setInterval(function () {
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
         }
         renderNav(isGpon, isEpon, hotspotRunning, installedMap, !!(ai && ai.enabled === true));
+        bootBanner();
     }).catch(function() { renderNav(true, false, false, { hotspot: true, tailscale: false, acs: false }); });
 }());
 
