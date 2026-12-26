@@ -15,20 +15,36 @@
 # row for it. No serial number, MAC address or password: people post this page when they ask for help.
 # ROOT is only for tests.
 R=${ROOT:-}
-CACHE=$R/tmp/lme_sysinfo_chip      # chip and clock cannot change while the router runs, and the start messages with the clock scroll away
+CACHE=$R/tmp/lme_sysinfo_chip2     # chip and clock cannot change while the router runs, and the start messages with the clock scroll away
 BB="busybox"
 
 nv_get() { nv getenv "$1" 2>/dev/null | $BB sed -n 's/^[^=]*=//p' | $BB tr -d '\r\n'; }
 first() { [ -r "$1" ] && { _v=""; IFS= read -r _v < "$1"; printf '%s' "$_v"; }; }
 
-# chip_info -> lines KEY<tab>VALUE: chip, chip_id, clock (Hz), prid
+# The generation and revision of an RTL9607C, from its MODEL_NAME_INFO register (0x10000 of the switch). Gen2 when the low four bits
+# are 1 (the test of the Bismarck boot loader), the revision as the Realtek SDK works it out. Read only, and only asked on this chip.
+chip_ver() {
+    _v=$(diag register get 0x10000 2>/dev/null | $BB sed -n 's/.*Register 0x10000 : 0x\([0-9a-fA-F]\{8\}\).*/\1/p' | $BB head -n 1)
+    case $_v in 9607????) ;; *) return 0 ;; esac
+    _n=$((0x${_v#????})); _g=Gen1
+    [ $((_n & 15)) = 1 ] && _g=Gen2
+    if [ $((_n >> 11 & 31)) = 3 ]; then
+        case $(( (_n & 15) + 2 - (_n >> 4 & 1) )) in 1) _g="$_g, rev A" ;; 2) _g="$_g, rev B" ;; *) _g="$_g, rev C" ;; esac
+    fi
+    printf 'chip_ver\t%s\n' "$_g"
+}
+
+# chip_info -> lines KEY<tab>VALUE: chip, chip_id, chip_ver, clock (Hz), prid
 chip_info() {
-    diag debug get version 2>/dev/null | $BB awk '
+    _probe=$(diag debug get version 2>/dev/null)
+    _chip=$(printf '%s\n' "$_probe" | $BB awk '
         sub(/^Chip probe result *:? */, "") { n = $0; id = ""
             if (match(n, /\(ID = 0x[0-9A-Fa-f]+\)/)) { id = substr(n, RSTART + 6, RLENGTH - 7); n = substr(n, 1, RSTART - 1) }
             sub(/ +$/, "", n); want = 1; next }
         want == 1 { want = 2; if ($0 ~ /^RTL[0-9A-Z]+[ \r]*$/) { gsub(/[ \r]/, ""); n = $0 } }       # the exact type, on the line after
-        END { if (n != "" && n !~ /Unknown/) { print "chip\t" n; if (id != "") print "chip_id\t" id } }'
+        END { if (n != "" && n !~ /Unknown/) { print "chip\t" n; if (id != "") print "chip_id\t" id } }')
+    [ -z "$_chip" ] || printf '%s\n' "$_chip"
+    case $_probe in *"Chip probe result : RTL9607C "*) chip_ver ;; esac     # the probe's family: the exact type after it may differ
     { [ -n "$R" ] && cat "$R/dmesg" || $BB dmesg; } 2>/dev/null | $BB awk '
         /CPU clock is [0-9]+/      { if (!c) { c = $0; sub(/.*CPU clock is /, "", c); print "clock\t" c + 0 } }
         /CPU0 revision is: [0-9a-f]+/ { if (!p) { p = $0; sub(/.*CPU0 revision is: /, "", p); sub(/ .*/, "", p); print "prid\t0x" p } }'

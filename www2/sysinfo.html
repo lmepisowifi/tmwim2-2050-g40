@@ -72,6 +72,7 @@ function sections(d){
         ['Processor', [
             ['Chip', d.chip],
             ['Chip ID', d.chip_id],
+            ['Chip version', d.chip_ver],
             ['CPU', d.cpu],
             ['CPU revision', d.cpu_rev && d.cpu_rev + (d.prid ? ' (' + d.prid + ')' : '')],
             ['Cores', threads ? (cores && threads > cores ? cores + (cores > 1 ? ' cores, ' : ' core, ') + threads + ' threads' : String(threads)) : ''],
