@@ -682,10 +682,8 @@ utf8_cut() {
     done
     printf '%s' "$2" | $BB head -c "$_uc"
 }
-# rule_off MAC 1|0 - takes away the firewall rules of a session that has ended (1: it was running). A whitelisted device has a copy of its own of the
-# same rules (wl_rules), which stays.
+# rule_off MAC - takes away the firewall rules of a session that has ended. The whitelist's rules are others (wl_rules) and stay.
 rule_off() {
-    if [ "$2" != 1 ] && $BB grep -qix "$(printf '%s' "$1" | $BB tr -d ':')" "$WHITELIST_FILE" 2>/dev/null; then return 0; fi
     iptables -t nat    -D HOTSPOT     -m mac --mac-source "$1" -j RETURN 2>/dev/null
     iptables -t filter -D HOTSPOT_FWD -m mac --mac-source "$1" -j ACCEPT 2>/dev/null
 }
@@ -1626,7 +1624,7 @@ if qs_has "action=kick"; then
     _unlock
 
     # Cut internet access immediately (whether they were active or already paused). A data session's rules went with data_pause_mac.
-    if [ "$PAUSED" = "true" ] && [ "$K_DATA" = 0 ]; then rule_off "$MAC" 1; else rule_off "$MAC" 0; fi
+    rule_off "$MAC"
 
     # Reset activity bookkeeping + ip map (their paused entry in $PAUSED_DATA stays)
     [ -f "$ACTIVITY_FILE" ] && { $BB grep -v "^$MAC " "$ACTIVITY_FILE" > /tmp/kick_a.tmp 2>/dev/null; $BB mv /tmp/kick_a.tmp "$ACTIVITY_FILE"; }
@@ -2037,7 +2035,6 @@ if qs_has "action=remove_user"; then
     RM_ACTIVITY="/tmp/hotspot_activity.txt"
 
     _lock
-    _RM_WAS=0; $BB grep -q "^$MAC " "$SESSION_DATA" "${DATA_ACTIVE_FILE:-/tmp/data_active.txt}" 2>/dev/null && _RM_WAS=1
     [ -f "$SESSION_DATA" ] && { $BB grep -v "^$MAC " "$SESSION_DATA" > /tmp/rm_s.tmp; $BB mv /tmp/rm_s.tmp "$SESSION_DATA"; }
     _users_file_stage_excl "$MAC" && _users_file_commit
 
@@ -2062,7 +2059,7 @@ if qs_has "action=remove_user"; then
     _unlock
 
     # Revoke internet access (no-op if already paused/removed)
-    rule_off "$MAC" "$_RM_WAS"
+    rule_off "$MAC"
     # A client that was running data keeps its QoS class, exactly as a removed time client does:
     # this CGI never calls del_user_qos, and D-36 (A-29) leaves the class in place on every data
     # pause too. Its two iptables rules went with the lines above.
@@ -2433,21 +2430,18 @@ if qs_has "action=whitelist_get"; then
     ok_json "{\"ok\":true,\"list\":${OUT}]}"
 fi
 
-# wl_rules MAC 1|0 - exactly the right number of firewall rules for a MAC that is on the whitelist (1) or not any more (0).
-# The whitelist and a running time session each have their own copy of the same rule, and whoever ends removes one copy. "iptables -I" on every
-# press of Add piled up copies, and Remove took away only one of them: the device kept its free internet. Call it with _lock held.
+# wl_rules MAC 1|0 - the whitelist's own pair of firewall rules: there while the MAC is on the list (1), gone when it is not (0). They name the hotspot's
+# bridge (setup_whitelist in lmehspt.sh), so a session that ends never takes them. Call it with _lock held.
 wl_rules() {
-    local _wr _n _i _want=$2
-    $BB grep -qi "^$1 " "$SESSION_DATA" 2>/dev/null && _want=$(( _want + 1 ))
+    local _wm=$1 _ww=$2 _wr _i _br
+    _br="${HOTSPOT_BR:-$(read_lmehspt_var HOTSPOT_BR)}"; _br="${_br:-br1}"
     for _wr in "nat HOTSPOT RETURN" "filter HOTSPOT_FWD ACCEPT"; do
-        set -- "$1" $_wr
-        _n=$(iptables -t "$2" -S "$3" 2>/dev/null | $BB grep -ci -- "--mac-source $1 -j $4")
-        # An iptables that cannot list its rules: take all copies away and start from nothing
-        if [ "${_n:-0}" = "0" ]; then
-            _i=0; while [ "$_i" -lt 50 ] && iptables -t "$2" -C "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null; do iptables -t "$2" -D "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _i=$(( _i + 1 )); done
-        fi
-        while [ "${_n:-0}" -gt "$_want" ]; do iptables -t "$2" -D "$3" -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _n=$(( _n - 1 )); done
-        while [ "${_n:-0}" -lt "$_want" ]; do iptables -t "$2" -I "$3" 1 -m mac --mac-source "$1" -j "$4" 2>/dev/null || break; _n=$(( _n + 1 )); done
+        set -- $_wr
+        _i=0; while [ "$_i" -lt 50 ] && iptables -t "$1" -D "$2" -i "$_br" -m mac --mac-source "$_wm" -j "$3" 2>/dev/null; do _i=$(( _i + 1 )); done
+        [ "$_ww" != 1 ] || iptables -t "$1" -I "$2" 1 -i "$_br" -m mac --mac-source "$_wm" -j "$3" 2>/dev/null
+        # Rules without the bridge belong to a paid session. With none running they are left over, and would keep the device online
+        $BB grep -qi "^$_wm " "$SESSION_DATA" 2>/dev/null && continue
+        _i=0; while [ "$_i" -lt 50 ] && iptables -t "$1" -D "$2" -m mac --mac-source "$_wm" -j "$3" 2>/dev/null; do _i=$(( _i + 1 )); done
     done
 }
 

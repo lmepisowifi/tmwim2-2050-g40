@@ -927,12 +927,9 @@ fi
 if [ "$NEED_FW_RULES" = "true" ]; then
     # iptables -I does not de-duplicate, and the end of a session removes one copy: check first. The rules can still be there when the old
     # session has ended but the watchdog has not removed it yet; a second pair would stay open after the new session ends.
-    # A whitelisted device has the whitelist's own copy. The session needs one more, or its end takes the whitelist's; with an old
-    # session row (EXISTING) that extra copy is there already.
-    _wl=0
-    [ -z "$EXISTING" ] && type data_is_whitelisted >/dev/null 2>&1 && data_is_whitelisted "$CLIENT_MAC" && _wl=1
-    { [ "$_wl" = 0 ] && iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null; } || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
-    { [ "$_wl" = 0 ] && iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null; } || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
+    # The whitelist's rules are others (they name the bridge, setup_whitelist in lmehspt.sh): these two are the session's own.
+    iptables -t nat -C HOTSPOT -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$CLIENT_MAC" -j RETURN 2>/dev/null
+    iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null || iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$CLIENT_MAC" -j ACCEPT 2>/dev/null
 fi
 
 # A time session is running now (a voucher, a resume, a free claim): if the MAC also holds a data balance, time is the mode it last ran.

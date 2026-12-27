@@ -1642,15 +1642,32 @@ restore_fw_sessions() {
     fi
 }
 
+# The whitelist's rules name the hotspot's bridge, so they are not the same rules as a session's ("-m mac ... -j RETURN"): a session that ends, is
+# paused or moves to another address takes its own away and can never take these. Same form in wl_rules of www2/cgi-bin/hotspot.cgi.
+# Every MAC once, however often and in whatever form it is in the file.
+whitelist_macs() {
+    $BB awk '{ gsub(/[: \t\r-]/, ""); m = tolower($0); if (length(m) == 12 && m !~ /[^0-9a-f]/ && !(m in s)) { s[m] = 1; print m } }' "$WHITELIST_FILE"
+}
+# Adds only what is not there, so it can run at any time.
 setup_whitelist() {
     [ -f "$WHITELIST_FILE" ] || return
     local mac
-    # Every MAC once, however often and in whatever form it is in the file. setup_firewall has just emptied the chains.
-    $BB awk '{ gsub(/[: \t\r-]/, ""); m = tolower($0); if (length(m) == 12 && m !~ /[^0-9a-f]/ && !(m in s)) { s[m] = 1; print m } }' "$WHITELIST_FILE" | while read -r mac; do
+    whitelist_macs | while read -r mac; do
         mac=$(format_mac "$mac")
-        iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
-        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
+        iptables -t nat -C HOTSPOT -i $HOTSPOT_BR -m mac --mac-source "$mac" -j RETURN 2>/dev/null \
+            || iptables -t nat -I HOTSPOT 1 -i $HOTSPOT_BR -m mac --mac-source "$mac" -j RETURN 2>/dev/null
+        iptables -t filter -C HOTSPOT_FWD -i $HOTSPOT_BR -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null \
+            || iptables -t filter -I HOTSPOT_FWD 1 -i $HOTSPOT_BR -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
     done
+}
+# 0 = a rule of a device on the list is missing. An insert can fail without a word, for example while the vendor's programs write the firewall
+# during a WAN reconnect, and nothing else would put it back.
+whitelist_short() {
+    [ -s "$WHITELIST_FILE" ] || return 1
+    local want
+    want=$(whitelist_macs | $BB wc -l)
+    [ "$(iptables -t nat -S HOTSPOT 2>/dev/null | $BB grep -c -- "-i $HOTSPOT_BR -m mac ")" -lt "$want" ] \
+        || [ "$(iptables -t filter -S HOTSPOT_FWD 2>/dev/null | $BB grep -c -- "-i $HOTSPOT_BR -m mac ")" -lt "$want" ]
 }
 
 ip_to_cid() {
@@ -4158,6 +4175,8 @@ fi
             restore_fw_sessions
             setup_whitelist
         fi
+        # Under the lock: the Whitelist page changes the file and the rules under it too.
+        if [ "$_slow" = "1" ] && whitelist_short; then _lock; setup_whitelist; _unlock; fi
 
         # Its own pid file tells whether the DHCP server runs, without a program; the list of processes is read when it says no, and once a minute.
         _dpid=""; { read -r _dpid < /tmp/hotspot_dhcp.pid; } 2>/dev/null
