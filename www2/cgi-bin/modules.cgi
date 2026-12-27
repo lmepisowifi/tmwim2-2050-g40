@@ -91,6 +91,10 @@ case "$ACT" in
         # the real $MODULES-based validation and returns this same
         # unknown_module error for any id it doesn't recognize.
         [ -n "$ID" ] || err_json "unknown_module"
+        # Doom: a new installation only on April 1, by the date of the browser (the page sends it). An installed one updates on any day.
+        if [ "$ID" = doom ] && ! "$MC" is-active doom >/dev/null 2>&1; then
+            echo "$QS" | $BB grep -q 'today=0401' || err_json "april_only"
+        fi
         # Use per-module files so two concurrent installs (e.g. hotspot + tailscale)
         # don't clobber each other's status/result and produce "unknown_error".
         # MOD_STATUS_FILE is read by module_ctl.sh's set_mod_status() to emit

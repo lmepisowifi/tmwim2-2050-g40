@@ -54,7 +54,7 @@ LOG="/tmp/module_ctl.log"
 TS_CTL="$ROOT/tailscale/tailscale_ctl.sh"
 ACS_CTL="$ROOT/acs/acs_ctl.sh"
 
-MODULES="hotspot tailscale acs"
+MODULES="hotspot tailscale acs doom"
 
 OTA_REPO="lmepisowifi/tmwim2-2050-g40"
 OTA_BRANCH="main"
@@ -99,11 +99,25 @@ www2/acs.html
 www2/cgi-bin/acs.cgi
 EOF
 }
-module_files() { case "$1" in hotspot) hotspot_files ;; tailscale) tailscale_files ;; acs) acs_files ;; esac }
-module_name()  { case "$1" in hotspot) echo "Hotspot / Piso-Wifi" ;; tailscale) echo "Tailscale VPN" ;; acs) echo "Access Points (TR-069)" ;; *) echo "$1" ;; esac }
+doom_files() {
+    cat <<'EOF'
+doom
+www2/doom.html
+www2/cgi-bin/doom.cgi
+EOF
+}
+# the game runs only while its page is open (www2/cgi-bin/doom.cgi): an update or a removal ends it
+doom_stop() {
+    _dp=$($BB cat /tmp/doom/pid 2>/dev/null)
+    case "$_dp" in ""|*[!0-9]*) return 0 ;; esac
+    $BB grep -q doomlme "/proc/$_dp/cmdline" 2>/dev/null && kill "$_dp" 2>/dev/null
+    return 0
+}
+module_files() { case "$1" in hotspot) hotspot_files ;; tailscale) tailscale_files ;; acs) acs_files ;; doom) doom_files ;; esac }
+module_name()  { case "$1" in hotspot) echo "Hotspot / Piso-Wifi" ;; tailscale) echo "Tailscale VPN" ;; acs) echo "Access Points (TR-069)" ;; doom) echo "Doom" ;; *) echo "$1" ;; esac }
 
 # A file that must exist in a valid payload / on a present install.
-module_sentinel() { case "$1" in hotspot) echo "lmehspt.sh" ;; tailscale) echo "tailscale/tailscaled-small" ;; acs) echo "acs/acsd" ;; esac }
+module_sentinel() { case "$1" in hotspot) echo "lmehspt.sh" ;; tailscale) echo "tailscale/tailscaled-small" ;; acs) echo "acs/acsd" ;; doom) echo "doom/doomlme" ;; esac }
 files_present()   { [ -e "$ROOT/$(module_sentinel "$1")" ] || { [ "$1" = hotspot ] && [ -d "$ROOT/hotspot" ]; }; }
 
 # Should a device with NO saved state be auto-marked installed on first boot?
@@ -471,6 +485,7 @@ mod_prestop() {   # stop services; $2 = remove: also rescue data, BEFORE files a
         hotspot)   hotspot_stop; [ "$2" = remove ] && preserve_assets hotspot ;;
         tailscale) [ -x "$TS_CTL" ] && "$TS_CTL" preuninstall >/dev/null 2>&1 ;;
         acs)       [ -f "$ACS_CTL" ] && sh "$ACS_CTL" preuninstall >/dev/null 2>&1 </dev/null ;;
+        doom)      doom_stop ;;
     esac
 }
 mod_preremove() { # real removal only, files still present: do_uninstall and reconcile's cleanup branch. Never install or update (they only call mod_prestop).
@@ -768,6 +783,7 @@ do_install() {
                                 # back from a removal. After an update a copy that an older version of this script had made is only old
                                 if [ "$_was" = installed ]; then rm -rf "${ROOT:?}/hotspot_data/hotspot.assets"; else restore_assets hotspot; fi; }
     [ "$_id" = tailscale ] && chmod +x "$ROOT"/tailscale/* 2>/dev/null
+    [ "$_id" = doom ]      && chmod +x "$ROOT"/doom/doomlme 2>/dev/null
     rm -rf "$_DL"
 
     set_state "$_id" installed

@@ -1,0 +1,8 @@
+doomlme is doomgeneric (https://github.com/ozkl/doomgeneric), a portable version of the DOOM source code that id Software
+published, under the GNU General Public License, version 2 or later: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+The exact source used is named in src/doom/build.sh of https://github.com/lmepisowifi/tmwim2-2050-g40, next to the part that
+lmepisowifi added (src/doom/dg_lme.c, GPL-2.0-or-later). The program also contains the musl C library (MIT license),
+https://musl.libc.org, Copyright (C) 2005-2020 Rich Felker, et al.
+
+doom1.wad is the shareware episode of DOOM, Copyright (C) 1993 id Software. It is not free software. It is passed on
+unchanged and free of charge, as id Software's shareware terms allow. DOOM is a trademark of its owner.

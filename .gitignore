@@ -8,3 +8,5 @@ build/
 modules/
 __pycache__/
 /acs/acsd
+/doom/doomlme
+/doom/doom1.wad

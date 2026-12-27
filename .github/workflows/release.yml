@@ -69,6 +69,19 @@ jobs:
           cd src/acs
           GOOS=linux GOARCH=mips GOMIPS=softfloat CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -buildvcs=false -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o ../../acs/acsd .
           file ../../acs/acsd | grep -q 'MSB.*MIPS.*statically linked'
+      # The program of the module "Doom" is built from src/doom (and the pinned doomgeneric source it names). The game data is the
+      # DOOM shareware of id Software, unchanged: neither is in the repository.
+      - name: Build Doom
+        run: |
+          set -euo pipefail
+          pip install --quiet --break-system-packages ziglang==0.17.1
+          mkdir -p doom
+          src/doom/build.sh doom/doomlme
+          file doom/doomlme | grep -q 'MSB.*MIPS.*statically linked'
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y doom-wad-shareware > /dev/null
+          cp /usr/share/games/doom/doom1.wad doom/doom1.wad
+          echo "1d7d43be501e67d927e415e0b8f3e29c3bf33075e859721816f652a526cac771  doom/doom1.wad" | sha256sum -c -
       - name: Pack, manifest, commit, release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -107,6 +120,7 @@ jobs:
             --exclude='www2/tailscale.html' \
             --exclude='www2/cgi-bin/tailscale.cgi' \
             --exclude='www2/acs.html' --exclude='www2/cgi-bin/acs.cgi' \
+            --exclude='www2/doom.html' --exclude='www2/cgi-bin/doom.cgi' \
             startup.sh hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env module_ctl.sh sch iptables
           MD5=$(md5sum hotspot/firmware/coin_nodemcu.bin | awk '{print $1}')
 
@@ -140,6 +154,8 @@ jobs:
           TS_PATHS=(tailscale www2/tailscale.html www2/cgi-bin/tailscale.cgi)
           # Access Points: the program acs/acsd was built by the step before, from src/acs (which counts for "changed", and is not packed)
           AC_PATHS=(acs www2/acs.html www2/cgi-bin/acs.cgi)
+          # Doom: doom/doomlme and doom/doom1.wad were made by the step before (src/doom counts for "changed", and is not packed)
+          DM_PATHS=(doom www2/doom.html www2/cgi-bin/doom.cgi)
 
           # --- Default (module-less) bundle -------------------------------------------
           # lmepisowifi-default.tar.gz = the base bundle MINUS every file owned by a
@@ -168,7 +184,7 @@ jobs:
           DEFSTAGE=$(mktemp -d)
           cp -a startup.sh www2 ota.sh defaults.env defaults.ota.env module_ctl.sh "$DEFSTAGE"/
           # unquoted on purpose: expands www2/hotspot*.html inside the staging dir
-          ( cd "$DEFSTAGE" && rm -rf ${HS_PATHS[@]} ${TS_PATHS[@]} ${AC_PATHS[@]} )
+          ( cd "$DEFSTAGE" && rm -rf ${HS_PATHS[@]} ${TS_PATHS[@]} ${AC_PATHS[@]} ${DM_PATHS[@]} )
           # No coin slot is preconfigured: the three keys are empty in defaults.env
           # already. Blanked here too, so that a value put back there by mistake
           # never reaches a new router; the check below stops the release if one
@@ -181,9 +197,9 @@ jobs:
           # (List into a variable first: `tar -t | grep -q` under pipefail can
           # SIGPIPE tar and flip the test.)
           DEF_LIST=$(tar -tzf "$DEFTAR")
-          if grep -qE '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs)(/|$)|^www2/(hotspot|tailscale|acs\.)|^www2/cgi-bin/(hotspot|tailscale|acs)\.cgi' <<<"$DEF_LIST"; then
+          if grep -qE '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs|doom)(/|$)|^www2/(hotspot|tailscale|acs\.|doom\.)|^www2/cgi-bin/(hotspot|tailscale|acs|doom)\.cgi' <<<"$DEF_LIST"; then
             echo "ERROR: default bundle still contains module files:" >&2
-            grep -E '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs)(/|$)|^www2/(hotspot|tailscale|acs\.)|^www2/cgi-bin/(hotspot|tailscale|acs)\.cgi' <<<"$DEF_LIST" >&2
+            grep -E '^(lmehspt\.sh|hotspot|sch|iptables|tailscale|acs|doom)(/|$)|^www2/(hotspot|tailscale|acs\.|doom\.)|^www2/cgi-bin/(hotspot|tailscale|acs|doom)\.cgi' <<<"$DEF_LIST" >&2
             exit 1
           fi
           # The three coin-slot keys must be present AND empty in the bundle's
@@ -253,6 +269,7 @@ jobs:
           resolve_module hotspot   HS "${HS_PATHS[@]}" "${HS_CARRY[@]}"
           resolve_module tailscale TS "${TS_PATHS[@]}"
           resolve_module acs       AC "${AC_PATHS[@]}" src/acs
+          resolve_module doom      DM "${DM_PATHS[@]}" src/doom
 
           ASSET_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-$VER.tar.gz"
           # jsDelivr mirror of the base bundle: committed into dist/ on main
@@ -292,15 +309,26 @@ jobs:
             AC_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-acs-$VER.tar.gz"
             ASSETS+=("$MODTAR_AC")
           fi
+          if [ "$DM_CHANGED" = 1 ]; then
+            DM_VER="$VER"
+            [ -s doom/doomlme ] && [ -s doom/doom1.wad ] || { echo "ERROR: Doom was not built" >&2; exit 1; }
+            chmod 755 doom/doomlme
+            MODTAR_DM="dist/lmepisowifi-doom-$VER.tar.gz"
+            tar -czf "$MODTAR_DM" ${DM_PATHS[@]}
+            DM_SIZE=$(wc -c < "$MODTAR_DM" | tr -d ' ')
+            DM_URL="https://github.com/$REPO/releases/download/v$VER/lmepisowifi-doom-$VER.tar.gz"
+            ASSETS+=("$MODTAR_DM")
+          fi
 
           # --- Step 1: publish the release + tarball(s) FIRST ---
           # manifest.txt is not committed yet, so no device can see an sha256
           # that references a tarball that is not uploaded yet.
-          NOTES=$(printf 'Release %s\n\nA Dev version until it is given to Stable (./release.sh promote stable).\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n- acs %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
+          NOTES=$(printf 'Release %s\n\nA Dev version until it is given to Stable (./release.sh promote stable).\n\nModules:\n- hotspot %s%s\n- tailscale %s%s\n- acs %s%s\n- doom %s%s\n\nlmepisowifi-default.tar.gz: fresh-install bundle with no modules installed.\n' \
             "$VER" \
             "$HS_VER" "$([ "$HS_CHANGED" = 1 ] || echo ' (unchanged)')" \
             "$TS_VER" "$([ "$TS_CHANGED" = 1 ] || echo ' (unchanged)')" \
-            "$AC_VER" "$([ "$AC_CHANGED" = 1 ] || echo ' (unchanged)')")
+            "$AC_VER" "$([ "$AC_CHANGED" = 1 ] || echo ' (unchanged)')" \
+            "$DM_VER" "$([ "$DM_CHANGED" = 1 ] || echo ' (unchanged)')")
           # (a second run of a release that failed later finds it there)
           gh release create "v$VER" "${ASSETS[@]}" --title "v$VER" --notes "$NOTES" --prerelease || gh release upload "v$VER" "${ASSETS[@]}" --clobber
 
@@ -328,6 +356,7 @@ jobs:
           [ "$HS_CHANGED" = 1 ] && HS_SHA=$(verify_served "hotspot module" "$HS_URL" "$MODTAR")
           [ "$TS_CHANGED" = 1 ] && TS_SHA=$(verify_served "tailscale module" "$TS_URL" "$MODTAR_TS")
           [ "$AC_CHANGED" = 1 ] && AC_SHA=$(verify_served "acs module" "$AC_URL" "$MODTAR_AC")
+          [ "$DM_CHANGED" = 1 ] && DM_SHA=$(verify_served "doom module" "$DM_URL" "$MODTAR_DM")
 
           # --- Step 3: commit manifest.txt (base) + modules.txt (modules) of the Dev channel ---
           {
@@ -367,6 +396,14 @@ jobs:
             echo "sha256=$AC_SHA"
             echo "size=${AC_SIZE:-0}"
             echo "description=Manage other access points that have TR-069: WiFi, LAN ports and WAN profiles, over the home or hotspot network."
+            echo ""
+            echo "id=doom"
+            echo "name=Doom"
+            echo "version=$DM_VER"
+            echo "url=$DM_URL"
+            echo "sha256=$DM_SHA"
+            echo "size=${DM_SIZE:-0}"
+            echo "description=The shareware episode of DOOM, running on the router and played in the browser."
           } > "$CH/modules.txt"
           cp CHANGELOG.md "$CH/CHANGELOG.md"
           git config user.name  github-actions
@@ -383,7 +420,7 @@ jobs:
           done
           MB=$(git ls-files -s | awk '{print $2}' | git cat-file --batch-check='%(objectsize)' | awk '{s += $1} END {print int(s / 1000000)}')
           [ "$MB" -lt 45 ] || echo "::warning::The files on main are $MB MB together. jsDelivr, where the routers look for updates, officially allows 50."
-          git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER, acs $AC_VER)" || echo "nothing to commit"
+          git commit -m "release $VER (nodemcu fw $FW; hotspot $HS_VER, tailscale $TS_VER, acs $AC_VER, doom $DM_VER)" || echo "nothing to commit"
           # A commit that arrived on main while this ran: the push was refused, the release existed, and no router heard of it.
           for n in 1 2 3 4 5; do
             git push origin HEAD:main && break

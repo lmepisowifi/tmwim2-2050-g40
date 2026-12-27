@@ -112,8 +112,8 @@ COMPONENTS="hotspot www2 lmehspt.sh ota.sh defaults.env defaults.ota.env startup
 # static-IP Access Point or Extender (sh/br0static.sh re-applies it at boot).
 # Device-owned, never shipped in the repo, so without this line the next OTA
 # would silently drop the route and the device would lose internet access.
-# www2/acs.html + www2/cgi-bin/acs.cgi: the same for the module "Access Points".
-PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/merged_ssid.json www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi www2/acs.html www2/cgi-bin/acs.cgi"
+# www2/acs.html + www2/cgi-bin/acs.cgi: the same for the module "Access Points", and the two doom files for the module "Doom".
+PRESERVE="www2/data/dashboard_layout.json www2/data/nodemcu_iface.json www2/data/nodemcu_ifaces.txt www2/data/merged_ssid.json www2/data/br0_static.env www2/uploads hotspot/audio www2/tailscale.html www2/cgi-bin/tailscale.cgi www2/acs.html www2/cgi-bin/acs.cgi www2/doom.html www2/cgi-bin/doom.cgi"
 
 # ---- config ----------------------------------------------------------------
 OTA_REPO=""
@@ -419,13 +419,13 @@ ensure_module_ctl() {
 # needed" idiom as ensure_module_ctl.
 ensure_module_www2() {
     [ -x "$ROOT/module_ctl.sh" ] || return 0
-    for _em in tailscale acs; do
+    for _em in tailscale acs doom; do
         "$ROOT/module_ctl.sh" is-active $_em >/dev/null 2>&1 || continue
         [ -f "$ROOT/www2/$_em.html" ] && [ -f "$ROOT/www2/cgi-bin/$_em.cgi" ] && continue
         log "ensure_module_www2: $_em installed but www2 page/cgi missing — reinstalling module"
         if "$ROOT/module_ctl.sh" install $_em >/dev/null 2>&1 && [ -f "$ROOT/www2/$_em.html" ] && [ -f "$ROOT/www2/cgi-bin/$_em.cgi" ]; then
             log "ensure_module_www2: restored www2/$_em.html + cgi-bin/$_em.cgi"
-            case $_em in tailscale) _en=Tailscale ;; *) _en="Access Points" ;; esac
+            case $_em in tailscale) _en=Tailscale ;; doom) _en=Doom ;; *) _en="Access Points" ;; esac
             notify "OTA: restored the $_en page — an earlier update had removed it"
         else log "ensure_module_www2: reinstall of $_em failed (will retry next cron tick)"; fi
     done
@@ -906,7 +906,7 @@ self_heal() {
             for rel in $PRESERVE; do
                 case "$rel" in www2/*) ;; *) continue ;; esac
                 _sc="$ROOT/www2$BAK_SUFFIX/${rel#www2/}"; [ -e "$_sc" ] || continue
-                case "$rel" in *tailscale.*|*acs.*) [ -e "$ROOT/$rel" ] && continue ;; esac      # their module has brought the new page already
+                case "$rel" in *tailscale.*|*acs.*|*doom.*) [ -e "$ROOT/$rel" ] && continue ;; esac      # their module has brought the new page already
                 mkdir -p "$ROOT/${rel%/*}"
                 if [ -d "$_sc" ]; then mkdir -p "$ROOT/$rel"; cp -a "$_sc/." "$ROOT/$rel/"; else cp -a "$_sc" "$ROOT/$rel"; fi 2>/dev/null && log "self-heal: kept $rel"
             done

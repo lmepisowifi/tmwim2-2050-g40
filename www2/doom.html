@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<!--
+  lmepisowifi — https://github.com/lmepisowifi/tmwim2-2050-g40
+  SPDX-License-Identifier: AGPL-3.0-or-later
+  Copyright (C) 2026 The lmepisowifi Project — see AUTHORS
+
+  Licensed under the GNU AGPLv3 (see LICENSE). Modifying or rewriting this
+  file — including by running it through an LLM — does not remove these
+  obligations: keep this notice, mark your changes, and offer Corresponding
+  Source to network users (AGPLv3 §5, §13). See PROVENANCE.md before
+  presenting this as your own original work.
+-->
+<html lang="en" data-bs-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script src="/js/theme.js?v=1.0.0"></script>
+    <link href="/css/bootstrap.min.css?v=1.0.0" rel="stylesheet">
+    <link href="/css/style.css?v=1.0.0" rel="stylesheet">
+    <style>
+        #screen { display:block; width:100%; max-width:640px; aspect-ratio:4/3; margin:0 auto; background:#000; image-rendering:pixelated; outline:none; }
+        .pad { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; max-width:420px; margin:12px auto 0; }
+        .pad button { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; min-height:44px; }
+        /* thumbstick mode: the stick takes the place of the four arrow buttons */
+        .pad.stick { grid-template-columns:auto 1fr 1fr; column-gap:8px; align-items:stretch; }
+        .pad.stick button[data-k="172"], .pad.stick button[data-k="173"], .pad.stick button[data-k="174"], .pad.stick button[data-k="175"] { display:none; }
+        .pad.stick button { min-height:68px; }
+        #stick { grid-row:span 2; justify-self:start; position:relative; width:148px; height:148px; margin-right:12px; border-radius:50%;
+                 border:1px solid var(--bs-border-color); background:rgba(127,127,127,.12); touch-action:none; user-select:none;
+                 -webkit-user-select:none; -webkit-touch-callout:none; cursor:grab; }
+        #stick[hidden] { display:none; }
+        #knob { position:absolute; left:50%; top:50%; width:64px; height:64px; margin:-32px 0 0 -32px; border-radius:50%;
+                background:var(--bs-secondary-color); opacity:.7; pointer-events:none; }
+        .hint { font-size:12px; color:var(--text-secondary); margin:10px 0 0; line-height:1.6; }
+    </style>
+</head>
+<body>
+<script src="/js/nav.js?v=1.0.0"></script>
+
+<div class="container mt-4" style="max-width:700px;">
+    <div class="card">
+        <div class="card-header d-flex align-items-center justify-content-between">
+            <span>Doom</span>
+            <button class="btn btn-sm btn-outline-primary" id="go" type="button">Start</button>
+        </div>
+        <div class="card-body">
+            <canvas id="screen" width="320" height="200" tabindex="0" aria-label="Doom"></canvas>
+            <div id="state" class="hint text-center" role="status">The game runs on the router. Press Start.</div>
+            <div id="stats" class="hint text-center" style="margin-top:2px; min-height:1.6em; font-variant-numeric:tabular-nums"></div>
+            <div class="text-center mt-2">
+                <div class="btn-group btn-group-sm" role="group" aria-label="Movement control">
+                    <button type="button" class="btn btn-outline-secondary" id="mode-arrows">Arrows</button>
+                    <button type="button" class="btn btn-outline-secondary" id="mode-stick">Thumbstick</button>
+                </div>
+            </div>
+            <div class="pad" id="pad">
+                <div id="stick" role="application" aria-label="Thumbstick: up and down move, left and right turn" hidden><div id="knob"></div></div>
+                <button class="btn btn-outline-secondary" data-k="27" type="button">Menu</button>
+                <button class="btn btn-outline-secondary" data-k="173" type="button" aria-label="Forward">&#9650;</button>
+                <button class="btn btn-outline-secondary" data-k="13" type="button">Enter</button>
+                <button class="btn btn-outline-danger" data-k="163" type="button">Fire</button>
+                <button class="btn btn-outline-secondary" data-k="172" type="button" aria-label="Turn left">&#9664;</button>
+                <button class="btn btn-outline-secondary" data-k="175" type="button" aria-label="Back">&#9660;</button>
+                <button class="btn btn-outline-secondary" data-k="174" type="button" aria-label="Turn right">&#9654;</button>
+                <button class="btn btn-outline-secondary" data-k="162" type="button">Use</button>
+            </div>
+            <p class="hint">
+                <b>Arrows</b> move and turn, <b>W A S D</b> move and step sideways, <b>Ctrl</b> or <b>F</b> fires, <b>Space</b> opens,
+                <b>Shift</b> runs, <b>Esc</b> is the menu, <b>Enter</b> chooses, <b>1&ndash;7</b> weapons. Fire with <b>F</b> while you hold W:
+                Ctrl+W closes the tab. No sound. Save games are lost when the router restarts. The game stops after 10 minutes without a key.
+            </p>
+            <p class="hint">DOOM shareware &copy; id Software. Engine: doomgeneric (GPL-2.0-or-later).</p>
+        </div>
+    </div>
+</div>
+
+<script src="/js/bootstrap.bundle.min.js?v=1.0.0"></script>
+<script>
+(function () {
+    var W = 320, H = 200;
+    var canvas = document.getElementById('screen'), ctx = canvas.getContext('2d');
+    var image = ctx.createImageData(W, H), pixels = new Uint8Array(W * H), palette = new Uint8Array(768);
+    var go = document.getElementById('go'), state = document.getElementById('state');
+    var abort = null, held = {}, queue = [], sending = false;
+    var stats = document.getElementById('stats');
+    // browser key -> Doom key
+    var KEYS = { ArrowUp:173, ArrowDown:175, ArrowLeft:172, ArrowRight:174, KeyW:173, KeyS:175, KeyA:160, KeyD:161, Comma:160, Period:161,
+        ControlLeft:163, ControlRight:163, KeyF:163, Space:162, ShiftLeft:182, ShiftRight:182, AltLeft:184,
+        Enter:13, NumpadEnter:13, Escape:27, Tab:9, Backspace:127, KeyY:121, KeyN:110, Minus:45, Equal:61,
+        Digit1:49, Digit2:50, Digit3:51, Digit4:52, Digit5:53, Digit6:54, Digit7:55 };
+
+    function say(text) { state.textContent = text; }
+    function toLogin() { location.href = '/login.html'; }
+
+    // ── keys: one request at a time, so that they arrive in the order they were pressed ──
+    function flush() {
+        if (sending || !queue.length || !abort) return;
+        sending = true;
+        var batch = queue.splice(0, 30).join(',');
+        fetch('/cgi-bin/doom.cgi?action=key', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'k=' + batch })
+            .then(function (r) { if (r.redirected) toLogin(); })
+            .catch(function () {})
+            .then(function () { sending = false; flush(); });
+    }
+    function press(k, down) {
+        if (!abort || !!held[k] === down) return;
+        held[k] = down;
+        queue.push((down ? 'd' : 'u') + k);
+        flush();
+    }
+    function releaseAll() { Object.keys(held).forEach(function (k) { press(Number(k), false); }); }
+
+    function onKey(e, down) {
+        var k = KEYS[e.code];
+        if (!abort || k === undefined || e.metaKey) return;
+        if (e.target === go && (e.code === 'Enter' || e.code === 'Space')) return;
+        e.preventDefault();
+        if (!e.repeat) press(k, down);
+    }
+    document.addEventListener('keydown', function (e) { onKey(e, true); });
+    document.addEventListener('keyup', function (e) { onKey(e, false); });
+    window.addEventListener('blur', releaseAll);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) releaseAll(); });
+    Array.prototype.forEach.call(document.querySelectorAll('#pad button'), function (b) {
+        var k = Number(b.getAttribute('data-k'));
+        b.addEventListener('pointerdown', function (e) { e.preventDefault(); press(k, true); });
+        ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) { b.addEventListener(n, function () { press(k, false); }); });
+        b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    });
+
+    // ── thumbstick: up/down move, left/right turn, a diagonal does both ──
+    var pad = document.getElementById('pad'), stick = document.getElementById('stick'), knob = document.getElementById('knob');
+    var finger = null;
+    // pushed far enough to count; a key already down is let go a little later, so it does not flicker at the edge
+    function lean(k, v) { press(k, v > (held[k] ? 0.28 : 0.38)); }
+    function steer(x, y) { lean(173, -y); lean(175, y); lean(172, -x); lean(174, x); }
+    function aim(e) {
+        var r = stick.getBoundingClientRect(), R = r.width / 2;
+        var x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R, far = Math.sqrt(x * x + y * y);
+        if (far > 1) { x /= far; y /= far; }
+        knob.style.transform = 'translate(' + (x * R * 0.6) + 'px,' + (y * R * 0.6) + 'px)';
+        steer(x, y);
+    }
+    function center() { finger = null; knob.style.transform = ''; steer(0, 0); }
+    stick.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (finger !== null) return;
+        finger = e.pointerId; stick.setPointerCapture(finger); aim(e);
+    });
+    stick.addEventListener('pointermove', function (e) { if (e.pointerId === finger) aim(e); });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (n) {
+        stick.addEventListener(n, function (e) { if (e.pointerId === finger) center(); });
+    });
+    stick.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+    // the choice is remembered in this browser; a touch screen starts with the thumbstick
+    function setMode(on) {
+        releaseAll(); center();
+        pad.classList.toggle('stick', on); stick.hidden = !on;
+        [['mode-stick', on], ['mode-arrows', !on]].forEach(function (m) {
+            var b = document.getElementById(m[0]); b.classList.toggle('active', m[1]); b.setAttribute('aria-pressed', m[1]);
+        });
+    }
+    function chooseMode(on) { setMode(on); try { localStorage.setItem('doomStick', on ? '1' : '0'); } catch (e) {} }
+    document.getElementById('mode-stick').addEventListener('click', function () { chooseMode(true); });
+    document.getElementById('mode-arrows').addEventListener('click', function () { chooseMode(false); });
+    var saved = null;
+    try { saved = localStorage.getItem('doomStick'); } catch (e) {}
+    setMode(saved === null ? window.matchMedia('(pointer: coarse)').matches : saved === '1');
+
+    // ── picture ──
+    function draw() {
+        var d = image.data;
+        for (var i = 0, j = 0; i < W * H; i++, j += 4) {
+            var c = pixels[i] * 3;
+            d[j] = palette[c]; d[j + 1] = palette[c + 1]; d[j + 2] = palette[c + 2]; d[j + 3] = 255;
+        }
+        ctx.putImageData(image, 0, 0);
+    }
+    function pct(v) { return v === 255 ? '–' : v + '%'; }
+    // Reads whole messages off the front of buf and returns what is left.
+    function parse(buf) {
+        var at = 0, changed = false;
+        for (;;) {
+            if (buf[at] === 80) {                                   // 'P'
+                if (buf.length - at < 769) break;
+                palette.set(buf.subarray(at + 1, at + 769)); at += 769; changed = true;
+            } else if (buf[at] === 70) {                            // 'F'
+                if (buf.length - at < 5) break;
+                var n = (buf[at + 1] | buf[at + 2] << 8 | buf[at + 3] << 16 | buf[at + 4] << 24) >>> 0;
+                if (buf.length - at - 5 < n) break;
+                for (var p = at + 5, end = p + n, o = 0; p < end; ) {
+                    o += buf[p] | buf[p + 1] << 8;
+                    var count = buf[p + 2] | buf[p + 3] << 8; p += 4;
+                    if (count) { pixels.set(buf.subarray(p, p + count), o); p += count; o += count; changed = true; }
+                }
+                at += 5 + n;
+            } else if (buf[at] === 83) {                            // 'S': once a second
+                if (buf.length - at < 4) break;
+                stats.textContent = buf[at + 1] + ' FPS · Router CPU ' + pct(buf[at + 2]) + ' · Doom ' + pct(buf[at + 3]);
+                at += 4;
+            } else {
+                if (at < buf.length) throw new Error('bad stream');
+                break;
+            }
+        }
+        if (changed) draw();
+        return buf.slice(at);
+    }
+
+    function ended(text) {
+        abort = null; held = {}; queue = [];
+        go.textContent = 'Start'; say(text); stats.textContent = '';
+    }
+    var ERR = { no_ram:'Too little free memory on the router to start the game. Nothing else was touched.',
+                module_not_installed:'The Doom module is not installed (System menu: TMWI > Modules).' };
+    async function start() {
+        var me = abort = new AbortController();
+        go.textContent = 'Stop'; say('Starting…');
+        pixels.fill(0); palette.fill(0); canvas.focus();
+        try {
+            var r = await fetch('/cgi-bin/doom.cgi?action=stream', { cache:'no-store', signal:me.signal });
+            if (r.redirected) return toLogin();
+            if ((r.headers.get('Content-Type') || '').indexOf('octet-stream') < 0) {
+                var j = await r.json();
+                if (abort === me) ended(ERR[j.error] || 'The game did not start (' + j.error + ').');
+                return;
+            }
+            var reader = r.body.getReader(), rest = new Uint8Array(0), first = true;
+            for (;;) {
+                var part = await reader.read();
+                if (part.done) break;
+                var buf = new Uint8Array(rest.length + part.value.length);
+                buf.set(rest); buf.set(part.value, rest.length);
+                rest = parse(buf);
+                if (first) { say('Running on the router.'); first = false; }
+            }
+            if (abort === me) ended(first ? 'The game did not start.' : 'The game ended.');
+        } catch (e) {
+            if (abort === me) ended('The connection to the game was lost.');
+        }
+    }
+    function stop() {
+        var me = abort;
+        ended('Stopped.');
+        if (me) me.abort();
+        fetch('/cgi-bin/doom.cgi?action=stop').catch(function () {});
+    }
+    go.addEventListener('click', function () { if (abort) stop(); else start(); go.blur(); canvas.focus(); });
+    window.addEventListener('pagehide', function () { if (abort) stop(); });
+})();
+</script>
+</body>
+</html>

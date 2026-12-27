@@ -176,6 +176,8 @@ var _ICONS = {
     // Three linked nodes: a mesh VPN
     tailscale: _SVG_OPEN + '<circle cx="12" cy="5.5" r="2.5"/><circle cx="5.5" cy="18" r="2.5"/><circle cx="18.5" cy="18" r="2.5"/>'
                          + '<path d="M10.85 7.7 6.65 15.8M13.15 7.7l4.2 8.1M8 18h8"/></svg>',
+    // A game controller
+    doom:      _SVG_OPEN + '<rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 10.5v4M5 12.5h4M15.5 11.5h.01M18 13.5h.01"/></svg>',
     // An access point with two antennas and its waves
     acs:       _SVG_OPEN + '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 13V7M17 13V7"/><path d="M9.5 6.2a3.6 3.6 0 0 1 5 0M7.8 16.5h.01M11 16.5h5"/></svg>'
 };
@@ -206,9 +208,13 @@ function iconFor(id){
     return Object.prototype.hasOwnProperty.call(_ICONS, id) ? _ICONS[id] : _ICON_DEFAULT;
 }
 
+// Doom can be installed on April 1 only, by the date of this browser. Once installed it stays, and is shown and updated like the others.
+function todayMMDD(){ var d = new Date(); return ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2); }
+function offered(m){ return !!m.installed || m.id !== 'doom' || todayMMDD() === '0401'; }
+
 // ── Tabs ──────────────────────────────────────────────────────────────────
 function modsFor(tab){
-    return _modules.filter(function(m){ return (tab === 'installed') === !!m.installed; });
+    return _modules.filter(function(m){ return offered(m) && (tab === 'installed') === !!m.installed; });
 }
 function setTab(t){
     _tab = (t === 'installed') ? 'installed' : 'available';
@@ -435,6 +441,7 @@ function endWork(id){ _inFlight[id] = false; delete _prog[id]; }
 // useful to the person reading it than a generic one.
 var _errorMessages = {
     'unknown_module':        'Unknown module.',
+    'april_only':            'Doom can only be installed on April 1.',
     'install_in_progress':   'An install for this module is already running — please wait for it to finish.',
     'registry_fetch_failed': 'Could not reach GitHub to check the module registry — check the connection and try again.',
     'registry_incomplete':   'The module registry entry looks incomplete — try again shortly.',
@@ -457,7 +464,7 @@ async function doInstall(id, isUpdate){
     _inFlight[id] = true;
     setProg(id, { verb: verb, phase: 'queued', done: 0, total: 0 });
     render();
-    fetch('/cgi-bin/modules.cgi?action=install', {
+    fetch('/cgi-bin/modules.cgi?action=install&today=' + todayMMDD(), {
         method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:'id=' + encodeURIComponent(id)
     })
     .then(function(r){ return r.json(); })

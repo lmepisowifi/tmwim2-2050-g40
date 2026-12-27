@@ -347,6 +347,7 @@ setInterval(function () {
             { label: 'Modules',          href: '/modules.html'       },
             { label: 'Assistant',        href: '/assistant.html'     },
             { label: 'Telegram',         href: '/telegram.html'      },
+            { label: 'Doom',             href: '/doom.html', module: 'doom' },
             { label: 'Software Update',  href: '/ota.html'           },
             { label: 'About',            href: '/about.html'         },
         ]},
@@ -656,7 +657,7 @@ setInterval(function () {
         var hotspotRunning = (hsp.hotspot_running === true);
         // Safe defaults: keep an existing hotspot visible on a transient error;
         // tailscale is opt-in so it stays hidden unless the registry confirms it.
-        var installedMap = { hotspot: true, tailscale: false, acs: false };
+        var installedMap = { hotspot: true, tailscale: false, acs: false, doom: false };
         if (mod && mod.ok && mod.modules) {
             installedMap = {};
             mod.modules.forEach(function(m){ installedMap[m.id] = (m.installed === true); });
