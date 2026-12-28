@@ -283,14 +283,15 @@
             </div>
             <div style="display:flex; gap:8px;" class="mt-3">
                 <button type="button" class="btn btn-primary" style="flex:1;" id="save-ap-btn" onclick="saveAp(true)"
-                        title="Apply without restarting the WLAN">
+                        title="Apply without restarting both radios">
                     Apply
                 </button>
             </div>
             <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
-                <b>Apply</b> pushes SSID, 802.11 mode, channel and width straight into the radio with
+                <b>Apply</b> pushes 802.11 mode, channel and width straight into the radio with
                 <code>iwpriv</code> &mdash; no restart (a channel or width change briefly re-opens this radio).
-                Anything else (radio on/off, TX power, Auto width) restarts only this radio, not both.
+                Anything else (name, radio on/off, TX power, Auto width) restarts only this radio, not both.
+                If you are on this WiFi when you rename it, join the new name within 90 seconds, or the old name comes back.
             </div>
             <!-- Lock BSSID (client mode). Only shown when the firmware has the
                  LME_BSSID_LOCKING MIB key AND this radio is set to Client / WDS
@@ -750,7 +751,7 @@ function buildIfaceCards(ifaces) {
                 <div style="display:flex; gap:8px;" class="mt-3">
                     <button type="button" class="btn btn-primary" style="flex:1;"
                             id="save-${id}-btn" onclick="saveIface(${iface.idx}, true)"
-                            title="Apply without restarting the WLAN">Apply</button>
+                            title="Apply without restarting both radios">Apply</button>
                 </div>
                 <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
                     <b>Apply</b> renames an enabled SSID with no restart; turning an SSID on/off
@@ -991,9 +992,9 @@ function loadStatus() {
 // surfaced right away, then poll soon - the poll also confirms the change, which
 // cancels the revert timer. A dropped connection (the radio we are on was
 // re-opened) is expected, so keep polling until the router answers again.
-function sendLive(url, body) {
+function sendLive(url, body, note) {
     let aborted = false;
-    showOverlay('Applying…');
+    showOverlay(note || 'Applying…');
     fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -1002,14 +1003,14 @@ function sendLive(url, body) {
     .then(r => {
         if (r && !r.ok) { aborted = true; return r.text().then(t => { throw new Error(t || ('HTTP ' + r.status)); }); }
     })
-    .then(() => { if (!aborted) setTimeout(() => pollUntilBack(), 1500); })
+    .then(() => { if (!aborted) setTimeout(() => pollUntilBack(note ? 45 : undefined), 1500); })
     .catch(err => {
         if (aborted) {
             hideOverlay();
             setFormEnabled(true);
             toastr["warning"](err.message || 'Apply failed', "Error");
         } else {
-            setTimeout(() => pollUntilBack(), 3000);
+            setTimeout(() => pollUntilBack(note ? 45 : undefined), 3000);
         }
     });
 }
@@ -1064,7 +1065,12 @@ function saveAp(live) {
             toastr["warning"]('Save error: ' + (err.message || err), "Error");
         });
     } else {
-        if (live) { sendLive(CGI + '?action=save_ap&band=' + currentBand, body); return; }
+        const renamed = disabled === 0 && ssid !== currentStatus?.ifaces?.find(i => i.type === 'ap')?.ssid;
+        if (live) {
+            sendLive(CGI + '?action=save_ap&band=' + currentBand, body,
+                renamed ? 'Restarting WiFi. If you are on it, join "' + ssid + '" within 90 seconds.' : '');
+            return;
+        }
         // wlan_apply will restart → use countdown + poll-until-back.
         // A fast 4xx/5xx (e.g. the coin-slot NodeMCU didn't ACK) returns
         // BEFORE any restart, so surface it and skip the poll.

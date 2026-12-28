@@ -556,15 +556,17 @@ wl_bounce() {
     dbg "wl_bounce: $1 re-opened (re-upped:${_wl_ups:- none})"
 }
 
-# live_apply_ap SSID AUTO CHANNEL WIDTH CTRLBAND WBD PARTNER_SSID
-# iwpriv-only apply of the fields the caller flagged (LV_SSID / LV_CH / LV_CW /
-# LV_WBD = 1; LV_OWN = 0 when this radio is off; LV_PART_IF = merged partner's
-# netdev, or empty). Also used to roll a live change back (old values, same
-# flags). Order: mode and radio values first, ONE re-open if channel/width
-# changed, SSID last (after the re-open) - the order the old single-field fast
-# paths already used.
+# live_apply_ap AUTO CHANNEL WIDTH CTRLBAND WBD
+# iwpriv-only apply of the fields the caller flagged (LV_CH / LV_CW / LV_WBD = 1;
+# LV_OWN = 0 when this radio is off; LV_PART_IF = merged partner's netdev, or
+# empty). Also used to roll a live change back (old values, same flags). Order:
+# mode and radio values first, ONE re-open if channel/width changed.
+# A new name is never set this way: the driver builds its beacon only when the
+# WiFi starts, so the beacon would keep the old name while the answers to scans
+# carry the new one, and phones see both. LV_PART_IF (the other band of a merged
+# pair, only set when the name changed) is restarted.
 live_apply_ap() {
-    _la_s="$1"; _la_a="$2"; _la_c="$3"; _la_w="$4"; _la_b="$5"; _la_m="$6"; _la_ps="$7"
+    _la_a="$1"; _la_c="$2"; _la_w="$3"; _la_b="$4"; _la_m="$5"
     if [ "$LV_OWN" = "1" ]; then
         if [ "$LV_WBD" = "1" ] && [ -n "$_la_m" ]; then
             wl_mode_set "$WLAN_IF" "$_la_m"
@@ -595,9 +597,8 @@ live_apply_ap() {
             wl_set "$WLAN_IF" channel 0
             iwpriv "$WLAN_IF" autoch >/dev/null 2>&1
         fi
-        [ "$LV_SSID" = "1" ] && wl_set "$WLAN_IF" ssid "$_la_s"
     fi
-    [ -n "$LV_PART_IF" ] && wl_set "$LV_PART_IF" ssid "$_la_ps"
+    [ -n "$LV_PART_IF" ] && wl_restart_scoped "$PART_BAND" "$PART_IDX"
     return 0
 }
 
@@ -1479,43 +1480,21 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
 
         ONLY_CHANNEL_CHANGED=0
-        ONLY_SSID_CHANGED=0
-        CHANNEL_AND_SSID_CHANGED=0
         ONLY_AUTO_CHANGED=0
-        AUTO_AND_SSID_CHANGED=0
         ONLY_WBD_CHANGED=0
-        WBD_AND_SSID_CHANGED=0
-        if [ "$CORE_FIELDS_UNCHANGED" = "1" ] && [ "$WBD_CHANGED" = "0" ]; then
-            if [ "$FORM_AUTO_CH" = "1" ] && [ "$RV_AC" != "1" ]; then
-                # Switching manual -> auto channel
-                if [ "$FORM_SSID" = "$RV_SSID" ]; then
-                    ONLY_AUTO_CHANGED=1
-                else
-                    AUTO_AND_SSID_CHANGED=1
-                fi
-            elif [ "$FORM_AUTO_CH" = "0" ] && [ "$RV_AC" = "0" ]; then
-                # Manual channel both before and after
-                if [ "$FORM_CH" != "$RV_CH" ] && [ "$FORM_SSID" != "$RV_SSID" ]; then
-                    CHANNEL_AND_SSID_CHANGED=1
-                elif [ "$FORM_CH" != "$RV_CH" ] && [ "$FORM_SSID" = "$RV_SSID" ]; then
+        # A new name has no short way: see live_apply_ap.
+        if [ "$CORE_FIELDS_UNCHANGED" = "1" ] && [ "$FORM_SSID" = "$RV_SSID" ]; then
+            if [ "$WBD_CHANGED" = "0" ]; then
+                if [ "$FORM_AUTO_CH" = "1" ] && [ "$RV_AC" != "1" ]; then
+                    ONLY_AUTO_CHANGED=1      # manual -> auto channel
+                elif [ "$FORM_AUTO_CH" = "0" ] && [ "$RV_AC" = "0" ] && [ "$FORM_CH" != "$RV_CH" ]; then
                     ONLY_CHANNEL_CHANGED=1
-                elif [ "$FORM_CH" = "$RV_CH" ] && [ "$FORM_SSID" != "$RV_SSID" ]; then
-                    ONLY_SSID_CHANGED=1
                 fi
-            elif [ "$FORM_AUTO_CH" = "$RV_AC" ] && [ "$FORM_SSID" != "$RV_SSID" ]; then
-                # Auto-channel state unchanged (still on or still off-with-
-                # same-channel-irrelevant-here), only SSID differs
-                ONLY_SSID_CHANGED=1
-            fi
-        elif [ "$CORE_FIELDS_UNCHANGED" = "1" ] && [ "$WBD_CHANGED" = "1" ] \
-            && [ "$FORM_AUTO_CH" = "$RV_AC" ] && [ "$FORM_CH" = "$RV_CH" ]; then
-            # 802.11 mode changed; channel/auto-channel state untouched.
-            # If channel changed at the same time, fall through to a full
-            # wlan_apply restart instead — that combo isn't fast-pathed.
-            if [ "$FORM_SSID" = "$RV_SSID" ]; then
+            elif [ "$FORM_AUTO_CH" = "$RV_AC" ] && [ "$FORM_CH" = "$RV_CH" ]; then
+                # 802.11 mode changed; channel/auto-channel state untouched.
+                # If channel changed at the same time, fall through to a full
+                # wlan_apply restart instead - that combo isn't fast-pathed.
                 ONLY_WBD_CHANGED=1
-            else
-                WBD_AND_SSID_CHANGED=1
             fi
         fi
         # A network with RADIUS sign-in gets its keys from a program that sets them when the radio starts, so the short ways that
@@ -1523,8 +1502,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         RS_BAND=0
         if rs_band_on "$TBL_PFX"; then
             RS_BAND=1
-            ONLY_CHANNEL_CHANGED=0; ONLY_SSID_CHANGED=0; CHANNEL_AND_SSID_CHANGED=0; ONLY_AUTO_CHANGED=0
-            AUTO_AND_SSID_CHANGED=0; ONLY_WBD_CHANGED=0; WBD_AND_SSID_CHANGED=0
+            ONLY_CHANNEL_CHANGED=0; ONLY_AUTO_CHANGED=0; ONLY_WBD_CHANGED=0
         fi
         # ── Coin-slot NodeMCU: if the SSID of the interface the coin
         #    acceptor rides on is changing, hand it the new credentials and
@@ -1596,9 +1574,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         dbg "save_ap: applied ssid=$FORM_SSID dis=$FORM_DIS ch=$FORM_CH autoCh=$FORM_AUTO_CH cw=$FORM_CW"
 
         # ── Live apply ("Apply live" button, live=1): choose how to apply ──
-        #    iwpriv  - SSID / 802.11 mode / channel / width / sideband only:
+        #    iwpriv  - 802.11 mode / channel / width / sideband only:
         #              pushed straight into the running driver, no restart.
-        #    restart - anything else that changed (radio on/off, AP/client
+        #    restart - anything else that changed (name, radio on/off, AP/client
         #              mode, TX power, Auto width): restart THIS radio only,
         #              via wlanapply - never both radios like wlan_apply restart.
         LV_MODE=""; LV_SSID=0; LV_CH=0; LV_CW=0; LV_WBD=0; LV_OWN=1; LV_PART_IF=""
@@ -1622,6 +1600,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             [ "$FORM_DIS"  != "$RV_DIS"  ] && LV_RESTART=1
             [ "$FORM_MODE" != "$RV_MODE" ] && LV_RESTART=1
             [ "$FORM_TP"   != "$RV_TP"   ] && LV_RESTART=1
+            [ "$LV_SSID" = "1" ] && LV_RESTART=1   # see live_apply_ap: the beacon keeps the old name
             if [ "$FORM_CW" != "$RV_CW" ] && { [ "$FORM_CW" = "3" ] || [ "$RV_CW" = "3" ]; }; then
                 LV_RESTART=1   # Auto width is resolved by the vendor's full setup, not a raw set_mib
             fi
@@ -1728,10 +1707,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 case "$(cat "${RV_PFX}_live" 2>/dev/null)" in
                     restart)
                         wl_restart_scoped "$BAND" 0
-                        [ -n "$LV_PART_IF" ] && wl_set "$LV_PART_IF" ssid "$RV_P_SSID"
+                        [ -n "$LV_PART_IF" ] && wl_restart_scoped "$PART_BAND" "$PART_IDX"
                         ;;
                     iwpriv)
-                        live_apply_ap "$RV_SSID" "$RV_AC" "$RV_CH" "$RV_CW" "$RV_CB" "$RV_WBD" "$RV_P_SSID"
+                        live_apply_ap "$RV_AC" "$RV_CH" "$RV_CW" "$RV_CB" "$RV_WBD"
                         ;;
                     *)
                         wlan_apply restart
@@ -1744,49 +1723,28 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         if [ "$LV_MODE" = "restart" ]; then
             dbg "save_ap: live apply - restarting only this radio ($BAND) via wlanapply"
             wl_restart_scoped "$BAND" 0
-            if [ -n "$LV_PART_IF" ]; then
-                if rs_on "$PART_PFX.$PART_IDX"; then wl_restart_scoped "$PART_BAND" "$PART_IDX"   # see RS_BAND above
-                else wl_set "$LV_PART_IF" ssid "$FORM_SSID"; fi
-            fi
+            [ -n "$LV_PART_IF" ] && wl_restart_scoped "$PART_BAND" "$PART_IDX"
         elif [ "$LV_MODE" = "iwpriv" ]; then
             dbg "save_ap: live apply - iwpriv only, no restart"
-            live_apply_ap "$FORM_SSID" "$FORM_AUTO_CH" "$FORM_CH" "$FORM_CW" "$FORM_CB" "$FORM_WBD" "$FORM_SSID"
+            live_apply_ap "$FORM_AUTO_CH" "$FORM_CH" "$FORM_CW" "$FORM_CB" "$FORM_WBD"
         elif [ "$FORCE_RESTART" = "1" ]; then
             # Merged SSID mirror touched the other radio — the targeted
             # iwpriv fast-paths only poke a single interface, so fall back
             # to a full wlan_apply restart to reload both bands.
             dbg "save_ap: merged mirror -> full wlan_apply restart"
             wlan_apply restart
-        elif [ "$AUTO_AND_SSID_CHANGED" = "1" ]; then
-            dbg "save_ap: auto-channel enabled + SSID change ($RV_SSID -> $FORM_SSID), using iwpriv set_mib instead of wlan_apply restart"
-            iwpriv "$WLAN_IF" set_mib "channel=0"
-            iwpriv "$WLAN_IF" autoch
-            iwpriv "$WLAN_IF" set_mib "ssid=$FORM_SSID"
         elif [ "$ONLY_AUTO_CHANGED" = "1" ]; then
             dbg "save_ap: auto-channel enabled, using iwpriv set_mib instead of wlan_apply restart"
             iwpriv "$WLAN_IF" set_mib "channel=0"
             iwpriv "$WLAN_IF" autoch
-        elif [ "$CHANNEL_AND_SSID_CHANGED" = "1" ]; then
-            dbg "save_ap: channel+SSID change ($RV_CH -> $FORM_CH, $RV_SSID -> $FORM_SSID), using iwpriv set_mib + if bounce instead of wlan_apply restart"
-            iwpriv "$WLAN_IF" set_mib "channel=$FORM_CH"
-            ifconfig "$WLAN_IF" down
-            ifconfig "$WLAN_IF" up
-            iwpriv "$WLAN_IF" set_mib "ssid=$FORM_SSID"
         elif [ "$ONLY_CHANNEL_CHANGED" = "1" ]; then
             dbg "save_ap: channel-only change ($RV_CH -> $FORM_CH), using iwpriv set_mib + if bounce instead of wlan_apply restart"
             iwpriv "$WLAN_IF" set_mib "channel=$FORM_CH"
             ifconfig "$WLAN_IF" down
             ifconfig "$WLAN_IF" up
-        elif [ "$WBD_AND_SSID_CHANGED" = "1" ]; then
-            dbg "save_ap: 802.11 mode+SSID change ($RV_WBD -> $FORM_WBD, $RV_SSID -> $FORM_SSID), using iwpriv set_mib instead of wlan_apply restart"
-            wl_mode_set "$WLAN_IF" "$FORM_WBD"
-            iwpriv "$WLAN_IF" set_mib "ssid=$FORM_SSID"
         elif [ "$ONLY_WBD_CHANGED" = "1" ]; then
             dbg "save_ap: 802.11 mode-only change ($RV_WBD -> $FORM_WBD), using iwpriv set_mib instead of wlan_apply restart"
             wl_mode_set "$WLAN_IF" "$FORM_WBD"
-        elif [ "$ONLY_SSID_CHANGED" = "1" ]; then
-            dbg "save_ap: SSID-only change ($RV_SSID -> $FORM_SSID), using iwpriv set_mib instead of wlan_apply restart"
-            iwpriv "$WLAN_IF" set_mib "ssid=$FORM_SSID"
         else
             dbg "save_ap: launching wlan_apply restart"
             wlan_apply restart
@@ -1917,10 +1875,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             exit 0
         fi
 
-        # ── Live apply: rename an enabled SSID with iwpriv; anything else
-        #    (enable/disable, VXD) restarts only this one SSID, and the merged
-        #    partner on the other band gets the same treatment - never a
-        #    both-radio restart.
+        # ── Live apply: a new name, enable/disable and VXD restart only this
+        #    one SSID, and the merged partner on the other band gets the same
+        #    treatment - never a both-radio restart.
         if [ "$FORM_LIVE" = "1" ]; then
             if [ "$FORM_DIS" = "1" ] && [ "${CUR_DIS:-1}" = "1" ]; then
                 :   # this SSID stays off; only the merged partner can need work
@@ -1928,17 +1885,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 dbg "save_iface idx=$IDX: live apply - restarting only this SSID via wlanapply"
                 wl_restart_scoped "$BAND" "$IDX"
                 [ "$IDX" = "5" ] && sysconf multi_ap_agent_restart
-            elif [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ] && rs_on "$TBL_PFX.$IDX"; then
-                wl_restart_scoped "$BAND" "$IDX"   # RADIUS sign-in: see RS_BAND in save_ap
             elif [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
-                dbg "save_iface idx=$IDX: live apply - SSID rename via iwpriv, no restart"
-                wl_set "$(wl_ssid_if "$BAND" "$IDX")" ssid "$FORM_SSID"
+                dbg "save_iface idx=$IDX: live apply - new name, restarting only this SSID"
+                wl_restart_scoped "$BAND" "$IDX"   # see live_apply_ap
             fi
             if [ -n "$PART_PFX" ]; then
                 if [ "$FORM_DIS" != "${PART_DIS:-1}" ] || { [ "$FORM_DIS" = "0" ] && rs_on "$PART_PFX.$PART_IDX"; }; then
                     wl_restart_scoped "$PART_BAND" "$PART_IDX"
                 elif [ "$FORM_DIS" = "0" ] && [ -n "$FORM_SSID" ] && [ "$FORM_SSID" != "$CUR_SSID" ]; then
-                    wl_set "$(wl_ssid_if "$PART_BAND" "$PART_IDX")" ssid "$FORM_SSID"
+                    wl_restart_scoped "$PART_BAND" "$PART_IDX"
                 fi
             fi
             printf "Status: 200 OK\r\n"

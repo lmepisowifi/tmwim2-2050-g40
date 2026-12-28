@@ -66,4 +66,11 @@ cgi hotspot.cgi portal_set "title=a&brand=b&footer=$(python3 -c "print('%E2%82%B
 rm -f $I/promo1.* $A/coin_sound.*; echo old > $I/promo1.jpg; cgi hotspot.cgi portal_upload "img_slot=promo1&img_ext=png&img_data=!!!!"; ck "a broken picture leaves the old one" "$(cat $I/promo1.jpg)" old; cgi hotspot.cgi portal_upload "img_slot=promo1&img_ext=png&img_data=$pic"; ck "a good one takes its place" "$(ls $I | grep promo1)" promo1.png
 echo old > $A/coin_sound.mp3; cgi hotspot.cgi portal_audio_upload "audio_slot=coin_sound&audio_ext=ogg&audio_data=!!!!"; ck "a broken sound leaves the old one" "$(cat $A/coin_sound.mp3)" old; cgi hotspot.cgi portal_audio_upload "audio_slot=coin_sound&audio_ext=ogg&audio_data=$pic"; ck "a good one takes its place" "$(ls $A | grep coin_sound)" coin_sound.ogg
 cgi hotspot.cgi nodemcu_add 'title=x&ip=10.0.0.9&mac=aabbccddee01&port=8080&psk=ab%7Ccd&enabled=1'; no "a coin slot key with |, which its file can't hold"; cgi hotspot.cgi ifaces_set 'hotspot_interfaces=eth0.2.0&portal_port=8080'; no "the portal on port 8080, where these pages are"; cgi hotspot.cgi config_set coin_timeout=010; no "a number with a zero in front"
+sect "WLAN > Basic: a new name restarts that WiFi"
+# written into the running driver, the name reaches the answers to scans but not the beacon, and phones see both names
+wifi; for i in 0 1; do mib_set $W.$i.wlanDisabled 0; done; rn() { : > /tmp/calls; cgi wlanbasic.cgi "$@"; echo "$OUT $(grep -c 'set_mib ssid=' /tmp/calls) $(grep -o 'wlanapply restart .*' /tmp/calls | tr '\n' ';')"; }
+ap() { echo "ssid=$1&disabled=0&wlanMode=0&wlanBand=$(mib_get $W.0.wlanBand)&channel=6&autoChannel=0&channelwidth=0&controlband=0&txpower=0"; }
+rn 'save_ap&band=24' "$(ap Net0)&live=1" > /dev/null
+ck "the main WiFi: the whole band, nothing written into the running driver" "$(rn 'save_ap&band=24' "$(ap Shop)&live=1")" "OK 0 wlanapply restart 2g all;"
+ck "an extra WiFi: only that one" "$(rn 'save_iface&band=24&idx=1' 'ssid=Staff&disabled=0&live=1')" "OK 0 wlanapply restart 2g 1;"
 finish
