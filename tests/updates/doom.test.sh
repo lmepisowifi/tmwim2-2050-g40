@@ -18,7 +18,9 @@ pkg() { # VERSION - puts that release on the "server"; the program writes what a
 there() { (cd $L && ls doom/doomlme doom/doom1.wad www2/doom.html www2/cgi-bin/doom.cgi 2>/dev/null | wc -l); }
 
 sect "what a release packs"
-gh_copy; ck "the release step" "$(gh_release $NEXT)" 0
+# a module is only packed again when its files changed since its last release, so change one first
+gh_copy; echo >> "$S/w/www2/doom.html"; gh_push "a change to Doom"
+ck "the release step" "$(gh_release $NEXT)" 0
 f=$S/rel/v$NEXT/lmepisowifi-doom-$NEXT.tar.gz
 ck "the module's files" "$(tar -tzf $f | grep -v '/$' | sort | tr '\n' ' ')" "doom/LICENSE doom/doom1.wad doom/doomlme www2/cgi-bin/doom.cgi www2/doom.html "
 ck "none of them in the base package" "$(tar -tzf $S/rel/v$NEXT/lmepisowifi-$NEXT.tar.gz | grep -c '^doom/\|doom\.html\|doom\.cgi')" 0
