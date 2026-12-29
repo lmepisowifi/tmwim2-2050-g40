@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- **Tailscale no longer crashes the router when it starts.** The tunnel driver (tun.ko) was built with other settings than the router's kernel: opening it crashed the kernel, and every later start of Tailscale hung until a restart. It is rebuilt for the router's kernel, replaces the copy the firmware loads by itself, and is only used on the kernel it was built for.
 - **A renamed WiFi no longer shows its old and new names at the same time.** Phones saw the network flip between the two on the same radio, because the name was written into the running radio, which goes on broadcasting the old one until it starts again. A rename now restarts that WiFi for a few seconds, for the main and the extra networks. If you are on the main WiFi you rename, join the new name within 90 seconds, or the old name comes back.
 - **System Information shows the chip version** (for example Gen1, rev B), read from the RTL9607C itself.
 - **Settings read from the router's MIB no longer keep spaces around the value,** as in tmwipgn6401v. Every page and script that reads one (`mib get`) now removes spaces and tabs before and after it, so a value like ` 1` no longer shows as blank or as the wrong choice. The admin login compares the trimmed name and password, and a password that contains `=` works (the login used to cut it at the `=`).
