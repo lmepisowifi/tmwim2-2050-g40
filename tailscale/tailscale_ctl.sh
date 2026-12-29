@@ -56,6 +56,14 @@ ERR_FILE="/tmp/tailscale_start_error"  # why the last start failed
 # Anything that goes wrong along the way just means userspace-networking, i.e.
 # the behaviour this script always had.
 TUN_KO="$TS_DIR/tun.ko"
+# tun.ko is built for ONE kernel. A module has no other check than the version
+# 4.4.140, and one built with other settings loads fine and then crashes the
+# kernel when /dev/net/tun is opened. So it is only loaded on this build.
+TUN_KERNEL="#9 SMP Mon Jan 15 08:38:01 EST 2024"
+KVER_FILE="/proc/sys/kernel/version"
+TUN_MODULES="/proc/modules"
+TUN_SYS="/sys/class/misc/tun"
+TUN_OURS="/tmp/tailscale_tun_ours"     # the loaded tun module is $TUN_KO
 TUN_DEV="/dev/net/tun"
 TUN_IFACE="tailscale0"
 MODE_FILE="/tmp/tailscale_tun_mode"    # "tun" | "userspace": mode the running daemon was started in
@@ -219,9 +227,10 @@ cleanup_stray_daemons() {
 
 # 0 if the tun driver is present (built into the kernel or module loaded)
 _tun_resident() {
-    [ -d /sys/class/misc/tun ] && return 0
-    $BB grep -q '^tun ' /proc/modules 2>/dev/null
+    [ -d "$TUN_SYS" ] && return 0
+    _tun_module
 }
+_tun_module() { $BB grep -q '^tun ' "$TUN_MODULES" 2>/dev/null; }
 
 # 0 if $TUN_DEV is a char device that can actually be opened, i.e. the driver
 # is there AND the node has the right major/minor
@@ -244,27 +253,40 @@ _tun_make_node() {
     [ -c "$TUN_DEV" ]
 }
 
-# 0 if kernel TUN is usable, loading $TUN_KO first when it isn't. Checks
-# BEFORE insmod, so a kernel with TUN built in (or the module already loaded)
-# never touches the .ko. On failure the reason is left in $_TUN_WHY.
+# 0 if kernel TUN is usable, loading $TUN_KO first when it isn't. TUN built into
+# the kernel is used as it is. A tun MODULE that this script did not load (the
+# firmware has its own copy in /lib/modules) is taken out and replaced BEFORE
+# anything opens it. On failure the reason is left in $_TUN_WHY.
 tun_ready() {
     _TUN_WHY=""
-    _tun_openable && return 0
-
-    if ! _tun_resident; then
-        if [ ! -f "$TUN_KO" ]; then
-            _TUN_WHY="no TUN support in the kernel and $TUN_KO not found"
+    if _tun_module || ! _tun_resident; then
+        if [ "$(cat "$KVER_FILE" 2>/dev/null)" != "$TUN_KERNEL" ]; then
+            _TUN_WHY="tun.ko is not made for this kernel"
             return 1
         fi
-        if type insmod >/dev/null 2>&1; then _ins="insmod"; else _ins="$BB insmod"; fi
-        _err="$($_ins "$TUN_KO" 2>&1)"
-        if ! _tun_resident; then
-            # keep just the reason ("Invalid module format", ...)
-            _err="$(printf '%s\n' "$_err" | $BB head -n 1 | $BB sed 's/^.*: //' | $BB tr -d '\r"\\' | $BB cut -c1-80)"
-            _TUN_WHY="could not load tun.ko${_err:+ ($_err)}"
-            return 1
+        if ! _tun_module || [ ! -e "$TUN_OURS" ]; then
+            if [ ! -f "$TUN_KO" ]; then
+                _TUN_WHY="$TUN_KO not found"
+                return 1
+            fi
+            if _tun_module; then
+                if type rmmod >/dev/null 2>&1; then rmmod tun >/dev/null 2>&1; else $BB rmmod tun >/dev/null 2>&1; fi
+                if _tun_module; then
+                    _TUN_WHY="another tun driver is loaded and in use; restart the router"
+                    return 1
+                fi
+            fi
+            if type insmod >/dev/null 2>&1; then _ins="insmod"; else _ins="$BB insmod"; fi
+            _err="$($_ins "$TUN_KO" 2>&1)"
+            if ! _tun_module; then
+                # keep just the reason ("Invalid module format", ...)
+                _err="$(printf '%s\n' "$_err" | $BB head -n 1 | $BB sed 's/^.*: //' | $BB tr -d '\r"\\' | $BB cut -c1-80)"
+                _TUN_WHY="could not load tun.ko${_err:+ ($_err)}"
+                return 1
+            fi
+            : > "$TUN_OURS"
+            logger -t tailscale "loaded $TUN_KO" 2>/dev/null
         fi
-        logger -t tailscale "loaded $TUN_KO" 2>/dev/null
     fi
 
     _tun_make_node
