@@ -22,6 +22,9 @@
 
 SESSION_TIMEOUT=600
 BB=busybox
+# The value of the url-encoded base64 field $1, from "name=value" lines. Only + / = come encoded. A picture is one line of
+# millions of characters, and "sed s/%2B/+/g" on it takes minutes on the router: cut it at every "%" first.
+b64_field() { $BB head -n 1 | $BB tr '%' '\n' | $BB sed "1s/^$1=//; 2,\$s/^2[Bb]/+/; 2,\$s/^2[Ff]/\//; 2,\$s/^3[Dd]/=/" | $BB tr -d '\n'; }
 
 # ── Auth ──────────────────────────────────────────────────────────────────────
 BROWSER_SESSION=$(echo "$HTTP_COOKIE" \
@@ -175,7 +178,7 @@ if echo "$QS" | $BB grep -q "action=upload"; then
     B64=$(printf '%s' "$POST_DATA" \
         | $BB tr '&' '\n' \
         | $BB grep "^data=" \
-        | $BB sed 's/^data=//; s/%2B/+/g; s/%2F/\//g; s/%3D/=/g; s/%2b/+/g; s/%2f/\//g; s/%3d/=/g')
+        | b64_field data)
     [ -z "$B64" ] && err_json "no_data"
 
     TARGET_PATH=$(path_for "$TARGET")

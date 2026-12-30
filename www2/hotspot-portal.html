@@ -749,15 +749,39 @@ function onPromoFileChosen(slotId) {
     reader.readAsDataURL(file);
 }
 
+/* A photo straight from a phone is several MB, which the router takes very long to store: send a smaller copy.
+   A picture with see-through parts stays a PNG, any other becomes a JPEG. GIFs (they can move) and small
+   pictures go as they are, and so does one this browser cannot shrink. */
+function shrinkPicture(file, done) {
+    if (file.size <= 300*1024 || !/^image\/(jpeg|png|webp)$/.test(file.type)) { done(file); return; }
+    var img = new Image(), url = URL.createObjectURL(file);
+    var end = function(f) { URL.revokeObjectURL(url); done(f); };
+    img.onload = function() {
+        var k = Math.min(1, 1280 / Math.max(img.width, img.height));
+        var c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.width*k)); c.height = Math.max(1, Math.round(img.height*k));
+        var x = c.getContext('2d');
+        if (!x || !c.toBlob) { end(file); return; }
+        x.drawImage(img, 0, 0, c.width, c.height);
+        var clear = false;
+        if (file.type !== 'image/jpeg') {
+            var d = x.getImageData(0, 0, c.width, c.height).data;
+            for (var i = 3; i < d.length; i += 4) if (d[i] < 255) { clear = true; break; }
+        }
+        c.toBlob(function(b) { end(b && b.size < file.size ? b : file); }, clear ? 'image/png' : 'image/jpeg', 0.85);
+    };
+    img.onerror = function() { end(file); };
+    img.src = url;
+}
+
 function uploadPromo(slotId) {
     var input = document.getElementById('file-'+slotId);
     if (!input.files||!input.files[0]) { toastr.warning('No file selected.'); return; }
-    var file = input.files[0];
-    var ext = extMap[file.type] || 'png';
+    var picked = input.files[0];
     var btn = document.getElementById('slot-upload-btn-'+slotId);
     btn.disabled=true; btn.textContent='Saving…';
 
-    var reader = new FileReader();
+    var reader = new FileReader(), ext;
     reader.onload = function(e) {
         var b64 = e.target.result.split(',')[1];
         fetch('/cgi-bin/hotspot.cgi?action=portal_upload', {
@@ -790,7 +814,10 @@ function uploadPromo(slotId) {
             toastr.error('Network error.');
         });
     };
-    reader.readAsDataURL(file);
+    shrinkPicture(picked, function(file) {
+        ext = extMap[file.type] || 'png';
+        reader.readAsDataURL(file);
+    });
 }
 
 async function clearPromo(slotId) {

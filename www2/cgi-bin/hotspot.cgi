@@ -88,6 +88,9 @@ fi
 # Helpers
 # ---------------------------------------------------------------
 BB="busybox"
+# The value of the url-encoded base64 field $1, from "name=value" lines. Only + / = come encoded. A picture is one line of
+# millions of characters, and "sed s/%2B/+/g" on it takes minutes on the router: cut it at every "%" first.
+b64_field() { $BB head -n 1 | $BB tr '%' '\n' | $BB sed "1s/^$1=//; 2,\$s/^2[Bb]/+/; 2,\$s/^2[Ff]/\//; 2,\$s/^3[Dd]/=/" | $BB tr -d '\n'; }
 HDATA="/lmepisowifi/hotspot_data"
 SESSION_DATA="/tmp/active_sessions.txt"
 USERS_FILE="$HDATA/users.txt"
@@ -4560,7 +4563,7 @@ if qs_has "action=portal_upload"; then
     B64=$(printf '%s' "$POST_DATA" \
         | $BB tr '&' '\n' \
         | $BB grep "^img_data=" \
-        | $BB sed 's/^img_data=//; s/%2B/+/g; s/%2F/\//g; s/%3D/=/g; s/%2b/+/g; s/%2f/\//g; s/%3d/=/g')
+        | b64_field img_data)
 
     case "$SLOT" in logo|promo1|promo2|promo3|promo4|promo5) ;; *) err_json "bad_slot" ;; esac
     case "$EXT"  in jpg|jpeg|png|ico|gif|webp) ;; *) err_json "bad_ext" ;; esac
@@ -4732,7 +4735,7 @@ if qs_has "action=portal_audio_upload"; then
     B64=$(printf '%s' "$POST_DATA" \
         | $BB tr '&' '\n' \
         | $BB grep "^audio_data=" \
-        | $BB sed 's/^audio_data=//; s/%2B/+/g; s/%2F/\//g; s/%3D/=/g; s/%2b/+/g; s/%2f/\//g; s/%3d/=/g')
+        | b64_field audio_data)
 
     case "$SLOT" in bg_music|coin_sound|insert_bg_music) ;; *) err_json "bad_slot" ;; esac
     case "$EXT"  in mp3|ogg|wav)         ;; *) err_json "bad_ext"  ;; esac
@@ -5136,8 +5139,7 @@ _pcss_read_post() {
     _pr_b64=$(printf '%s' "$POST_DATA" \
         | $BB tr '&' '\n' \
         | $BB grep "^css_b64=" \
-        | $BB sed 's/^css_b64=//; s/%2B/+/g; s/%2F/\//g; s/%3D/=/g; s/%2b/+/g; s/%2f/\//g; s/%3d/=/g' \
-        | head -1)
+        | b64_field css_b64)
     _pr_len=$(printf '%s' "$POST_DATA" | $BB tr '&' '\n' | $BB grep "^css_len=" | $BB sed 's/^css_len=//' | $BB tr -cd '0-9' | head -1)
     if [ -z "$_pr_b64" ]; then
         if [ "$_pr_allow_empty" = "1" ] && [ "${_pr_len:-x}" = "0" ]; then
