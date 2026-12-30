@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- **Hardware NAT is turned off also when the router has no `trap_to_ps`.** The hotspot could not turn it off before, so data usage and speed limits could miss long downloads.
 - **Tailscale no longer crashes the router when it starts.** The tunnel driver (tun.ko) was built with other settings than the router's kernel: opening it crashed the kernel, and every later start of Tailscale hung until a restart. It is rebuilt for the router's kernel, replaces the copy the firmware loads by itself, and is only used on the kernel it was built for.
 - **A renamed WiFi no longer shows its old and new names at the same time.** Phones saw the network flip between the two on the same radio, because the name was written into the running radio, which goes on broadcasting the old one until it starts again. A rename now restarts that WiFi for a few seconds, for the main and the extra networks. If you are on the main WiFi you rename, join the new name within 90 seconds, or the old name comes back.
 - **System Information shows the chip version** (for example Gen1, rev B), read from the RTL9607C itself.
