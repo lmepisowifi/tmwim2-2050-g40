@@ -3714,7 +3714,9 @@ start_ntp() {
 # a reboot or an OTA.
 # /proc/fc/ctrl/hwnat is write-only and every write prints a kernel banner, so
 # the state is read from trap_to_ps ("Trap to PS mode enabled" = flag 0 =
-# hardware NAT off) and a write happens only when it is needed.
+# hardware NAT off) and a write happens only when it is needed. A router without
+# trap_to_ps has nothing to read it from: 0 is written at every start, and "off"
+# then means the write was accepted.
 #   /tmp/hotspot_hwnat_off    marker: this daemon wrote the 0 (tmpfs, so a reboot
 #                             resets it together with the flag)
 #   /tmp/hotspot_hwnat_state  one word: off | kept-off | failed | n/a | config-off
@@ -3737,8 +3739,18 @@ hwnat_off() {
         echo "config-off" > "$HWNAT_STATE" 2>/dev/null
         return 0
     fi
-    if [ ! -e "$HWNAT_TRAP" ] || [ ! -e "$HWNAT_CTRL" ]; then
+    if [ ! -e "$HWNAT_CTRL" ]; then
         echo "n/a" > "$HWNAT_STATE" 2>/dev/null
+        return 0
+    fi
+    if [ ! -e "$HWNAT_TRAP" ]; then
+        if { echo 0 > "$HWNAT_CTRL"; } 2>/dev/null; then
+            : > "$HWNAT_MARK" 2>/dev/null
+            echo "off" > "$HWNAT_STATE" 2>/dev/null
+        else
+            echo "failed" > "$HWNAT_STATE" 2>/dev/null
+            logger -t lmehspt "hwnat: could not write 0 to $HWNAT_CTRL - hardware NAT may still bypass the counters and the shaper" 2>/dev/null
+        fi
         return 0
     fi
     if _hwnat_is_off; then
