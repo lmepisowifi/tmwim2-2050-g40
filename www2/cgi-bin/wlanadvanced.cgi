@@ -786,11 +786,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     fi
 
 
-    # TX Beamforming (txbf/txbfer/txbfee) and TX Beamforming MIMO (txbf_mu)
-    # can be poked live via iwpriv without dropping any client associations.
-    # Every other field on this form still needs a full wlan_apply restart,
-    # so only take the iwpriv fast path when nothing else changed.
+    # TX Beamforming is never written into the running driver: it creates its
+    # sounding timer only when the radio starts with beamforming on, and drops a
+    # client's beamforming entry only while it is on. So a change restarts the
+    # whole radio, and an unchanged setting is not touched at all.
+    TXBF_CHANGED=0
+    [ "$FORM_TXBF" != "${OLD_TXBF:-0}" ] && TXBF_CHANGED=1
+    [ "$FORM_MIMO" != "${OLD_MIMO:-0}" ] && TXBF_CHANGED=1
     OTHER_FIELDS_UNCHANGED=1
+    [ "$TXBF_CHANGED" = "1" ] && OTHER_FIELDS_UNCHANGED=0
     [ "$FORM_LIVE" != "1" ] && [ "$FORM_MC2U" != "$OLD_MC2U" ] && OTHER_FIELDS_UNCHANGED=0
     [ "$FORM_TXR"       != "$OLD_TXR" ]       && OTHER_FIELDS_UNCHANGED=0
     [ "$FORM_RXR"       != "$OLD_RXR" ]       && OTHER_FIELDS_UNCHANGED=0
@@ -802,11 +806,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
     if [ "$OTHER_FIELDS_UNCHANGED" = "1" ]; then
         IWPRIV_IF=$(vif_name "$IDX")
-        dbg "save_adv idx=$IDX: TX Beamforming-only change (txbf=$FORM_TXBF txbf_mu=$FORM_MIMO) on $IWPRIV_IF, using iwpriv set_mib instead of wlan_apply restart"
-        iwpriv "$IWPRIV_IF" set_mib "txbf=$FORM_TXBF"
-        iwpriv "$IWPRIV_IF" set_mib "txbfer=$FORM_TXBF"
-        iwpriv "$IWPRIV_IF" set_mib "txbfee=$FORM_TXBF"
-        iwpriv "$IWPRIV_IF" set_mib "txbf_mu=$FORM_MIMO"
+        dbg "save_adv idx=$IDX: nothing needs a restart, applying on $IWPRIV_IF"
         if [ "$FORM_LIVE" = "1" ]; then
             # mc2u_disable is read per packet; short GI is radio-wide and is
             # picked up by clients as they (re)associate (see wl_set_sgi).
@@ -871,7 +871,9 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
                 mib set "$SGI_KEY" "$(cat "${RP}_sgi")"
             fi
             mib commit
-            if [ "$FORM_LIVE" = "1" ]; then
+            if [ "$TXBF_CHANGED" = "1" ]; then
+                wl_restart_bands "$BAND"
+            elif [ "$FORM_LIVE" = "1" ]; then
                 wl_restart_scoped "$BAND" "$IDX"
             else
                 wlan_apply restart
@@ -884,7 +886,10 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         fi
     ) &
 
-    if [ "$FORM_LIVE" = "1" ]; then
+    if [ "$TXBF_CHANGED" = "1" ]; then
+        dbg "save_adv idx=$IDX: TX Beamforming changed - restarting radio $BAND"
+        wl_restart_bands "$BAND"
+    elif [ "$FORM_LIVE" = "1" ]; then
         dbg "save_adv idx=$IDX: live apply - restarting only band $BAND idx $IDX via wlanapply"
         wl_restart_scoped "$BAND" "$IDX"
     else

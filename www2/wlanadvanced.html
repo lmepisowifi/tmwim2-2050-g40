@@ -951,7 +951,9 @@
                 if (live) {
                     // Apply live: iwpriv where the driver allows it, otherwise restart only
                     // this radio/SSID. Short overlay; surface errors; poll soon (it confirms).
-                    showOverlay('Applying.');
+                    // A change of TX Beamforming restarts the whole radio: count down.
+                    if (txbfOn !== !!iface.txbf || mimoOn !== !!iface.mimo) startCountdown();
+                    else showOverlay('Applying.');
                     let aborted = false;
                     fetch(postUrl, {
                         method: 'POST',
