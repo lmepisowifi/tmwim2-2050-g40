@@ -938,6 +938,7 @@ function loadStatus() {
 function sendLive(url, body, note) {
     let aborted = false;
     showOverlay(note || 'Applying…');
+    if (note) renameCountdown(note);
     fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -956,6 +957,21 @@ function sendLive(url, body, note) {
             setTimeout(() => pollUntilBack(note ? 45 : undefined), 3000);
         }
     });
+}
+
+// A renamed main WiFi: count down the time the router waits before the old name
+// comes back. pollUntilBack() and hideOverlay() stop it.
+function renameCountdown(note) {
+    if (countdownTimer) clearInterval(countdownTimer);
+    const end = Date.now() + 90000;            // REVERT_TIMEOUT in wlanbasic.cgi
+    const tick = () => {
+        const left = Math.ceil((end - Date.now()) / 1000);
+        if (left > 0) { overlayTxt.textContent = note.replace('90 seconds', left + ' seconds'); return; }
+        clearInterval(countdownTimer); countdownTimer = null;
+        overlayTxt.textContent = 'Time is up. If the new name was not joined, the old name comes back.';
+    };
+    countdownTimer = setInterval(tick, 500);
+    tick();
 }
 
 function saveAp(live) {

@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- **Renaming the main WiFi shows the seconds left** to join the new name before the old one comes back.
 - **The WiFi Basic page is shorter and simpler.** The main WiFi is first and already open, with two settings per row; the extra networks and the repeater share one list with a switch, name and Apply button each; the long explanations are a line each. Nothing about what is saved has changed.
 - **Carousel slides no longer stay at "Saving…".** A large picture took the router minutes to decode. Decoding is now quick, and the page shrinks large photos before it sends them.
 - **Hardware NAT is turned off also when the router has no `trap_to_ps`.** The hotspot could not turn it off before, so data usage and speed limits could miss long downloads.
