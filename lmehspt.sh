@@ -1619,35 +1619,21 @@ ensure_port80_clear() {
     done
 }
 
+# Also run by the WAN pages, beside the running watchdog: under the session lock and only what is missing, because a second copy of a rule
+# stays when the session ends (one is deleted) and the phone stays online.
 restore_fw_sessions() {
     [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
-    local NOW _sf="$SESSION_FILE" _dcid _dul _ddl _drem _drest
-    [ -f "$_sf" ] || _sf=/dev/null
-    NOW=$($BB awk '{print int($1)}' /proc/uptime)
-    while read -r mac expiry total; do
-        [ -n "$mac" ] && [ -n "$expiry" ] || continue
-        [ "$expiry" -gt "$NOW" ] || continue
-        iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
-        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
-    done < "$_sf"
-    # Running data sessions (spec 8.1 row 5): the same two rules. A row at REMAIN 0 is an exhausted client whose rules the cut-off removed (D-35):
-    # re-adding them here would re-open it, so it is skipped. The rebuild brackets re-base the counters afterwards (data_rebase_all).
-    if [ -s "$DATA_ACTIVE_FILE" ]; then
-        while read -r mac _dcid _dul _ddl _drem _drest; do
-            [ -n "$mac" ] && [ -n "$_drem" ] || continue
-            [ "$_drem" = "0" ] && continue
-            iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
-            iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
-        done < "$DATA_ACTIVE_FILE"
-    fi
+    _lock
+    restore_missing_rules quiet
+    _unlock
 }
 
 # The phones that have a time session with time left, or a running data session with data left (a row at 0 was cut off, D-35).
-session_macs() {
+session_macs() {                        # $1 = 0: the time sessions only
     local NOW _u
     read -r NOW _u < /proc/uptime; NOW=${NOW%%.*}
     [ -s "$SESSION_FILE" ] && $BB awk -v n="$NOW" 'NF >= 2 && $2 + 0 > n + 0 { print $1 }' "$SESSION_FILE"
-    [ -s "$DATA_ACTIVE_FILE" ] && $BB awk 'NF >= 5 && $5 != "0" { print $1 }' "$DATA_ACTIVE_FILE"
+    [ "${1:-1}" = 1 ] && [ -s "$DATA_ACTIVE_FILE" ] && $BB awk 'NF >= 5 && $5 != "0" { print $1 }' "$DATA_ACTIVE_FILE"
 }
 # 0 = a session lacks one of its two rules. An insert can fail without a word (see whitelist_short), and the phone was then past the portal and
 # its traffic dropped, or the other way round, until the session ended. One listing of each table, however many sessions there are.
@@ -1664,16 +1650,20 @@ sessions_short() {
         { for (i = 1; i < NF; i++) if ($i == "--mac-source") have[t, tolower($(i + 1))] = 1 }
         END { for (m in want) if (!(("n", m) in have) || !(("f", m) in have)) exit 0; exit 1 }'
 }
-# Caller holds _lock. The data lock too, because a data session is paused under that one: without it a rule could come back for a paused phone.
-restore_missing_rules() {
-    local mac _tk=0
-    if [ "$DATA_LIB_OK" = "1" ] && ! _data_lock_held; then data_lock 20 || return 0; _tk=1; fi
-    session_macs | while read -r mac; do
-        iptables -t nat -C HOTSPOT -m mac --mac-source "$mac" -j RETURN 2>/dev/null \
-            || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
-        iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null && continue
+# Caller holds _lock. The data lock too, because a data session is paused under that one: without it a rule could come back for a paused phone,
+# so with that lock busy only the time sessions are done now. iptables -C answering 4 means it could not look: then nothing is inserted.
+restore_missing_rules() {               # $1 = quiet: after a rebuild every rule is missing, which is nothing to report
+    local mac _tk=0 _data=1
+    if [ "$DATA_LIB_OK" = "1" ] && ! _data_lock_held; then
+        if data_lock 20; then _tk=1; else _data=0; fi
+    fi
+    session_macs $_data | while read -r mac; do
+        iptables -t nat -C HOTSPOT -m mac --mac-source "$mac" -j RETURN 2>/dev/null
+        case $? in 0|4) ;; *) iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null ;; esac
+        iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null
+        case $? in 0|4) continue ;; esac
         iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null \
-            && logger -t lmehspt "put back the missing firewall rule of $mac" 2>/dev/null
+            && [ -z "$1" ] && logger -t lmehspt "put back the missing firewall rule of $mac" 2>/dev/null
     done
     [ "$_tk" = 1 ] && data_unlock
     return 0

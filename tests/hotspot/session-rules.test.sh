@@ -20,4 +20,19 @@ echo "$B 500 0 0 1000 0 0 1" > /tmp/data_active.txt
 ck "a data session gets its rules" "$(check) $(fw $UB)" "short 1"
 sed -i '/--mac-source/d' $T/rules; echo "$B 500 0 0 0 0 0 1" > /tmp/data_active.txt
 ck "a cut-off data session does not" "$(check) $(fw $UB)" "whole 0"
+# The WAN pages rebuild the firewall from another process, and the watchdog looks while that is half done: still one copy of each rule,
+# so that a pause really closes the phone.
+: > /tmp/data_active.txt
+echo "$A $(($(now) + 600)) 600" > /tmp/active_sessions.txt
+lib 'setup_firewall'; check > /dev/null; lib 'restore_fw_sessions'
+ck "the watchdog looked during a rebuild: one copy of each rule" "$(fw $UA) $(nat $UA)" "1 1"
+pause 10.0.0.11 > /dev/null
+ck "after a pause the phone is closed" "$(fw $UA) $(nat $UA)" "0 0"
+
+# A firewall that is busy (iptables -C answers 4) is not a missing rule.
+echo "$A $(($(now) + 600)) 600" > /tmp/active_sessions.txt
+lib 'restore_fw_sessions'; cp /tmp/b/iptables $T/ipt.real; stub iptables 'case " $* " in *" -C "*) exit 4 ;; esac; exec /tmp/t/ipt.real "$@"'
+lib '_lock; restore_missing_rules; _unlock'
+ck "a busy firewall gets no second copy" "$(fw $UA) $(nat $UA)" "1 1"
+cp $T/ipt.real /tmp/b/iptables
 finish
