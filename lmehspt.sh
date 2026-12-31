@@ -1642,6 +1642,43 @@ restore_fw_sessions() {
     fi
 }
 
+# The phones that have a time session with time left, or a running data session with data left (a row at 0 was cut off, D-35).
+session_macs() {
+    local NOW _u
+    read -r NOW _u < /proc/uptime; NOW=${NOW%%.*}
+    [ -s "$SESSION_FILE" ] && $BB awk -v n="$NOW" 'NF >= 2 && $2 + 0 > n + 0 { print $1 }' "$SESSION_FILE"
+    [ -s "$DATA_ACTIVE_FILE" ] && $BB awk 'NF >= 5 && $5 != "0" { print $1 }' "$DATA_ACTIVE_FILE"
+}
+# 0 = a session lacks one of its two rules. An insert can fail without a word (see whitelist_short), and the phone was then past the portal and
+# its traffic dropped, or the other way round, until the session ended. One listing of each table, however many sessions there are.
+sessions_short() {
+    [ -s "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return 1
+    local macs
+    macs=$(session_macs)
+    [ -n "$macs" ] || return 1
+    { printf '%s\n' "$macs"; echo "#nat"; iptables -t nat -S HOTSPOT 2>/dev/null; echo "#fw"; iptables -t filter -S HOTSPOT_FWD 2>/dev/null; } | $BB awk '
+        $1 == "#nat" { t = "n"; next }
+        $1 == "#fw" { t = "f"; next }
+        t == "" { want[tolower($1)] = 1; next }
+        / -i / { next }                                                  # the whitelist rules name the bridge
+        { for (i = 1; i < NF; i++) if ($i == "--mac-source") have[t, tolower($(i + 1))] = 1 }
+        END { for (m in want) if (!(("n", m) in have) || !(("f", m) in have)) exit 0; exit 1 }'
+}
+# Caller holds _lock. The data lock too, because a data session is paused under that one: without it a rule could come back for a paused phone.
+restore_missing_rules() {
+    local mac _tk=0
+    if [ "$DATA_LIB_OK" = "1" ] && ! _data_lock_held; then data_lock 20 || return 0; _tk=1; fi
+    session_macs | while read -r mac; do
+        iptables -t nat -C HOTSPOT -m mac --mac-source "$mac" -j RETURN 2>/dev/null \
+            || iptables -t nat -I HOTSPOT 1 -m mac --mac-source "$mac" -j RETURN 2>/dev/null
+        iptables -t filter -C HOTSPOT_FWD -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null && continue
+        iptables -t filter -I HOTSPOT_FWD 1 -m mac --mac-source "$mac" -j ACCEPT 2>/dev/null \
+            && logger -t lmehspt "put back the missing firewall rule of $mac" 2>/dev/null
+    done
+    [ "$_tk" = 1 ] && data_unlock
+    return 0
+}
+
 # The whitelist's rules name the hotspot's bridge, so they are not the same rules as a session's ("-m mac ... -j RETURN"): a session that ends, is
 # paused or moves to another address takes its own away and can never take these. Same form in wl_rules of www2/cgi-bin/hotspot.cgi.
 # Every MAC once, however often and in whatever form it is in the file.
@@ -4189,6 +4226,7 @@ fi
         fi
         # Under the lock: the Whitelist page changes the file and the rules under it too.
         if [ "$_slow" = "1" ] && whitelist_short; then _lock; setup_whitelist; _unlock; fi
+        if [ "$_slow" = "1" ] && sessions_short; then _lock; restore_missing_rules; _unlock; fi
 
         # Its own pid file tells whether the DHCP server runs, without a program; the list of processes is read when it says no, and once a minute.
         _dpid=""; { read -r _dpid < /tmp/hotspot_dhcp.pid; } 2>/dev/null
