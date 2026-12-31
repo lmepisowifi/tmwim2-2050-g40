@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- **The WiFi Basic page is shorter and simpler.** The main WiFi is first and already open, with two settings per row; the extra networks and the repeater share one list with a switch, name and Apply button each; the long explanations are a line each. Nothing about what is saved has changed.
 - **Carousel slides no longer stay at "Saving…".** A large picture took the router minutes to decode. Decoding is now quick, and the page shrinks large photos before it sends them.
 - **Hardware NAT is turned off also when the router has no `trap_to_ps`.** The hotspot could not turn it off before, so data usage and speed limits could miss long downloads.
 - **Tailscale no longer crashes the router when it starts.** The tunnel driver (tun.ko) was built with other settings than the router's kernel: opening it crashed the kernel, and every later start of Tailscale hung until a restart. It is rebuilt for the router's kernel, replaces the copy the firmware loads by itself, and is only used on the kernel it was built for.

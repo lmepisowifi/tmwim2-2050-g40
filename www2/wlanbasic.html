@@ -74,12 +74,12 @@
             width: 140px;
         }
 
-        /* ── Section labels ───────────────────────────── */
-        .section-label {
-            font-size: 11px; text-transform: uppercase;
-            letter-spacing: 0.08em; color: var(--text-secondary);
-            margin-bottom: 8px; margin-top: 4px;
-        }
+        /* ── Short help lines ─────────────────────────── */
+        .hint { font-size: 11.5px; color: var(--text-muted, #888); margin-top: 8px; }
+
+        /* ── Extra networks: one row each ──────────────── */
+        .net-row + .net-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--lme-tint-2, rgba(255,255,255,0.08)); }
+        .net-name { font-size: 12px; font-weight: 600; }
 
         /* ── Client-mode banner ────────────────────────── */
         #client-mode-banner {
@@ -92,9 +92,6 @@
             color: var(--lme-info, #88c8ff);
             margin-bottom: 10px;
         }
-
-        /* ── Compact card header ────────────────────────── */
-        .iface-card .card-header { height: 38px; }
 
         /* ── Collapsible cards ──────────────────────────── */
         .card-header.collapsible { cursor: pointer; }
@@ -155,76 +152,13 @@
     </div>
     <script src="/js/bandtabs.js?v=1.0.1"></script>
 
-    <div class="card mb-3 collapsed" id="card-merge">
-        <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
-             onclick="toggleCard(this)">
-            <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
-                <span class="card-chevron"></span>
-                <span style="white-space:nowrap;">Unified SSID</span>
-            </div>
-            <div class="wlan-toggle" id="toggle-merge"
-                 onclick="event.stopPropagation(); localToggle('merge'); onMergeToggle()" role="switch" aria-checked="false"
-                 title="Enable / Disable">
-                <div class="wlan-toggle-knob"></div>
-            </div>
-        </div>
-        <div class="card-body">
-            <p class="text-secondary" style="font-size:12px; margin-bottom:12px;">
-                Pick one active 2.4&nbsp;GHz interface and one active 5&nbsp;GHz interface. Their
-                network name (SSID) and security / encryption are kept identical &mdash; changing one
-                band automatically updates the other. Enabling copies the 2.4&nbsp;GHz settings onto
-                the selected 5&nbsp;GHz interface.
-            </p>
-            <div id="merge-fields">
-                <div class="row g-2">
-                    <div class="col-sm-6">
-                        <label class="form-label">2.4 GHz Interface</label>
-                        <select class="form-select" id="merge-iface24"></select>
-                    </div>
-                    <div class="col-sm-6">
-                        <label class="form-label">5 GHz Interface</label>
-                        <select class="form-select" id="merge-iface5"></select>
-                    </div>
-                </div>
-            </div>
-            <button type="button" class="btn btn-primary w-100 mt-3" id="save-merge-btn" onclick="saveMerge()">
-                Save
-            </button>
-        </div>
-    </div>
-
-    <!-- ═══════════ COIN SLOT (NODEMCU) ═══════════ -->
-    <!-- Hidden until at least one coin-slot NodeMCU is configured:
-         renderNodemcuCard() reveals the label and the card. -->
-    <div class="section-label" id="section-nodemcu" style="display:none;">Coin Slot (NodeMCU)</div>
-    <div class="card mb-3 collapsed" id="card-nodemcu" style="display:none;">
-        <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
-             onclick="toggleCard(this)">
-            <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
-                <span class="card-chevron"></span>
-                <span style="white-space:nowrap;">Coin Slot WiFi Sync</span>
-            </div>
-        </div>
-        <div class="card-body">
-            <p class="text-secondary" style="font-size:12px; margin-bottom:12px;">
-                Tell the portal which interface each coin-slot NodeMCU connects to. When that
-                interface's SSID or password changes, the portal first sends the new credentials
-                to every NodeMCU bound to it and waits for each one's acknowledgement
-                <em>before</em> switching the radio &mdash; so no coin slot is ever stranded
-                offline. Multiple units can share one interface, or each ride a different one.
-            </p>
-            <div id="nodemcu-units"></div>
-        </div>
-    </div>
-
     <!-- ═══════════ MAIN AP CARD ═══════════ -->
-    <div class="section-label">Main Access Point</div>
-    <div class="card mb-3 collapsed" id="card-ap">
+    <div class="card mb-3" id="card-ap">
         <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
              onclick="toggleCard(this)">
             <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
                 <span class="card-chevron"></span>
-                <span id="ap-ifname" style="white-space:nowrap;">wlan1</span>
+                <span style="white-space:nowrap;">Main WiFi <small class="text-secondary" id="ap-ifname">wlan1</small></span>
             </div>
             <div class="wlan-toggle" id="toggle-ap"
                  onclick="event.stopPropagation(); localToggle('ap')" role="switch" aria-checked="false" title="Enable / Disable">
@@ -233,42 +167,42 @@
         </div>
         <div class="card-body">
             <div class="row g-2">
+                <!-- SSID -->
+                <div class="col-12">
+                    <label class="form-label">Network name (SSID)</label>
+                    <input type="text" class="form-control" id="ap-ssid"
+                           maxlength="32" placeholder="Enter SSID">
+                </div>
                 <!-- Mode -->
-                <div class="col-sm-6">
+                <div class="col-6">
                     <label class="form-label">Mode</label>
                     <select class="form-select" id="ap-wlanmode" onchange="onApModeChange()">
                         <option value="0">AP Mode</option>
                         <option value="1">Client / WDS</option>
                     </select>
                 </div>
-                <!-- SSID -->
-                <div class="col-sm-6">
-                    <label class="form-label">Network Name (SSID)</label>
-                    <input type="text" class="form-control" id="ap-ssid"
-                           maxlength="32" placeholder="Enter SSID">
-                </div>
-                <div class="col-sm-6">
-                    <label class="form-label">IEEE Standard</label>
+                <div class="col-6">
+                    <label class="form-label">Standard</label>
                     <select class="form-select" id="ap-wlanband" onchange="onApBandChange()"></select>
                 </div>
-                <div class="col-sm-4">
+                <div class="col-6">
                     <label class="form-label">Channel</label>
                     <select class="form-select" id="ap-channel"></select>
                 </div>
-                <div class="col-sm-4">
-                    <label class="form-label">Channel Width</label>
+                <div class="col-6">
+                    <label class="form-label">Width</label>
                     <!-- Options populated dynamically by populateChannelWidthSel() -->
                     <select class="form-select" id="ap-channelwidth" onchange="onApWidthChange()"></select>
                 </div>
-                <div class="col-sm-4" id="ap-sideband-group" style="display:none;">
+                <div class="col-6" id="ap-sideband-group" style="display:none;">
                     <label class="form-label">Sideband</label>
                     <select class="form-select" id="ap-controlband" onchange="onApSidebandChange()">
                         <option value="0">Upper (+2 ch)</option>
                         <option value="1">Lower (−2 ch)</option>
                     </select>
                 </div>
-                <div class="col-sm-4">
-                    <label class="form-label">TX Power</label>
+                <div class="col-6">
+                    <label class="form-label">TX power</label>
                     <select class="form-select" id="ap-txpower">
                         <option value="0">100% (Full)</option>
                         <option value="1">75%</option>
@@ -281,18 +215,8 @@
             <div class="merge-note" id="ap-merge-note" style="display:none;">
                 🔗 Merged &mdash; the SSID &amp; security you save here also apply to the paired interface on the other band.
             </div>
-            <div style="display:flex; gap:8px;" class="mt-3">
-                <button type="button" class="btn btn-primary" style="flex:1;" id="save-ap-btn" onclick="saveAp(true)"
-                        title="Apply without restarting both radios">
-                    Apply
-                </button>
-            </div>
-            <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
-                <b>Apply</b> pushes 802.11 mode, channel and width straight into the radio with
-                <code>iwpriv</code> &mdash; no restart (a channel or width change briefly re-opens this radio).
-                Anything else (name, radio on/off, TX power, Auto width) restarts only this radio, not both.
-                If you are on this WiFi when you rename it, join the new name within 90 seconds, or the old name comes back.
-            </div>
+            <button type="button" class="btn btn-primary w-100 mt-3" id="save-ap-btn" onclick="saveAp(true)">Apply</button>
+            <div class="hint">If you are on this WiFi when you rename it, join the new name within 90 seconds, or the old name comes back.</div>
             <!-- Lock BSSID (client mode). Only shown when the firmware has the
                  LME_BSSID_LOCKING MIB key AND this radio is set to Client / WDS
                  (updateBssidLockVisibility); the firmware ignores the key otherwise. -->
@@ -311,33 +235,34 @@
                     <button type="button" class="btn btn-outline-secondary" style="white-space:nowrap;"
                             id="save-ap-bssid-btn" onclick="saveBssidLock(0)">Save</button>
                 </div>
-                <div style="font-size:11px; color:var(--text-muted, #888); margin-top:4px;">
-                    Pins this client to one specific access point instead of any AP broadcasting the SSID.
-                    Turn the switch off and Save to remove the lock (the BSSID is set to all zeros).
-                </div>
+                <div class="hint">Connect to this one access point only. Turn off and Save to remove.</div>
             </div>
         </div>
     </div>
 
     <!-- ═══════════ VAPs & VXD ═══════════ -->
-    <div class="section-label">Virtual Interfaces</div>
-
-    <div id="client-mode-banner">
-        &#9888;&#65039; Virtual interfaces cannot be enabled while the main AP is in Client / WDS mode.
+    <div class="card mb-3 collapsed" id="card-extra">
+        <div class="card-header collapsible d-flex align-items-center gap-2" onclick="toggleCard(this)">
+            <span class="card-chevron"></span>
+            <span>Extra networks</span>
+        </div>
+        <div class="card-body">
+            <div id="client-mode-banner">
+                &#9888;&#65039; Extra networks cannot be turned on while the main WiFi is in Client / WDS mode.
+            </div>
+            <div id="ifaces-container"></div>
+        </div>
     </div>
-
-    <div id="ifaces-container"></div>
 
     <!-- ═══════════ 2.4 GHz backup of the 5 GHz repeater ═══════════ -->
     <div id="rb" style="display:none;">
-        <div class="section-label">Repeater</div>
-        <div class="card mb-2">
-            <div class="card-header d-flex align-items-center justify-content-between gap-2">
-                <span style="font-size:12px;">2.4 GHz Backup</span>
-                <div class="wlan-toggle" id="toggle-rb" role="switch" aria-checked="false" title="Enable / Disable" onclick="localToggle('rb'); rbShow()"><div class="wlan-toggle-knob"></div></div>
+        <div class="card mb-3 collapsed" id="rb-card">
+            <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2" onclick="toggleCard(this)">
+                <div class="d-flex align-items-center gap-2" style="min-width:0;"><span class="card-chevron"></span><span>Repeater: 2.4 GHz backup</span></div>
+                <div class="wlan-toggle" id="toggle-rb" role="switch" aria-checked="false" title="Enable / Disable" onclick="event.stopPropagation(); localToggle('rb'); document.getElementById('rb-card').classList.remove('collapsed'); rbShow()"><div class="wlan-toggle-knob"></div></div>
             </div>
             <div class="card-body">
-                <div style="font-size:13px;">Uses the 2.4 GHz repeater while the 5 GHz one can't connect.</div>
+                <div style="font-size:13px;">Use 2.4 GHz while the 5 GHz repeater can't connect.</div>
                 <div id="rb-state" style="font-size:12px; margin-top:6px;"></div>
                 <div id="rb-form" style="display:none;">
                     <div class="row g-2 mt-1">
@@ -345,13 +270,60 @@
                         <div class="col-sm-6"><label class="form-label" for="rb-psk">Password</label><input type="password" class="form-control" id="rb-psk" maxlength="63" autocomplete="new-password"></div>
                     </div>
                     <label id="rb-same-wrap" style="display:none; font-size:12px; margin-top:6px;"><input type="checkbox" id="rb-same"> Use the 5 GHz password again</label>
-                    <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
-                        Leave a field empty to use the same as 5 GHz. While the backup is in use, your 2.4 GHz WiFi moves to the upstream router's channel, so
-                        phones and coin slots on it reconnect once.
-                    </div>
+                    <div class="hint">Empty fields use the 5 GHz values. While the backup is in use, 2.4 GHz devices reconnect once.</div>
                 </div>
                 <button type="button" class="btn btn-primary w-100 mt-3" id="rb-save" onclick="rbSave()">Apply</button>
             </div>
+        </div>
+    </div>
+
+    <div class="card mb-3 collapsed" id="card-merge">
+        <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
+             onclick="toggleCard(this)">
+            <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
+                <span class="card-chevron"></span>
+                <span style="white-space:nowrap;">Unified SSID</span>
+            </div>
+            <div class="wlan-toggle" id="toggle-merge"
+                 onclick="event.stopPropagation(); localToggle('merge'); onMergeToggle()" role="switch" aria-checked="false"
+                 title="Enable / Disable">
+                <div class="wlan-toggle-knob"></div>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="hint mt-0 mb-2">Keeps the same name and password on both bands. Turning it on copies the 2.4&nbsp;GHz settings to 5&nbsp;GHz.</div>
+            <div id="merge-fields">
+                <div class="row g-2">
+                    <div class="col-sm-6">
+                        <label class="form-label">2.4 GHz</label>
+                        <select class="form-select" id="merge-iface24"></select>
+                    </div>
+                    <div class="col-sm-6">
+                        <label class="form-label">5 GHz</label>
+                        <select class="form-select" id="merge-iface5"></select>
+                    </div>
+                </div>
+            </div>
+            <button type="button" class="btn btn-primary w-100 mt-3" id="save-merge-btn" onclick="saveMerge()">
+                Save
+            </button>
+        </div>
+    </div>
+
+    <!-- ═══════════ COIN SLOT (NODEMCU) ═══════════ -->
+    <!-- Hidden until at least one coin-slot NodeMCU is configured:
+         renderNodemcuCard() reveals the card. -->
+    <div class="card mb-3 collapsed" id="card-nodemcu" style="display:none;">
+        <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
+             onclick="toggleCard(this)">
+            <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
+                <span class="card-chevron"></span>
+                <span style="white-space:nowrap;">Coin Slot WiFi</span>
+            </div>
+        </div>
+        <div class="card-body">
+            <div class="hint mt-0 mb-2">Which WiFi each coin slot uses. A new name or password is sent to it before the WiFi changes.</div>
+            <div id="nodemcu-units"></div>
         </div>
     </div>
 
@@ -715,78 +687,49 @@ function buildIfaceCards(ifaces) {
     ifaces.forEach(iface => {
         const id      = 'iface-' + iface.idx;
         const isVxd   = iface.type === 'vxd';
-        const typeLbl = isVxd ? 'Client' : 'AP';
-        const typeCls = isVxd ? 'client' : 'ap';
-        const ifLbl   = isVxd ? 'VXD — Repeater / Client' : 'VAP ' + iface.idx;
+        const ifLbl   = isVxd ? 'Repeater (VXD)' : 'VAP ' + iface.idx;
 
         const div = document.createElement('div');
-        div.className = 'card iface-card mb-2 collapsed';
+        div.className = 'net-row';
         div.id = 'card-' + id;
 
         div.innerHTML = `
-            <div class="card-header collapsible d-flex align-items-center justify-content-between gap-2"
-                 onclick="toggleCard(this)">
-                <div class="d-flex align-items-center gap-2" style="min-width:0; overflow:hidden;">
-                    <span class="card-chevron"></span>
-                    <span style="font-size:12px; white-space:nowrap;">${ifLbl}</span>
-                    <span class="mode-badge ${typeCls}">${typeLbl}</span>
-                </div>
-                <div class="wlan-toggle" id="toggle-${id}"
-                     onclick="event.stopPropagation(); localToggle('${id}')" role="switch" aria-checked="false"
-                     title="Enable / Disable">
+            <div class="d-flex align-items-center justify-content-between gap-2 mb-2">
+                <label class="net-name" for="${id}-ssid">${ifLbl}</label>
+                <div class="wlan-toggle" id="toggle-${id}" onclick="localToggle('${id}')"
+                     role="switch" aria-checked="false" title="Enable / Disable">
                     <div class="wlan-toggle-knob"></div>
                 </div>
             </div>
-            <div class="card-body">
-                <div class="row g-2">
-                    <div class="col-sm-8">
-                        <label class="form-label">SSID</label>
-                        <input type="text" class="form-control" id="${id}-ssid"
-                               maxlength="32" placeholder="Network Name">
+            <div class="d-flex gap-2">
+                <input type="text" class="form-control" id="${id}-ssid" maxlength="32" placeholder="Network name (SSID)">
+                <button type="button" class="btn btn-primary" id="save-${id}-btn"
+                        onclick="saveIface(${iface.idx}, true)">Apply</button>
+            </div>
+            <div class="merge-note" id="${id}-merge-note" style="display:none;">
+                🔗 Merged &mdash; this SSID also applies to the paired network on the other band.
+            </div>
+            ${isVxd ? `
+            <div class="hint">Scan and connection status: <a href="/sitesurvey.html" style="color:var(--lme-info, #9fc5ff);">Site Survey</a></div>
+            ${bssidLockSupported ? `
+            <!-- Only rendered when the firmware has the LME_BSSID_LOCKING MIB key
+                 (status.bssidLockSupported); stock firmware gets no lock UI at all. -->
+            <div id="${id}-bssid-wrap" class="mt-3">
+                <div class="d-flex align-items-center gap-2">
+                    <div class="wlan-toggle" id="toggle-${id}-bssid" role="switch" aria-checked="false"
+                         onclick="onBssidLockToggle('${id}')" title="Lock to one specific access point">
+                        <div class="wlan-toggle-knob"></div>
                     </div>
+                    <span style="font-size:13px;">Lock BSSID</span>
                 </div>
-                <div class="merge-note" id="${id}-merge-note" style="display:none;">
-                    🔗 Merged &mdash; this SSID also applies to the paired interface on the other band.
+                <div class="d-flex gap-2 mt-2">
+                    <input type="text" class="form-control" id="${id}-bssid-lock"
+                           maxlength="17" placeholder="AA:BB:CC:DD:EE:FF">
+                    <button type="button" class="btn btn-outline-secondary" style="white-space:nowrap;"
+                            id="save-${id}-bssid-btn" onclick="saveBssidLock(${iface.idx})">Save</button>
                 </div>
-                <div style="display:flex; gap:8px;" class="mt-3">
-                    <button type="button" class="btn btn-primary" style="flex:1;"
-                            id="save-${id}-btn" onclick="saveIface(${iface.idx}, true)"
-                            title="Apply without restarting both radios">Apply</button>
-                </div>
-                <div style="font-size:11px; color:var(--text-muted, #888); margin-top:6px;">
-                    <b>Apply</b> renames an enabled SSID with no restart; turning an SSID on/off
-                    restarts only this SSID.
-                </div>
-                ${isVxd ? `
-                <hr class="my-3">
-                <div style="font-size:11px; color:var(--text-muted, #888); margin-bottom:8px;">
-                    Live connection status moved to
-                    <a href="/sitesurvey.html" style="color:var(--lme-info, #9fc5ff);">Site Survey</a>.
-                </div>
-                ${bssidLockSupported ? `
-                <!-- Only rendered when the firmware has the LME_BSSID_LOCKING MIB key
-                     (status.bssidLockSupported); stock firmware gets no lock UI at all. -->
-                <div id="${id}-bssid-wrap" class="mt-2">
-                    <div class="d-flex align-items-center gap-2">
-                        <div class="wlan-toggle" id="toggle-${id}-bssid" role="switch" aria-checked="false"
-                             onclick="onBssidLockToggle('${id}')" title="Lock to one specific access point">
-                            <div class="wlan-toggle-knob"></div>
-                        </div>
-                        <span style="font-size:13px;">Lock BSSID</span>
-                    </div>
-                    <div class="d-flex gap-2 mt-2">
-                        <input type="text" class="form-control" id="${id}-bssid-lock"
-                               maxlength="17" placeholder="AA:BB:CC:DD:EE:FF">
-                        <button type="button" class="btn btn-outline-secondary" style="white-space:nowrap;"
-                                id="save-${id}-bssid-btn" onclick="saveBssidLock(${iface.idx})">Save</button>
-                    </div>
-                    <div style="font-size:11px; color:var(--text-muted, #888); margin-top:4px;">
-                        Pins this radio to one specific access point instead of any AP broadcasting the SSID.
-                        Applies while the repeater is the uplink client. Turn the switch off and Save to remove
-                        the lock (the BSSID is set to all zeros).
-                    </div>
-                </div>` : ''}` : ''}
-            </div>`;
+                <div class="hint">Connect to this one access point only. Turn off and Save to remove.</div>
+            </div>` : ''}` : ''}`;
 
         container.appendChild(div);
 
@@ -1428,13 +1371,11 @@ function renderNodemcuCard() {
     const container = document.getElementById('nodemcu-units');
     if (!container) return;
     // Nothing to sync until a NodeMCU is configured (coin-slot settings), so the
-    // whole section (label + card) stays hidden. It is also hidden if the status
+    // card stays hidden. It is also hidden if the status
     // request failed, since then we don't know that one exists.
     const has = nodemcuUnits.length > 0;
-    ['section-nodemcu', 'card-nodemcu'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el) el.style.display = has ? '' : 'none';
-    });
+    const card = document.getElementById('card-nodemcu');
+    if (card) card.style.display = has ? '' : 'none';
     if (!has) {
         container.innerHTML = '';
         return;
