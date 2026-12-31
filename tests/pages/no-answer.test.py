@@ -15,5 +15,9 @@ with chrome() as b:
             T[0].p.wait_for_timeout(450)                                       # the waiting screen fades out
             for t in T:
                 n = f'{t.name}, {what}'; ck(f'{n}: it stays on this page', t.left(), ''); ck(f'{n}: no script error', t.errors, [])
-                if not t.left(): ck(f'{n}: two minutes later no waiting screen covers the page', t.p.evaluate(WAITING), '')
+                if not t.left():
+                    for i in range(50):                                        # on a busy machine the fade ends late
+                        if not t.p.evaluate(WAITING): break
+                        t.p.wait_for_timeout(100)
+                    ck(f'{n}: two minutes later no waiting screen covers the page', t.p.evaluate(WAITING), '')
 finish()
