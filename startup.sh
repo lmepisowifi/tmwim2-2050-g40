@@ -16,6 +16,22 @@
     while [ ! -w "/lmepisowifi" ]; do
         sleep 2
     done
+    # --- BEGIN_LOS_LED ---
+    # Ethernet WAN (PON_MODE 0) has no fiber, so the LOS light would stay on for good: switch it off.
+    # The pin comes from the router's device tree (M2-2050-G40: GPIO 21, high = off). Fiber modes keep their
+    # LOS warning. Done again for a few minutes in case the firmware's own start-up takes the light back.
+    (
+        for _wait in 0 30 60 90; do
+            sleep "$_wait"
+            [ "$(mib get PON_MODE 2>/dev/null | busybox cut -d= -f2 | busybox tr -d ' \t\r\n')" = "0" ] || continue
+            _pin=$(busybox tr -dc '0-9' 2>/dev/null < /proc/device-tree/leds_gpio_number/LED_LOS/linux,led_gpio)
+            [ -n "$_pin" ] || exit 0
+            [ -d "/sys/class/gpio/gpio$_pin" ] || echo "$_pin" > /sys/class/gpio/export
+            echo high > "/sys/class/gpio/gpio$_pin/direction"      # output, already high: no blink on the way
+        done
+    ) >/dev/null 2>&1 &
+    # --- END_LOS_LED ---
+
     # --- STEP 1.1: Save MAC Address and SN ---
     [ ! -d /lmepisowifi/httpd/configdefault ] && mkdir -p /lmepisowifi//httpd/configdefault
     [ ! -f /lmepisowifi/httpd/configdefault/mac.txt ] && flash get ELAN_MAC_ADDR | awk -F'=' '{print $2}' > /lmepisowifi/httpd/configdefault/mac.txt
