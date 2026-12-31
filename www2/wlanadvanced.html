@@ -295,6 +295,22 @@
             </div>
         </div>
 
+        <!-- Supported and basic rates of the selected band (radio-wide) -->
+        <div class="card mb-3" id="card-rates" style="display:none;">
+            <div class="card-header d-flex align-items-center gap-2" style="flex-wrap:wrap; row-gap:4px;">
+                <span style="font-size:12px; white-space:nowrap;">Basic / Legacy Rates</span>
+                <span class="mode-badge ap" id="rates-band-badge"></span>
+            </div>
+            <div class="card-body pb-2">
+                <div class="setting-desc mb-2"><b>Supported</b> rates are the ones the radio offers. <b>Basic</b> rates are the ones every device must be able to use to join. Turning off the slow rates saves airtime on a busy network, but old or far-away devices may no longer connect. WiFi on this band restarts.</div>
+                <table class="table table-sm text-center align-middle mb-2" style="font-size:12px;">
+                    <thead><tr><th class="text-start">Rate</th><th>Supported</th><th>Basic</th></tr></thead>
+                    <tbody id="rates-body"></tbody>
+                </table>
+                <button type="button" class="btn btn-primary w-100" id="rates-save-btn" onclick="saveRates()">Apply</button>
+            </div>
+        </div>
+
         <!-- Iface cards injected here (Main AP, VAPs, VXD) -->
         <div id="ifaces-container"></div>
 
@@ -425,7 +441,7 @@
             document.querySelectorAll(
                 '#ifaces-container input, #ifaces-container select, #ifaces-container button, ' +
                 '#card-bandsteer select, #card-bandsteer input, #card-bandsteer button, ' +
-                '#card-regdomain select, #card-regdomain button'
+                '#card-regdomain select, #card-regdomain button, #card-rates input, #card-rates button'
             ).forEach(el => { el.disabled = !enabled; });
             document.querySelectorAll('#ifaces-container .wlan-toggle')
                 .forEach(el => el.classList.toggle('disabled-ui', !enabled));
@@ -810,6 +826,7 @@
                 .then(status => {
                     currentStatus = status;
                     buildIfaceCards(status.ifaces);
+                    buildRates(status);
                     if (status.pending) {
                         fetch(CGI + '?band=' + currentBand + '&action=adv_confirm').catch(() => {});
                     }
@@ -833,6 +850,7 @@
                 .then(status => {
                     currentStatus = status;
                     buildIfaceCards(status.ifaces);
+                    buildRates(status);
                     if (status.pending) {
                         fetch(CGI + '?band=' + currentBand + '&action=adv_confirm').catch(() => {});
                     }
@@ -1101,6 +1119,50 @@
             const body    = 'regdomain=' + encodeURIComponent(val);
             const postUrl = CGI + '?band=' + currentBand + '&action=save_regdomain';
             applyGlobal(postUrl, body);
+        }
+
+        // --------------------------------------------------------
+        // Supported / basic rates: bit 0..11 of each mask
+        // --------------------------------------------------------
+        const RATE_NAMES = ['1', '2', '5.5', '11', '6', '9', '12', '18', '24', '36', '48', '54'];
+
+        function buildRates(status) {
+            const sup = status.rates_supported, bas = status.rates_basic;
+            document.getElementById('card-rates').style.display = (sup >= 0 && bas >= 0) ? '' : 'none';
+            document.getElementById('rates-band-badge').textContent = currentBand === 5 ? '5 GHz' : '2.4 GHz';
+            const box = (kind, i, on) => '<input type="checkbox" class="form-check-input" id="rate-' + kind + '-' + i + '" data-bit="' + i + '"' +
+                (on ? ' checked' : '') + ' onchange="rateChanged(\'' + kind + '\', ' + i + ')" aria-label="' + RATE_NAMES[i] + ' Mbps ' + kind + '">';
+            let rows = '';
+            for (let i = (currentBand === 5 ? 4 : 0); i < RATE_NAMES.length; i++) {
+                rows += '<tr><td class="text-start">' + RATE_NAMES[i] + ' Mbps' + (i < 4 ? ' <span class="text-muted">(legacy)</span>' : '') + '</td>' +
+                        '<td>' + box('sup', i, sup & (1 << i)) + '</td><td>' + box('basic', i, bas & (1 << i)) + '</td></tr>';
+            }
+            document.getElementById('rates-body').innerHTML = rows;
+        }
+
+        // A basic rate is also a supported one
+        function rateChanged(kind, i) {
+            const sup = document.getElementById('rate-sup-' + i), bas = document.getElementById('rate-basic-' + i);
+            if (kind === 'basic' && bas.checked) sup.checked = true;
+            if (kind === 'sup' && !sup.checked) bas.checked = false;
+        }
+
+        function rateMask(kind) {
+            let m = 0;
+            document.querySelectorAll('#rates-body input[id^="rate-' + kind + '-"]').forEach(el => { if (el.checked) m |= 1 << el.dataset.bit; });
+            return m;
+        }
+
+        async function saveRates() {
+            const sup = rateMask('sup'), bas = rateMask('basic');
+            if (!sup || !(bas & 351)) {
+                toastr["warning"]('Tick at least one supported rate, and at least one of 1, 2, 5.5, 11, 6, 12 or 24 Mbps as basic.', "Rates");
+                return;
+            }
+            if (!(await lmeConfirm('Apply these rates?\n\nWiFi on this band restarts, and devices reconnect.', {title:'Basic / Legacy Rates', okText:'Apply'}))) {
+                return;
+            }
+            applyGlobal(CGI + '?band=' + currentBand + '&action=save_rates', 'supported=' + sup + '&basic=' + bas);
         }
 
         // --------------------------------------------------------

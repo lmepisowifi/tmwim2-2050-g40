@@ -296,6 +296,23 @@ bs_rssi_apply() {
     done
 }
 
+# ---- Supported and basic (mandatory) data rates -----------------------------
+# Radio-wide bit masks, bit 0..11 = 1,2,5.5,11,6,9,12,18,24,36,48,54 Mbps; the driver takes them as "oprates" and
+# "basicrates" each time the radio starts. 5 GHz has no 1-11 Mbps rates.
+rate_keys() {
+    case "$1" in
+        5) RS_KEY="SUPPORTED_RATES";       RB_KEY="BASIC_RATES";       RATE_MASK=4080 ;;
+        *) RS_KEY="WLAN1_SUPPORTED_RATES"; RB_KEY="WLAN1_BASIC_RATES"; RATE_MASK=4095 ;;
+    esac
+}
+RATE_MANDATORY=351      # 1, 2, 5.5, 11, 6, 12, 24: at least one must be basic, or some devices cannot join
+# rate_read KEY -> the mask limited to this band, or -1 when the key cannot be read
+rate_read() {
+    _rt=$(mib_get "$1")
+    case "$_rt" in ''|*[!0-9]*) printf '%s' -1; return ;; esac
+    printf '%s' $((_rt & RATE_MASK))
+}
+
 # Per-interface getters (idx 0-5). MIMO/TXBF/MC2U/rate-limits/PMF/SHA-256/
 # rate-adaptive/fixed-rate are assumed to exist per MBSSIB_TBL entry, the same
 # way dotIEEE80211W (PMF) is already confirmed per-idx in wlansecurity —
@@ -373,6 +390,9 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
         _ro=$(bs_rssi_read "$BS_RSSI_O_KEY" "$BS_RSSI_O_DEF") || RSSI_OK=0
         RSSI_P=$((_rp - 100)); RSSI_O=$((_ro - 100))
 
+        rate_keys "$BAND"
+        RATES_S=$(rate_read "$RS_KEY"); RATES_B=$(rate_read "$RB_KEY")
+
         # Build ifaces JSON array (idx 0-5), aggregating the max remaining
         # revert time across every interface that has a pending timer.
         IFACES_J="["
@@ -415,8 +435,8 @@ if [ "$REQUEST_METHOD" = "GET" ]; then
 
         printf "Status: 200 OK\r\n"
         printf "Content-Type: application/json\r\n\r\n"
-        printf '{"band":"%s","wlan_if":"%s","shortgi":%s,"band_steering":%s,"regdomain_5":%s,"regdomain_24":%s,"unified_ssid":%s,"rssi_supported":%d,"rssi_prefer":%d,"rssi_nonprefer":%d,"ifaces":%s,"pending":%s,"remaining":%d}' \
-            "$BAND" "$WLAN_IF" "$SGI" "$BSTEER" "$REG5" "$REG24" "$UNIFIED" "$RSSI_OK" "$RSSI_P" "$RSSI_O" "$IFACES_J" "$PENDING" "$REMAINING"
+        printf '{"band":"%s","wlan_if":"%s","shortgi":%s,"band_steering":%s,"regdomain_5":%s,"regdomain_24":%s,"unified_ssid":%s,"rssi_supported":%d,"rssi_prefer":%d,"rssi_nonprefer":%d,"rates_supported":%d,"rates_basic":%d,"ifaces":%s,"pending":%s,"remaining":%d}' \
+            "$BAND" "$WLAN_IF" "$SGI" "$BSTEER" "$REG5" "$REG24" "$UNIFIED" "$RSSI_OK" "$RSSI_P" "$RSSI_O" "$RATES_S" "$RATES_B" "$IFACES_J" "$PENDING" "$REMAINING"
         exit 0
     fi
 
@@ -587,6 +607,54 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
         # (idempotent when it didn't).
         wl_restart_bands "5 24"
         [ "$RSSI_SET" = "1" ] && bs_rssi_apply "$RAW_P" "$RAW_O"
+
+        printf "Status: 200 OK\r\n"
+        printf "Content-Type: text/plain\r\n\r\n"
+        printf "OK"
+        exit 0
+    fi
+
+    # --- action=save_rates: supported and basic rates of one radio --------------
+    # The driver builds its beacon from them when the radio starts, so the radio of this band restarts when they change.
+    if echo "$QUERY_STRING" | busybox grep -q "action=save_rates"; then
+        __CL="${CONTENT_LENGTH:-0}"; case "$__CL" in *[!0-9]*|"") __CL=0 ;; esac
+        [ "$__CL" -gt 65536 ] && __CL=65536
+        POST_DATA=$(busybox dd bs=1 count="$__CL" 2>/dev/null)
+        [ "$LME_ROLE" != user ] || user_still
+
+        rate_keys "$BAND"
+        FORM_RS=$(pd_int supported 0); FORM_RB=$(pd_int basic 0)
+        _bad=""
+        if [ "${#FORM_RS}" -gt 4 ] || [ "${#FORM_RB}" -gt 4 ]; then _bad="Invalid rates."
+        else
+            FORM_RS=$(printf '%s' "$FORM_RS" | busybox sed 's/^0*\(.\)/\1/'); FORM_RB=$(printf '%s' "$FORM_RB" | busybox sed 's/^0*\(.\)/\1/')
+            if [ "$FORM_RS" -eq 0 ] || [ $((FORM_RS & RATE_MASK)) -ne "$FORM_RS" ]; then _bad="Tick at least one supported rate of this band."
+            elif [ $((FORM_RB & FORM_RS)) -ne "$FORM_RB" ]; then _bad="A basic rate must also be a supported rate."
+            elif [ $((FORM_RB & RATE_MANDATORY)) -eq 0 ]; then _bad="Keep at least one of 1, 2, 5.5, 11, 6, 12 or 24 Mbps as a basic rate."
+            fi
+        fi
+        if [ -z "$_bad" ] && { [ "$(rate_read "$RS_KEY")" = "-1" ] || [ "$(rate_read "$RB_KEY")" = "-1" ]; }; then
+            _bad="This router does not have the rate settings."
+        fi
+        if [ -n "$_bad" ]; then
+            dbg "save_rates: rejected supported=$FORM_RS basic=$FORM_RB: $_bad"
+            printf "Status: 400 Bad Request\r\n"
+            printf "Content-Type: text/plain\r\n\r\n"
+            printf '%s' "$_bad"
+            exit 0
+        fi
+
+        if [ "$(rate_read "$RS_KEY")" = "$FORM_RS" ] && [ "$(rate_read "$RB_KEY")" = "$FORM_RB" ]; then
+            printf "Status: 200 OK\r\n"
+            printf "Content-Type: text/plain\r\n\r\n"
+            printf "NOCHANGE"
+            exit 0
+        fi
+        mib set "$RS_KEY" "$FORM_RS"
+        mib set "$RB_KEY" "$FORM_RB"
+        mib commit
+        dbg "save_rates: applied $RS_KEY=$FORM_RS $RB_KEY=$FORM_RB"
+        wl_restart_bands "$BAND"
 
         printf "Status: 200 OK\r\n"
         printf "Content-Type: text/plain\r\n\r\n"

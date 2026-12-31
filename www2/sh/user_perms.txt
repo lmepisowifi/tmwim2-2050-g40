@@ -71,6 +71,7 @@ wlanadvanced|w|wlanadvanced|GET|adv_confirm
 wlanadvanced|w|wlanadvanced|POST|-
 wlanadvanced|w|wlanadvanced|POST|save_bandsteer
 wlanadvanced|w|wlanadvanced|POST|save_regdomain
+wlanadvanced|w|wlanadvanced|POST|save_rates
 @sitesurvey|Site Survey|WLAN|rw
 sitesurvey|r|wlanbasic|GET|status
 sitesurvey|r|wlanbasic|GET|vxd_status
