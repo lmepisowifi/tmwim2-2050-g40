@@ -13,5 +13,6 @@ has "a legacy rate on 5 GHz is refused" "$(call POST 5 'supported=4095&basic=16'
 has "a basic rate that is not supported is refused" "$(call POST 24 'supported=12&basic=1' action=save_rates)" "400 Bad Request"
 has "no basic rate is refused" "$(call POST 24 'supported=4095&basic=0' action=save_rates)" "400 Bad Request"
 has "only 54 Mbps as basic is refused" "$(call POST 24 'supported=4095&basic=2048' action=save_rates)" "400 Bad Request"
+has "2.4 GHz with no 1 to 11 Mbps basic is refused" "$(call POST 24 'supported=4080&basic=336' action=save_rates)" "400 Bad Request"
 ck "nothing refused was stored" "$(cat /tmp/mib/WLAN1_SUPPORTED_RATES) $(cat /tmp/mib/WLAN1_BASIC_RATES)" "4092 12"
 finish

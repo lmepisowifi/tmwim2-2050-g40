@@ -302,7 +302,7 @@
                 <span class="mode-badge ap" id="rates-band-badge"></span>
             </div>
             <div class="card-body pb-2">
-                <div class="setting-desc mb-2"><b>Supported</b> rates are the ones the radio offers. <b>Basic</b> rates are the ones every device must be able to use to join. Turning off the slow rates saves airtime on a busy network, but old or far-away devices may no longer connect. WiFi on this band restarts.</div>
+                <div class="setting-desc mb-2"><b>Supported</b> rates are the ones the radio offers. <b>Basic</b> rates are the ones every device must be able to use to join. Turning off the slow rates saves airtime on a busy network, but old or far-away devices may no longer connect. On 2.4 GHz, keep at least one of 1, 2, 5.5 or 11 Mbps as basic. WiFi on this band restarts.</div>
                 <table class="table table-sm text-center align-middle mb-2" style="font-size:12px;">
                     <thead><tr><th class="text-start">Rate</th><th>Supported</th><th>Basic</th></tr></thead>
                     <tbody id="rates-body"></tbody>
@@ -1157,6 +1157,10 @@
             const sup = rateMask('sup'), bas = rateMask('basic');
             if (!sup || !(bas & 351)) {
                 toastr["warning"]('Tick at least one supported rate, and at least one of 1, 2, 5.5, 11, 6, 12 or 24 Mbps as basic.', "Rates");
+                return;
+            }
+            if (currentBand !== 5 && !(bas & 15)) {
+                toastr["warning"]('On 2.4 GHz keep at least one of 1, 2, 5.5 or 11 Mbps as a basic rate, or the radio turns all four back on.', "Rates");
                 return;
             }
             if (!(await lmeConfirm('Apply these rates?\n\nWiFi on this band restarts, and devices reconnect.', {title:'Basic / Legacy Rates', okText:'Apply'}))) {

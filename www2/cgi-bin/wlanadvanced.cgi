@@ -306,6 +306,7 @@ rate_keys() {
     esac
 }
 RATE_MANDATORY=351      # 1, 2, 5.5, 11, 6, 12, 24: at least one must be basic, or some devices cannot join
+RATE_CCK=15             # 1, 2, 5.5, 11: on 2.4 GHz one must be basic, or the driver adds all four back
 # rate_read KEY -> the mask limited to this band, or -1 when the key cannot be read
 rate_read() {
     _rt=$(mib_get "$1")
@@ -630,6 +631,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
             FORM_RS=$(printf '%s' "$FORM_RS" | busybox sed 's/^0*\(.\)/\1/'); FORM_RB=$(printf '%s' "$FORM_RB" | busybox sed 's/^0*\(.\)/\1/')
             if [ "$FORM_RS" -eq 0 ] || [ $((FORM_RS & RATE_MASK)) -ne "$FORM_RS" ]; then _bad="Tick at least one supported rate of this band."
             elif [ $((FORM_RB & FORM_RS)) -ne "$FORM_RB" ]; then _bad="A basic rate must also be a supported rate."
+            elif [ "$BAND" != "5" ] && [ $((FORM_RB & RATE_CCK)) -eq 0 ]; then _bad="On 2.4 GHz keep at least one of 1, 2, 5.5 or 11 Mbps as a basic rate, or the radio turns all four back on."
             elif [ $((FORM_RB & RATE_MANDATORY)) -eq 0 ]; then _bad="Keep at least one of 1, 2, 5.5, 11, 6, 12 or 24 Mbps as a basic rate."
             fi
         fi
