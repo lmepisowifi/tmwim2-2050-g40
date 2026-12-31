@@ -708,6 +708,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     # TX Beamforming MIMO (txbf_mu) requires the base TX Beamforming (txbf)
     # to be enabled first — force MIMO off if TX Beamforming is being disabled
     [ "$FORM_TXBF" = "0" ] && FORM_MIMO=0
+    # MU-MIMO is part of 802.11ac: 5 GHz only.
+    [ "$BAND" = "5" ] || FORM_MIMO=0
 
     # Fixed TX rate: only 5GHz has a validated 11ac MCS mapping right now.
     # Reject fixed mode (and any unrecognized fixedTxRate value) on any other
@@ -756,7 +758,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
     # Apply TX Beamforming / TX Beamforming MIMO in dependency order:
     #   Disable: set txbf_mu=0 (dependent first), then txbf=0 (base last)
     #   Enable:  set txbf=1 (base first), then txbf_mu=N (MIMO needs txbf on)
-    if [ "$FORM_TXBF" = "0" ]; then
+    # Only the main AP has these: when a VAP or the repeater starts, the driver
+    # copies them from the main AP over its own, so theirs are left alone.
+    if [ "$IDX" != "0" ]; then
+        FORM_TXBF="${OLD_TXBF:-0}"; FORM_MIMO="${OLD_MIMO:-0}"
+    elif [ "$FORM_TXBF" = "0" ]; then
         mib set "${TBL_PFX}.${IDX}.txbf_mu" 0
         mib set "${TBL_PFX}.${IDX}.txbf"    0
     else

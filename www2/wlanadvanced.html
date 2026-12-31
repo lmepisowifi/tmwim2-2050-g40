@@ -594,7 +594,9 @@
                     </div>
                     <div class="card-body pb-2">
 
-                        <!-- TX Beamforming -->
+                        <!-- TX Beamforming: the main AP only, the others follow it -->
+                        ${isMainAp ? '' : '<div class="setting-desc mb-2">TX beamforming follows the main AP of this band.</div>'}
+                        <div style="${isMainAp ? '' : 'display:none;'}">
                         <div class="setting-row">
                             <div>
                                 <div class="setting-label">TX Beamforming</div>
@@ -609,7 +611,7 @@
 
                         <!-- TX Beamforming MIMO — revealed only when TX Beamforming is on -->
                         <div id="${id}-mimo-reveal" class="mimo-reveal">
-                            <div class="setting-row">
+                            <div class="setting-row" style="${currentBand === 5 ? '' : 'display:none;'}">
                                 <div>
                                     <div class="setting-label">TX Beamforming MIMO</div>
                                     <div class="setting-desc">Multi-user beamforming, MU-MIMO (requires TX Beamforming)</div>
@@ -620,6 +622,8 @@
                                     <div class="wlan-toggle-knob"></div>
                                 </div>
                             </div>
+                        </div>
+
                         </div>
 
                         <div class="section-divider mt-1 mb-0"></div>
@@ -879,7 +883,7 @@
             const txbfOn   = isOn(id + '-txbf-toggle');
             // TX Beamforming MIMO is only meaningful (and visible) when TX
             // Beamforming is on — it requires TX Beamforming to be enabled first
-            const mimoOn   = txbfOn && isOn(id + '-mimo-toggle');
+            const mimoOn   = currentBand === 5 && txbfOn && isOn(id + '-mimo-toggle');
             // mc2u_disable is inverted: toggle ON → mc2u_disable=0 (feature enabled)
             const mc2uDis  = isOn(id + '-mc2u-toggle') ? 0 : 1;
             const sha256On = isOn(id + '-sha256-toggle');
@@ -952,7 +956,7 @@
                     // Apply live: iwpriv where the driver allows it, otherwise restart only
                     // this radio/SSID. Short overlay; surface errors; poll soon (it confirms).
                     // A change of TX Beamforming restarts the whole radio: count down.
-                    if (txbfOn !== !!iface.txbf || mimoOn !== !!iface.mimo) startCountdown();
+                    if (idx === 0 && (txbfOn !== !!iface.txbf || mimoOn !== !!iface.mimo)) startCountdown();
                     else showOverlay('Applying.');
                     let aborted = false;
                     fetch(postUrl, {
