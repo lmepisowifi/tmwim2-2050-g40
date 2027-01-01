@@ -1,10 +1,10 @@
-version=1.6.11
-url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.11/lmepisowifi-1.6.11.tar.gz
-url_mirror=https://cdn.jsdelivr.net/gh/lmepisowifi/tmwim2-2050-g40@main/dist/lmepisowifi-1.6.11.tar.gz
-sha256=e0c2fcb0694365239edfa884a7888797960df3819da8dce4d690d23935a44a89
-notes=Release 1.6.11
+version=1.6.15
+url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.15/lmepisowifi-1.6.15.tar.gz
+url_mirror=https://cdn.jsdelivr.net/gh/lmepisowifi/tmwim2-2050-g40@main/dist/lmepisowifi-1.6.15.tar.gz
+sha256=dacb24f273f7ba2277a1712db8c75768eaa23b2cf6a55161df8277b75bce5c17
+notes=Release 1.6.15
 nodemcu_version=1.4.2
 nodemcu_md5=bade8b84a39954eafa34cd2f3cfed64e
-default_url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.11/lmepisowifi-default.tar.gz
-default_sha256=1f2c6fbc53cbbdfb8fb3d53e5f7d76ee466c09eae73c1b7c548e449a5a7a06ea
+default_url=https://github.com/lmepisowifi/tmwim2-2050-g40/releases/download/v1.6.15/lmepisowifi-default.tar.gz
+default_sha256=2e884cfff4093ef48a87a5662a23d330e6da1c8357bd63f4b7c520272c52b6c1
 default_url_mirror=https://cdn.jsdelivr.net/gh/lmepisowifi/tmwim2-2050-g40@main/dist/lmepisowifi-default.tar.gz
