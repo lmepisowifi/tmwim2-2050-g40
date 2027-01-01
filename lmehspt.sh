@@ -106,6 +106,8 @@ AUTO_RESUME_ENABLED="0"
 # devices' captive-portal UI otherwise never notices it already has
 # internet access until the page itself reloads and the OS re-probes.
 RELOAD_AFTER_TIME_ADDED_ENABLED="0"
+# "1": coins are saved and the customer taps Convert, also with only one type (see defaults.env)
+ASK_CONVERT="0"
 BOOT_MARKER="/tmp/hotspot_boot.mark"
 ACTIVITY_FILE="/tmp/hotspot_activity.txt"
 PER_USER_RATE="5mbit"
@@ -3636,6 +3638,7 @@ write_coin_config() {
         # Same "without this line" reasoning as AUTO_RESUME_ENABLED above —
         # status.sh only ever sees this var via coin_config.env.
         printf 'RELOAD_AFTER_TIME_ADDED_ENABLED="%s"\n' "${RELOAD_AFTER_TIME_ADDED_ENABLED:-0}"
+        printf 'ASK_CONVERT="%s"\n' "${ASK_CONVERT:-0}"
         printf 'PORTAL_IP="%s"\n'           "$PORTAL_IP"
         printf 'PORTAL_PORT="%s"\n'         "$PORTAL_PORT"
         printf 'PORTAL_BITS="%s"\n'         "${PORTAL_BITS:-24}"

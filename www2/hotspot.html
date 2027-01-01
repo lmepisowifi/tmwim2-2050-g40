@@ -206,6 +206,10 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="hs-c"><div id="as-toggle" class="wlan-toggle" onclick="toggleAutoSwitchUI()" title="Switch a customer to their other balance automatically when this one runs out"><div class="wlan-toggle-knob"></div></div></div>
             </div>
             <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Ask Before Converting Coins</div><div class="field-hint">Also with only time or only data: the customer taps Convert</div></div>
+                <div class="hs-c"><div id="ac-toggle" class="wlan-toggle" onclick="this.classList.toggle('on')" title="Show the conversion window even when only one type is sold"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div class="hs-row">
                 <div class="hs-l"><div class="hs-t">Reload Page After Success</div><div class="field-hint">For phones that keep asking to sign in after paying</div></div>
                 <div class="hs-c"><div id="rl-toggle" class="wlan-toggle" onclick="toggleReloadAfterSuccessUI()" title="Force a page reload right after coins/vouchers add time or a session is resumed"><div class="wlan-toggle-knob"></div></div></div>
             </div>
@@ -410,6 +414,7 @@ function loadConfig(){
             setEqualShareUI(d.equal_sharing_enabled===true||d.equal_sharing_enabled==='1'||d.equal_sharing_enabled===1);
             setQdiscUI(d.qos_qdisc, d.qos_qdisc_active, d.qos_qdisc_note, true);
             loadAutorate(d);
+            document.getElementById('ac-toggle').classList.toggle('on', d.ask_convert===true);
             document.getElementById('c-coin-timeout').value  = d.coin_timeout||'';
             document.getElementById('c-strike-threshold').value = d.coin_strike_threshold||'';
             document.getElementById('c-cooldown').value       = d.coin_cooldown||'';
@@ -555,7 +560,8 @@ function saveSessionSettings(){
     var body='inactivity_timeout='+encodeURIComponent(ina)
             +'&auto_pause_enabled='+(apOn?'1':'0')
             +'&auto_resume_enabled='+(arOn?'1':'0')
-            +'&reload_after_time_added='+(rlOn?'1':'0');
+            +'&reload_after_time_added='+(rlOn?'1':'0')
+            +'&ask_convert='+(document.getElementById('ac-toggle').classList.contains('on')?'1':'0');
     postForm('config_set', body, function(d){
         hideOverlay();
         if(d.ok) toastr.success('Session settings saved');

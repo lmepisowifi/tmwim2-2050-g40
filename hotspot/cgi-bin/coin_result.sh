@@ -88,7 +88,11 @@ DATA_ON=0; TIME_ON=0
 _rates_on "$DATA_RATES" && DATA_ON=1
 [ "$DATA_ON" = 1 ] && _rates_on "$COIN_RATES" && TIME_ON=1
 # Reply suffix of the early replies below; empty unless a data rate exists (A-17: a time-only install answers byte for byte as before).
-_DSUF=""; [ "$DATA_ON" = 1 ] && _DSUF=',"data_bytes":0'
+# ASK: "Ask before converting coins" with at least one rate. The coins are then saved and the customer converts them, as with both types.
+ASK=0; [ "${ASK_CONVERT:-0}" = 1 ] && { [ "$DATA_ON" = 1 ] || _rates_on "$COIN_RATES"; } && ASK=1
+# XT: the replies and the result marker carry the data and "choose" fields
+XT=0; { [ "$DATA_ON" = 1 ] || [ "$ASK" = 1 ]; } && XT=1
+_DSUF=""; [ "$XT" = 1 ] && _DSUF=',"data_bytes":0'
 
 # --- 3. Define response and processing helpers ---
 _err() { printf '{"error":"%s"}\n' "$1"; exit 0; }
@@ -386,7 +390,7 @@ if [ "$RECOVER" = "1" ]; then
     if [ -f "$RESULT_PATH" ] && ! _more_coins; then
         PREV_MIN=$(awk '{print $2}' "$RESULT_PATH")
         _clear_pending "$SID"   # already credited → mirror no longer needed
-        _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+        _PB=""; [ "$XT" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
         _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true,\"recovered\":true${_PB}}"
     fi
 
@@ -409,7 +413,7 @@ else
     if [ -f "$RESULT_PATH" ]; then
         PREV_MIN=$(awk '{print $2}' "$RESULT_PATH")
         _clear_pending "$SID"
-        _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+        _PB=""; [ "$XT" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
         _ok "{\"ok\":true,\"minutes\":${PREV_MIN},\"duplicate\":true${_PB}}"
     fi
 
@@ -470,7 +474,7 @@ if [ "${AMOUNT:-0}" -eq 0 ]; then
     if [ "$_PEEK_BANKED" -eq 0 ]; then
         _strike_add
 
-        if [ "$DATA_ON" = 1 ]; then printf '0 0 0 grant\n' > "$RESULT_PATH"; else printf '0 0\n' > "$RESULT_PATH"; fi
+        if [ "$XT" = 1 ]; then printf '0 0 0 grant\n' > "$RESULT_PATH"; else printf '0 0\n' > "$RESULT_PATH"; fi
         rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PATH}.rem" "/tmp/coin_lock_${CALL_NODE}"
         _clear_pending "$SID"
         _ok "{\"ok\":true,\"amount\":0,\"minutes\":0${_DSUF}}"
@@ -494,7 +498,7 @@ if [ -f "$RESULT_PATH" ] && _more_coins; then
 elif [ -f "$RESULT_PATH" ]; then
     _unlock
     PREV_MIN=$(awk '{print $2+0}' "$RESULT_PATH")
-    _PB=""; [ "$DATA_ON" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
+    _PB=""; [ "$XT" = 1 ] && _PB=",\"data_bytes\":$(awk '{print $3+0}' "$RESULT_PATH")"
     _ok "{\"ok\":true,\"minutes\":${PREV_MIN:-0},\"duplicate\":true${_PB}}"
 fi
 BANKED=$(_bank_get "$CLIENT_MAC")
@@ -535,7 +539,9 @@ VALID_MINUTES=$(printf '%s' "$_MB" | awk '{print $4}')
 #   both:       grant NOTHING. The whole total stays banked, the .result marker says "choose", and the customer picks time or data
 #               through coin.sh's convert, which runs the greedy once on the full amount (A-20).
 MODE=grant; DBYTES=0; DEXP=0; DVALID=0; DATA_GRANTED=0; DATA_NOTE=""
-if [ "$DATA_ON" = 1 ]; then
+if [ "$ASK" = 1 ]; then
+    MODE=choose; MINUTES=0; EXP_MINUTES=0; VALID_MINUTES=0; BANK_AFTER=$TOTAL_FOR_TIME
+elif [ "$DATA_ON" = 1 ]; then
     if [ "$TIME_ON" = 1 ]; then
         MODE=choose; MINUTES=0; EXP_MINUTES=0; VALID_MINUTES=0; BANK_AFTER=$TOTAL_FOR_TIME
     else
@@ -728,7 +734,7 @@ esac
 # Credited. The marker and the end of the flash mirror belong into the same lock: until they are written, a second report or a power cut (boot replay)
 # would credit these coins again.
 # AMOUNT MINUTES BYTES MODE (A-18). A time-only install keeps the two-field marker exactly as before; coin.sh reads a missing field as 0 / grant.
-if [ "$DATA_ON" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
+if [ "$XT" = 1 ]; then printf '%s %s %s %s\n' "$CONSUMED" "$MINUTES" "$DBYTES" "$MODE" > "$RESULT_PATH"; else printf '%s %s\n' "$CONSUMED" "$MINUTES" > "$RESULT_PATH"; fi
 printf '%s\n' "$_REPORTED" > "$GOT_PATH"
 _clear_pending "$SID"
 _unlock
@@ -820,7 +826,7 @@ rm -f "$SESSION_PATH" "${SESSION_PATH}.miss" "${SESSION_PATH}.amt" "${SESSION_PA
 
 # Only with a data rate: the bytes granted, and "choose" when both types exist and nothing was granted (spec 2.3). "ok":true stays (A-22).
 _DREPLY=""
-if [ "$DATA_ON" = 1 ]; then
+if [ "$XT" = 1 ]; then
     _DREPLY=",\"data_bytes\":${DBYTES:-0}"
     [ "$MODE" = choose ] && _DREPLY="${_DREPLY},\"choose\":true"
 fi

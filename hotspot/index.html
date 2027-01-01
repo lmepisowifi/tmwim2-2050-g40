@@ -1878,7 +1878,7 @@ function noteRunChange(d, f) {
   }
   toastr.warning('Your ' + P.toLowerCase() + ' ran out.');
   // both empty: the choose view opens by itself when there are coins to spend (4.8.3, O4-4)
-  if (coinMode() === 'both' && (parseInt(d.available_coins, 10) || 0) > 0) openChooseFromBank(true);
+  if ((coinMode() === 'both' || (_cfg && _cfg.ask_convert)) && (parseInt(d.available_coins, 10) || 0) > 0) openChooseFromBank(true);
 }
 
 /* 4.6 rule 4: today's retry, but one at a time, so a poll interval on top of
@@ -2215,7 +2215,7 @@ function updateAvailCoinsRow(d) {
     if (!row || !val) return;
     if (amt > 0) {
       // Both types enabled: the row opens the choose view (4.4.4). Else read-only, as today.
-      var tap = (coinMode() === 'both');
+      var tap = coinMode() === 'both' || !!(_cfg && _cfg.ask_convert);
       val.textContent = LME_CUR + amt + (tap ? ' \u203a' : '');
       row.style.display = 'flex';
       setCoinRowTap(row, tap);
@@ -3087,6 +3087,8 @@ function renderUse() {
     var btn = document.getElementById('btn-convert-' + k[0]);
     btn.querySelector('.convert-lbl').textContent = 'Convert to ' + (k[0] === 'time' ? 'Time' : 'Data');
     var sub = document.getElementById('convert-' + k[0] + '-sub');
+    // "Ask before converting": only the button of what is sold
+    btn.hidden = !!c.ask_convert && (k[0] === 'time' ? c.time_enabled === false : c.data_enabled !== true);
     if (k[1] > 0) {
       sub.textContent = k[2];
       btn.disabled = false;
@@ -3158,7 +3160,7 @@ function openChooseFromBank(silent) {
   var amt = _lastS ? (parseInt(_lastS.available_coins, 10) || 0) : 0;
   if (!(amt > 0)) return;
   withConfig(function(c) {
-    if (!(c.time_enabled === true && c.data_enabled === true)) return;
+    if (!(c.ask_convert || (c.time_enabled === true && c.data_enabled === true))) return;
     var pm = greedyTotal(c.rates, amt, false);
     var pb = greedyTotal(c.data_rates, amt, true);
     if (!(pm > 0) && !(pb > 0)) {

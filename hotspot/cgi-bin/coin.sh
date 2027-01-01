@@ -147,12 +147,15 @@ NL="
 TIME_ON=0; DATA_ON=0
 _rates_on "$COIN_RATES" && TIME_ON=1
 _rates_on "$DATA_RATES" && DATA_ON=1
+# "Ask before converting coins" (see coin_result.sh): also with only one type
+ASK=0; [ "${ASK_CONVERT:-0}" = 1 ] && [ "$TIME_ON$DATA_ON" != 00 ] && ASK=1
+XT=0; { [ "$DATA_ON" = 1 ] || [ "$ASK" = 1 ]; } && XT=1
 DZ=""; DCFG=""; PSFX=""; RSFX=""
-[ "$DATA_ON" = 1 ] && DZ=',"data_bytes":0'
+[ "$XT" = 1 ] && DZ=',"data_bytes":0'
 # RSFX: the data part of a finished session's reply, from the .result marker "AMOUNT MINUTES BYTES MODE" ($1 = its path; an old two-field marker
 # means 0 bytes, granted). No subshell, no fork.
 _res_sfx() {
-    RSFX=""; [ "$DATA_ON" = 1 ] || return 0
+    RSFX=""; [ "$XT" = 1 ] || return 0
     local _ra _rm _rb _rmode _pm _pb
     { read -r _ra _rm _rb _rmode < "$1"; } 2>/dev/null
     case "$_rb" in ''|*[!0-9]*) _rb=0 ;; esac
@@ -603,6 +606,8 @@ if [ "$ACTION" = "config" ]; then
         DCFG=",\"data_rates\":\"${DATA_RATES}\",\"time_enabled\":${_TE},\"data_enabled\":true"
     fi
 
+    [ "$ASK" = 1 ] && DCFG="$DCFG,\"ask_convert\":true"
+
     if [ -f /tmp/coin_enabled ] && [ "$NO_INET_BLOCK" != "true" ]; then
         SUSPENDED_FLAG="false"
         COOLDOWN_REMAINING=0
@@ -736,7 +741,7 @@ _cv_grant_time() {
 }
 
 # Only exists when a data rate does (A-17): a time-only install answers action=convert exactly as before ("Unknown action").
-if [ "$ACTION" = "convert" ] && [ "$DATA_ON" = 1 ]; then
+if [ "$ACTION" = "convert" ] && [ "$XT" = 1 ]; then
     [ -n "$CLIENT_MAC" ] || _err "no_mac"
     get_qs "to"; _CV_TO=$_QS
     case "$_CV_TO" in
