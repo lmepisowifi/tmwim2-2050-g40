@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- **Auto Rate for the hotspot** (off by default, Bandwidth & QoS): the total download and upload speed drops when pings get late under load and rises again when the line has room.
 - **A paused or ended session no longer keeps internet after a WAN change.** The firewall rebuild and the hotspot’s rule check could each add the same customer’s rule, and only one copy was removed.
 - **A paying customer no longer stays without internet when a firewall rule goes missing.** The hotspot now checks every running time and data session every few seconds and puts back a missing rule.
 - **Changing TX Beamforming no longer goes into the running WiFi driver,** which could crash the router. It now restarts that band (2.4 or 5 GHz), with a countdown and the usual way back after 90 seconds. Other settings, the guard interval included, are applied as before.

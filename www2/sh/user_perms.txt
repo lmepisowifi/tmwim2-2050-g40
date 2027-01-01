@@ -129,7 +129,7 @@ hotspot|r|hotspot|GET|config_get
 hotspot|w|hotspot|POST|hotspot_start
 hotspot|w|hotspot|POST|hotspot_stop
 # config_set can also set the coin slot's key, the portal address and the rates: each page only its own fields
-hotspot|w|hotspot|POST|config_set|global_rate,per_user_rate,per_user_burst,unauth_rate,equal_sharing_enabled,qos_qdisc,inactivity_timeout,auto_pause_enabled,auto_resume_enabled,reload_after_time_added,coin_timeout,coin_strike_threshold,coin_cooldown,voucher_strike_threshold,voucher_cooldown
+hotspot|w|hotspot|POST|config_set|global_rate,per_user_rate,per_user_burst,unauth_rate,equal_sharing_enabled,qos_qdisc,autorate_enabled,autorate_dl_min,autorate_dl_rate,autorate_dl_max,autorate_ul_min,autorate_ul_rate,autorate_ul_max,inactivity_timeout,auto_pause_enabled,auto_resume_enabled,reload_after_time_added,coin_timeout,coin_strike_threshold,coin_cooldown,voucher_strike_threshold,voucher_cooldown
 hotspot|w|hotspot|POST|qos_apply
 hotspot|w|hotspot|POST|auto_switch_set
 hotspot|w|hotspot|POST|anti_tether_set

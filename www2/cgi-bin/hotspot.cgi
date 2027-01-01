@@ -697,7 +697,7 @@ cfg_val_ok() {
     env_val_safe "$2" || return 1      # first, so a multi-line value can't slip
                                        # past the single-line greps below
     case "$1" in
-        GLOBAL_RATE|PER_USER_RATE|PER_USER_BURST|UNAUTH_RATE)
+        GLOBAL_RATE|PER_USER_RATE|PER_USER_BURST|UNAUTH_RATE|AUTORATE_DL_MIN|AUTORATE_DL_RATE|AUTORATE_DL_MAX|AUTORATE_UL_MIN|AUTORATE_UL_RATE|AUTORATE_UL_MAX)
             # tc rate / size, interpolated unquoted into tc commands: 50mbit, 10k, 1.5mbit
             printf '%s' "$2" | $BB grep -qE '^[0-9]+(\.[0-9]+)?[A-Za-z]{0,8}$' ;;
         INACTIVITY_TIMEOUT|COIN_TIMEOUT|COIN_STRIKE_THRESHOLD|COIN_COOLDOWN|VOUCHER_STRIKE_THRESHOLD|VOUCHER_COOLDOWN)
@@ -706,7 +706,7 @@ cfg_val_ok() {
             printf '%s' "$2" | $BB grep -qE '^[1-9][0-9]{0,4}$' && [ "$2" -le 65535 ] || return 1
             # 8080 is this page's own port
             [ "$1" != PORTAL_PORT ] || [ "$2" != 8080 ] ;;
-        AUTO_PAUSE_ENABLED|AUTO_RESUME_ENABLED|RELOAD_AFTER_TIME_ADDED_ENABLED|EQUAL_SHARING_ENABLED|NODEMCU_1_ENABLED|AUTO_SWITCH)
+        AUTO_PAUSE_ENABLED|AUTO_RESUME_ENABLED|RELOAD_AFTER_TIME_ADDED_ENABLED|EQUAL_SHARING_ENABLED|NODEMCU_1_ENABLED|AUTO_SWITCH|AUTORATE_ENABLED)
             [ "$2" = "0" ] || [ "$2" = "1" ] ;;
         QOS_QDISC)
             # Strict enum: this lands in lmehspt.sh / globals.env / coin_config.env.
@@ -1009,6 +1009,16 @@ if qs_has "action=config_get"; then
     RL_BOOL="false"; [ "${RL:-0}" = "1" ] && RL_BOOL="true"
     ES="${EQUAL_SHARING_ENABLED:-$(read_lmehspt_var EQUAL_SHARING_ENABLED)}"
     ES_BOOL="false"; [ "${ES:-0}" = "1" ] && ES_BOOL="true"
+    AR_JSON=""
+    for _k in AUTORATE_DL_MIN AUTORATE_DL_RATE AUTORATE_DL_MAX AUTORATE_UL_MIN AUTORATE_UL_RATE AUTORATE_UL_MAX; do
+        eval "_v=\${$_k:-}"; [ -n "$_v" ] || _v=$(read_lmehspt_var $_k)
+        AR_JSON="$AR_JSON\"$(echo $_k | $BB tr 'A-Z' 'a-z')\":\"$(esc_json "$_v")\","
+    done
+    _v="${AUTORATE_ENABLED:-$(read_lmehspt_var AUTORATE_ENABLED)}"
+    [ "$_v" = "1" ] && _v=true || _v=false
+    AR_JSON="$AR_JSON\"autorate_enabled\":$_v"
+    _ard=""; _aru=""; _arp=""; { read -r _ard _aru _arp _x < /tmp/hotspot_autorate; } 2>/dev/null
+    case "$_ard$_aru$_arp" in ''|*[!0-9]*) ;; *) AR_JSON="$AR_JSON,\"autorate_now\":{\"dl\":$_ard,\"ul\":$_aru,\"ping\":$_arp}" ;; esac
     QD="${QOS_QDISC:-$(read_lmehspt_var QOS_QDISC)}"
     case "$QD" in auto|cake|fq_codel|sfq) ;; *) QD="auto" ;; esac
     # What lmehspt.sh's setup_qos() actually settled on (and why), published to
@@ -1117,6 +1127,7 @@ if qs_has "action=config_get"; then
 \"auto_resume_enabled\":$AR_BOOL,
 \"reload_after_time_added\":$RL_BOOL,
 \"equal_sharing_enabled\":$ES_BOOL,
+$AR_JSON,
 \"qos_qdisc\":\"$(esc_json "$QD")\",
 \"qos_qdisc_active\":\"$(esc_json "$QDA")\",
 \"qos_qdisc_note\":\"$(esc_json "$QDN")\",
@@ -1199,7 +1210,7 @@ if qs_has "action=config_set"; then
     # Validate EVERY submitted field before writing ANY of them: a bad value
     # must not leave the three config files half-updated, and none of these
     # values may reach a root-sourced file unchecked (see env_val_safe above).
-    for _m in GLOBAL_RATE:global_rate PER_USER_RATE:per_user_rate PER_USER_BURST:per_user_burst UNAUTH_RATE:unauth_rate INACTIVITY_TIMEOUT:inactivity_timeout AUTO_PAUSE_ENABLED:auto_pause_enabled AUTO_RESUME_ENABLED:auto_resume_enabled RELOAD_AFTER_TIME_ADDED_ENABLED:reload_after_time_added EQUAL_SHARING_ENABLED:equal_sharing_enabled QOS_QDISC:qos_qdisc NODEMCU_IP:nodemcu_ip NODEMCU_MAC:nodemcu_mac NODEMCU_PORT:nodemcu_port NODEMCU_1_TITLE:nodemcu_1_title NODEMCU_1_ENABLED:nodemcu_1_enabled COIN_TIMEOUT:coin_timeout COIN_RATES:coin_rates COIN_PSK:coin_psk COIN_STRIKE_THRESHOLD:coin_strike_threshold COIN_COOLDOWN:coin_cooldown VOUCHER_STRIKE_THRESHOLD:voucher_strike_threshold VOUCHER_COOLDOWN:voucher_cooldown PORTAL_IP:portal_ip PORTAL_PORT:portal_port DATA_RATES:data_rates; do
+    for _m in GLOBAL_RATE:global_rate PER_USER_RATE:per_user_rate PER_USER_BURST:per_user_burst UNAUTH_RATE:unauth_rate INACTIVITY_TIMEOUT:inactivity_timeout AUTO_PAUSE_ENABLED:auto_pause_enabled AUTO_RESUME_ENABLED:auto_resume_enabled RELOAD_AFTER_TIME_ADDED_ENABLED:reload_after_time_added EQUAL_SHARING_ENABLED:equal_sharing_enabled AUTORATE_ENABLED:autorate_enabled AUTORATE_DL_MIN:autorate_dl_min AUTORATE_DL_RATE:autorate_dl_rate AUTORATE_DL_MAX:autorate_dl_max AUTORATE_UL_MIN:autorate_ul_min AUTORATE_UL_RATE:autorate_ul_rate AUTORATE_UL_MAX:autorate_ul_max QOS_QDISC:qos_qdisc NODEMCU_IP:nodemcu_ip NODEMCU_MAC:nodemcu_mac NODEMCU_PORT:nodemcu_port NODEMCU_1_TITLE:nodemcu_1_title NODEMCU_1_ENABLED:nodemcu_1_enabled COIN_TIMEOUT:coin_timeout COIN_RATES:coin_rates COIN_PSK:coin_psk COIN_STRIKE_THRESHOLD:coin_strike_threshold COIN_COOLDOWN:coin_cooldown VOUCHER_STRIKE_THRESHOLD:voucher_strike_threshold VOUCHER_COOLDOWN:voucher_cooldown PORTAL_IP:portal_ip PORTAL_PORT:portal_port DATA_RATES:data_rates; do
         _k=${_m%%:*}; _f=${_m#*:}
         _v=$(fget "$_f")
         [ -z "$_v" ] && continue
@@ -1230,6 +1241,13 @@ if qs_has "action=config_set"; then
     apply_if "RELOAD_AFTER_TIME_ADDED_ENABLED" "$(fget reload_after_time_added)"
     apply_if "EQUAL_SHARING_ENABLED" "$(fget equal_sharing_enabled)"
     apply_if "QOS_QDISC"           "$(fget qos_qdisc)"
+    apply_if "AUTORATE_ENABLED" "$(fget autorate_enabled)"
+    apply_if "AUTORATE_DL_MIN" "$(fget autorate_dl_min)"
+    apply_if "AUTORATE_DL_RATE" "$(fget autorate_dl_rate)"
+    apply_if "AUTORATE_DL_MAX" "$(fget autorate_dl_max)"
+    apply_if "AUTORATE_UL_MIN" "$(fget autorate_ul_min)"
+    apply_if "AUTORATE_UL_RATE" "$(fget autorate_ul_rate)"
+    apply_if "AUTORATE_UL_MAX" "$(fget autorate_ul_max)"
     apply_if "NODEMCU_IP"          "$(fget nodemcu_ip)"
     apply_if "NODEMCU_MAC"         "$(fget nodemcu_mac)"
     apply_if "NODEMCU_PORT"        "$(fget nodemcu_port)"

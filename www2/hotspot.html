@@ -162,6 +162,20 @@ if(!window.lmeConfirm){window.lmeConfirm=function(m){return Promise.resolve(wind
                 <div class="hs-c"><div id="es-toggle" class="wlan-toggle" onclick="toggleEqualShareUI()" title="Split the Global Cap evenly across everyone currently online"><div class="wlan-toggle-knob"></div></div></div>
             </div>
             <div class="hs-row">
+                <div class="hs-l"><div class="hs-t">Auto Rate</div><div class="field-hint" id="ar-status">The total follows the line: lower when pings get late, in place of the Global Cap</div></div>
+                <div class="hs-c"><div id="arate-toggle" class="wlan-toggle" onclick="setAutorateUI(!this.classList.contains('on'))" title="Adjust the total speed to what the line can do"><div class="wlan-toggle-knob"></div></div></div>
+            </div>
+            <div id="arate-speeds" style="display:none;">
+            <div class="hs-row">
+                <div class="hs-l"><label>Download</label><div class="field-hint">Minimum · normal · maximum, Mbit/s</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="ar-dl-min" min="0.1" max="10000" step="any" aria-label="Download minimum"><input type="number" class="form-control hs-n" id="ar-dl-rate" min="0.1" max="10000" step="any" aria-label="Download normal"><input type="number" class="form-control hs-n" id="ar-dl-max" min="0.1" max="10000" step="any" aria-label="Download maximum"></div>
+            </div>
+            <div class="hs-row">
+                <div class="hs-l"><label>Upload</label><div class="field-hint">Minimum · normal · maximum, Mbit/s</div></div>
+                <div class="hs-c"><input type="number" class="form-control hs-n" id="ar-ul-min" min="0.1" max="10000" step="any" aria-label="Upload minimum"><input type="number" class="form-control hs-n" id="ar-ul-rate" min="0.1" max="10000" step="any" aria-label="Upload normal"><input type="number" class="form-control hs-n" id="ar-ul-max" min="0.1" max="10000" step="any" aria-label="Upload maximum"></div>
+            </div>
+            </div>
+            <div class="hs-row">
                 <div class="hs-l"><label for="r-qdisc">Queue Discipline</label><div class="field-hint" id="qdisc-status"></div></div>
                 <div class="hs-c"><select class="form-select hs-s" id="r-qdisc"><option value="auto">Auto</option><option value="cake">cake</option><option value="fq_codel">fq_codel</option><option value="sfq">sfq</option></select></div>
             </div>
@@ -395,6 +409,7 @@ function loadConfig(){
             setReloadAfterSuccessUI(d.reload_after_time_added===true||d.reload_after_time_added==='1'||d.reload_after_time_added===1);
             setEqualShareUI(d.equal_sharing_enabled===true||d.equal_sharing_enabled==='1'||d.equal_sharing_enabled===1);
             setQdiscUI(d.qos_qdisc, d.qos_qdisc_active, d.qos_qdisc_note, true);
+            loadAutorate(d);
             document.getElementById('c-coin-timeout').value  = d.coin_timeout||'';
             document.getElementById('c-strike-threshold').value = d.coin_strike_threshold||'';
             document.getElementById('c-cooldown').value       = d.coin_cooldown||'';
@@ -428,13 +443,14 @@ function saveRates(){
     var uar = getRateStr('r-unauth-val','r-unauth-unit');
     var esOn = document.getElementById('es-toggle').classList.contains('on');
     if(!gr){toastr.warning('Global Cap is required');return;}
+    var ar = autorateBody(); if(ar===null) return;
     showOverlay('Saving…');
     var body='global_rate='+encodeURIComponent(gr)
             +'&per_user_rate='+encodeURIComponent(pur)
             +'&per_user_burst='+encodeURIComponent(pub)
             +'&unauth_rate='+encodeURIComponent(uar)
             +'&equal_sharing_enabled='+(esOn?'1':'0')
-            +'&qos_qdisc='+encodeURIComponent(document.getElementById('r-qdisc').value);
+            +'&qos_qdisc='+encodeURIComponent(document.getElementById('r-qdisc').value)+ar;
     postForm('config_set', body, function(d){
         hideOverlay();
         if(!d.ok){toastr.error('Save failed');return;}
@@ -444,6 +460,47 @@ function saveRates(){
             setTimeout(refreshQdiscStatus, 2500);
         });
     });
+}
+
+/* ── Auto Rate ── */
+function setAutorateUI(on){
+    document.getElementById('arate-toggle').classList.toggle('on',on);
+    document.getElementById('arate-speeds').style.display=on?'':'none';
+    if(!on) return;
+    // empty speeds: start from the Global Cap
+    var cap=toMbit(getRateStr('r-global-val','r-global-unit'))||50;
+    ['dl','ul'].forEach(function(d){
+        var n=document.getElementById('ar-'+d+'-rate');
+        if(!n.value) n.value=cap;
+        var lo=document.getElementById('ar-'+d+'-min'), hi=document.getElementById('ar-'+d+'-max');
+        if(!lo.value) lo.value=+(n.value/4).toFixed(2);
+        if(!hi.value) hi.value=n.value;
+    });
+}
+function toMbit(s){
+    var m=/^([0-9.]+)\s*(g|m|k)?/i.exec(s||''); if(!m) return '';
+    var u=(m[2]||'').toLowerCase(), v=parseFloat(m[1]);
+    return +(u==='g'?v*1000:u==='k'?v/1000:u==='m'?v:v/1000000).toFixed(3);
+}
+function loadAutorate(d){
+    ['dl','ul'].forEach(function(w){['min','rate','max'].forEach(function(x){
+        document.getElementById('ar-'+w+'-'+x).value=toMbit(d['autorate_'+w+'_'+x]);
+    });});
+    setAutorateUI(d.autorate_enabled===true);
+    var now=d.autorate_now;
+    if(d.autorate_enabled===true&&now) document.getElementById('ar-status').textContent='Now: '+toMbit(now.dl+'k')+' down, '+toMbit(now.ul+'k')+' up, ping '+now.ping+' ms';
+}
+// the part of the save for Auto Rate; null: something is wrong and was said
+function autorateBody(){
+    var on=document.getElementById('arate-toggle').classList.contains('on'), out='&autorate_enabled='+(on?'1':'0'), ok=true;
+    if(!on) return out;
+    ['dl','ul'].forEach(function(w){
+        var v=['min','rate','max'].map(function(x){return parseFloat(document.getElementById('ar-'+w+'-'+x).value);});
+        if(!(v[0]>0&&v[0]<=v[1]&&v[1]<=v[2])) ok=false;
+        ['min','rate','max'].forEach(function(x,i){out+='&autorate_'+w+'_'+x+'='+encodeURIComponent(Math.round(v[i]*1000)+'kbit');});
+    });
+    if(!ok){toastr.warning('Auto Rate: fill in minimum ≤ normal ≤ maximum for both directions');return null;}
+    return out;
 }
 
 /* ── Equal bandwidth sharing switch (local UI state; persisted via Save & Apply) ── */

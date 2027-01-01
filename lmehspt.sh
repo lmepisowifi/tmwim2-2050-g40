@@ -180,6 +180,14 @@ QOS_QDISC_EFFECTIVE=""
 # rate whenever everyone else is idle. See _qos_equal_share_kbit() /
 # qos_rebalance_equal_share().
 EQUAL_SHARING_ENABLED="0"
+# Auto Rate (see defaults.env); empty speeds follow the Global Cap.
+AUTORATE_ENABLED="0"
+AUTORATE_DL_MIN=""
+AUTORATE_DL_RATE=""
+AUTORATE_DL_MAX=""
+AUTORATE_UL_MIN=""
+AUTORATE_UL_RATE=""
+AUTORATE_UL_MAX=""
 IP_MAP_FILE="/tmp/hotspot_ip_map.txt"
 
 HOTSPOT_ENABLED="1"
@@ -2050,6 +2058,8 @@ _qos_equal_share_kbit() {
     fi
     [ "$n" -lt 1 ] && n=1
     global_kbit=$(_rate_to_kbit "$(_norm_rate "$GLOBAL_RATE")")
+    # Auto Rate: guarantees hold even when the total is cut, so they divide the lowest total it can go to
+    if qos_autorate_on; then _ar_limits; global_kbit=$AR_DMIN; [ "$AR_UMIN" -lt "$global_kbit" ] && global_kbit=$AR_UMIN; fi
     share=$(( global_kbit / n ))
     # Floor so tc never gets handed an invalid 0kbit rate when a lot of
     # clients are online at once.
@@ -2063,7 +2073,8 @@ _qos_equal_share_kbit() {
 # floor stays equal, not just whatever it was when its class was created.
 # No-op unless Equal Bandwidth Sharing is enabled.
 qos_rebalance_equal_share() {
-    case "${EQUAL_SHARING_ENABLED:-0}" in 1|yes|true) ;; *) return ;; esac
+    case "${EQUAL_SHARING_ENABLED:-0}" in 1|yes|true) ;; *) qos_autorate_on || return ;; esac
+    if qos_autorate_on; then local AR_GLOBAL="${AR_GLOBAL:-$GLOBAL_RATE}"; local GLOBAL_RATE="$(_ar_ceil_kbit)kbit"; fi
     [ -f "$SESSION_FILE" ] || [ -s "$DATA_ACTIVE_FILE" ] || return
     local NOW mac _rest cid share batch="" use_batch=0 _dul _ddl _drem
     share="$(_qos_equal_share_kbit)kbit"
@@ -2182,6 +2193,7 @@ add_user_qos() {
     cid=$(ip_to_cid "$ip")
     [ -z "$cid" ] && return
 
+    if qos_autorate_on; then local AR_GLOBAL="${AR_GLOBAL:-$GLOBAL_RATE}"; local GLOBAL_RATE="$(_ar_ceil_kbit)kbit"; fi
     # Normalise rate strings (handles bare m/k/g and mbps/kbps suffixes)
     GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE")
     PER_USER_RATE=$(_norm_rate "$PER_USER_RATE")
@@ -2194,6 +2206,7 @@ add_user_qos() {
         1|yes|true) _rate="$(_qos_equal_share_kbit)kbit" ;;
         *)          _rate="$PER_USER_RATE" ;;
     esac
+    qos_autorate_on && _rate="$(_qos_equal_share_kbit)kbit"
 
     # Split this user's own guaranteed rate/ceil between two real HTB child
     # classes instead of an unbounded strict-priority prio qdisc: Band 1
@@ -2682,6 +2695,137 @@ _qos_add_unauth_leaf() {
 # 64100 at 50mbit is also what tc itself picks when no burst is given. HZ=100 is
 # assumed on purpose: a faster kernel only gets more credit than it needs.
 # Never below the earlier fixed 15k; an unparsable rate keeps 15k.
+# ── Auto Rate ─────────────────────────────────────────────────────────────
+# The idea of cake-autorate on the two HTB totals: 1:1 (upload) and 2:1 (download). A ping answering late while the hotspot is using the line
+# means a queue at the provider: the total drops below what gets through. A busy line with normal pings raises it; an idle one drifts back to normal.
+AUTORATE_STATE="/tmp/hotspot_autorate"          # "download_kbit upload_kbit ping_ms delay_ms"
+AUTORATE_PID="/tmp/hotspot_autorate.pid"
+AUTORATE_SYS="${AUTORATE_SYS:-/sys/class/net}"
+
+qos_autorate_on() { case "${AUTORATE_ENABLED:-0}" in 1|yes|true) return 0 ;; esac; return 1; }
+
+_ar_kbit() {                            # $1 = a rate setting, $2 = kbit when it is empty or nothing
+    local k=""
+    [ -n "$1" ] && k=$(_rate_to_kbit "$(_norm_rate "$1")")
+    case "$k" in ''|0|*[!0-9]*) k=$2 ;; esac
+    echo "$k"
+}
+
+# AR_{D,U}{MIN,BASE,MAX} in kbit. AR_GLOBAL: the Global Cap where GLOBAL_RATE is shadowed by the ceiling (qos_autorate_shadow).
+_ar_limits() {
+    local g d p
+    g=$(_ar_kbit "${AR_GLOBAL:-$GLOBAL_RATE}" 20000)
+    for d in D U; do
+        if [ "$d" = D ]; then p=$(_ar_kbit "$AUTORATE_DL_RATE" "$g"); AR_DMAX=$(_ar_kbit "$AUTORATE_DL_MAX" "$p"); AR_DMIN=$(_ar_kbit "$AUTORATE_DL_MIN" $((p / 4)))
+        else p=$(_ar_kbit "$AUTORATE_UL_RATE" "$g"); AR_UMAX=$(_ar_kbit "$AUTORATE_UL_MAX" "$p"); AR_UMIN=$(_ar_kbit "$AUTORATE_UL_MIN" $((p / 4))); fi
+        eval "[ \$AR_${d}MIN -gt \$AR_${d}MAX ] && AR_${d}MIN=\$AR_${d}MAX"
+        eval "[ $p -lt \$AR_${d}MIN ] && p=\$AR_${d}MIN; [ $p -gt \$AR_${d}MAX ] && p=\$AR_${d}MAX; AR_${d}BASE=\$p"
+    done
+}
+
+# AR_D / AR_U: the totals in force now, inside the limits. Needs _ar_limits.
+_ar_now() {
+    local d="" u="" _r
+    { read -r d u _r < "$AUTORATE_STATE"; } 2>/dev/null
+    case "$d" in ''|*[!0-9]*) d=$AR_DBASE ;; esac
+    case "$u" in ''|*[!0-9]*) u=$AR_UBASE ;; esac
+    [ "$d" -lt "$AR_DMIN" ] && d=$AR_DMIN; [ "$d" -gt "$AR_DMAX" ] && d=$AR_DMAX
+    [ "$u" -lt "$AR_UMIN" ] && u=$AR_UMIN; [ "$u" -gt "$AR_UMAX" ] && u=$AR_UMAX
+    AR_D=$d; AR_U=$u
+}
+
+# $1 = total now, $2 = kbit getting through, $3 $4 $5 = minimum, normal, maximum, $6 = 1: the ping is late. Prints the new total.
+_ar_next() {
+    local r=$1 a=$2 new=$1
+    if [ "$6" = 1 ]; then
+        if [ $((a * 2)) -gt "$r" ]; then        # this direction is in use: go below what gets through
+            new=$((a * 90 / 100)); [ "$new" -gt $((r * 95 / 100)) ] && new=$((r * 95 / 100))
+        fi
+    elif [ $((a * 4)) -gt $((r * 3)) ]; then new=$((r * 104 / 100))
+    elif [ $((a * 2)) -lt "$r" ]; then
+        if [ "$r" -gt "$4" ]; then new=$((r - (r - $4 + 19) / 20)); else new=$((r + ($4 - r + 19) / 20)); fi
+    fi
+    [ "$new" -lt "$3" ] && new=$3; [ "$new" -gt "$5" ] && new=$5
+    echo "$new"
+}
+
+_ar_apply() {                           # the two totals into the running classes
+    tc class change dev $QOS_WAN_INT parent 1: classid 1:1 htb rate ${AR_D2U}kbit burst $(_qos_root_burst "${AR_D2U}kbit") 2>/dev/null
+    tc class change dev $HOTSPOT_BR parent 2: classid 2:1 htb rate ${AR_D2D}kbit burst 15k 2>/dev/null
+}
+
+# One round: one ping, the bytes since the last round, new totals. Its memory is in AR_* variables of the calling shell.
+qos_autorate_tick() {
+    local host n=0 rtt base late=0 now tx rx rates adl aul d u h
+    _ar_limits
+    if [ "$AR_DMIN $AR_DBASE $AR_DMAX $AR_UMIN $AR_UBASE $AR_UMAX" != "${AR_SEEN:-}" ]; then   # new settings: from normal again
+        AR_SEEN="$AR_DMIN $AR_DBASE $AR_DMAX $AR_UMIN $AR_UBASE $AR_UMAX"
+        rm -f "$AUTORATE_STATE"; AR_T=""; AR_HOLD=0; AR_ROUND=0; AR_HIST=""; AR_APPLIED=""
+    fi
+    _ar_now; d=$AR_D; u=$AR_U
+    # one of the ping hosts in turn; each has its own normal time (in hundredths of ms): down at once, up very slowly
+    AR_ROUND=$((AR_ROUND + 1))
+    set -- ${AUTORATE_PING_HOSTS:-1.1.1.1 8.8.8.8 9.9.9.9}
+    n=$((AR_ROUND % $# + 1)); eval "host=\${$n}"
+    rtt=$(ping -c 1 -W 1 "$host" 2>/dev/null | $BB awk -F'time=' 'NF > 1 { printf "%.0f", ($2 + 0) * 100; exit }')
+    if [ -n "$rtt" ]; then
+        eval "base=\${AR_RTT$n:-0}"
+        if [ "$base" = 0 ] || [ "$rtt" -lt "$base" ]; then base=$rtt; else base=$((base + (rtt - base) / 200)); fi
+        eval "AR_RTT$n=$base"
+        [ $((rtt - base)) -gt $(( ${AUTORATE_DELAY_MS:-30} * 100 )) ] && late=1
+        set -- $AR_HIST; AR_HIST="$late ${1:-0} ${2:-0} ${3:-0}"        # late = two of the last four pings
+        AR_PING=$((rtt / 100)); AR_LATE=$(((rtt - base) / 100))
+    fi
+    set -- $AR_HIST; late=0; [ $((${1:-0} + ${2:-0} + ${3:-0} + ${4:-0})) -ge 2 ] && late=1
+    # what got through since the last round, on the hotspot bridge: sent to the customers = download
+    read -r now h < /proc/uptime
+    read -r tx < "$AUTORATE_SYS/$HOTSPOT_BR/statistics/tx_bytes" || return 0
+    read -r rx < "$AUTORATE_SYS/$HOTSPOT_BR/statistics/rx_bytes" || return 0
+    if [ -n "$AR_T" ]; then
+        rates=$($BB awk -v t="$now" -v t0="$AR_T" -v a="$tx" -v a0="$AR_TX" -v b="$rx" -v b0="$AR_RX" 'BEGIN { s = t - t0; if (s <= 0) s = 1
+            x = (a - a0) * 8 / 1000 / s; y = (b - b0) * 8 / 1000 / s; if (x < 0) x = 0; if (y < 0) y = 0; printf "%.0f %.0f", x, y }')
+        adl=${rates% *}; aul=${rates#* }
+        if [ "$AR_HOLD" -gt 0 ]; then AR_HOLD=$((AR_HOLD - 1))         # after a cut the queue needs a moment to empty
+        else
+            d=$(_ar_next "$d" "$adl" "$AR_DMIN" "$AR_DBASE" "$AR_DMAX" "$late")
+            u=$(_ar_next "$u" "$aul" "$AR_UMIN" "$AR_UBASE" "$AR_UMAX" "$late")
+            [ "$late" = 1 ] && { [ "$d" -lt "$AR_D" ] || [ "$u" -lt "$AR_U" ]; } && AR_HOLD=3
+        fi
+    fi
+    AR_T=$now; AR_TX=$tx; AR_RX=$rx
+    echo "$d $u ${AR_PING:-0} ${AR_LATE:-0}" > "$AUTORATE_STATE.tmp" && $BB mv "$AUTORATE_STATE.tmp" "$AUTORATE_STATE"
+    AR_D2D=$d; AR_D2U=$u
+    # again every 30 rounds: a QoS rebuild can have run in between
+    if [ "$d $u" != "$AR_APPLIED" ] || [ $((AR_ROUND % 30)) = 0 ]; then AR_APPLIED="$d $u"; _ar_apply; fi
+}
+
+# A background loop like the data meter: ends by itself with the watchdog that started it, or when the setting is off.
+qos_autorate_loop() {
+    local _w="" _w0="" AR_SEEN=""
+    { read -r _w0 < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+    while :; do
+        _w=""; { read -r _w < /tmp/hotspot_watchdog.pid; } 2>/dev/null
+        [ -n "$_w" ] && [ "$_w" = "$_w0" ] && kill -0 "$_w" 2>/dev/null || return 0
+        [ -f /tmp/coin_config.env ] && . /tmp/coin_config.env
+        qos_autorate_on || return 0
+        _data_qos_refresh
+        qos_autorate_tick
+        $BB sleep 1
+    done
+}
+
+qos_autorate_ensure() {                 # once per watchdog tick
+    local p=""
+    qos_autorate_on || { [ -f "$AUTORATE_STATE" ] && rm -f "$AUTORATE_STATE"; return 0; }
+    { read -r p < "$AUTORATE_PID"; } 2>/dev/null
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null && return 0
+    ( qos_autorate_loop ) &
+    echo $! > "$AUTORATE_PID"
+}
+
+# With Auto Rate on, the callers (they declare "local GLOBAL_RATE") build the classes with the highest total as ceiling: 1:1 and 2:1 limit them.
+_ar_ceil_kbit() { _ar_limits; if [ "$AR_DMAX" -gt "$AR_UMAX" ]; then echo "$AR_DMAX"; else echo "$AR_UMAX"; fi; }
+
 _qos_root_burst() {
     local _k _b
     _k=$(_rate_to_kbit "$1" 2>/dev/null)
@@ -2712,6 +2856,11 @@ setup_qos() {
     # Normalise rate strings (handles bare m/k/g and mbps/kbps suffixes)
     GLOBAL_RATE=$(_norm_rate "$GLOBAL_RATE")
     UNAUTH_RATE=$(_norm_rate "$UNAUTH_RATE")
+    local _up="$GLOBAL_RATE" _down="$GLOBAL_RATE"
+    if qos_autorate_on; then
+        _ar_limits; _ar_now; _up="${AR_U}kbit"; _down="${AR_D}kbit"
+        local AR_GLOBAL="${AR_GLOBAL:-$GLOBAL_RATE}"; local GLOBAL_RATE="$(_ar_ceil_kbit)kbit"
+    fi
 
     # Pick the per-user leaf qdisc (cake / fq_codel / sfq) for this rebuild. Done
     # before the trees are torn down: it may insmod the module and probes on lo,
@@ -2748,13 +2897,22 @@ setup_qos() {
     # into the modem's hardware queues (ping spikes). On a HZ=100 kernel 15k is
     # below one timer tick of credit and cost a third of the upload rate; it now
     # follows the rate, see _qos_root_burst().
-    tc class add dev $QOS_WAN_INT parent 1:  classid 1:1  htb rate $GLOBAL_RATE  burst $(_qos_root_burst "$GLOBAL_RATE")
+    tc class add dev $QOS_WAN_INT parent 1:  classid 1:1  htb rate $_up  burst $(_qos_root_burst "$_up")
     
     # Default unauth class with precise quantum
     if [ "$QOS_WAN_SHARED" != "1" ]; then
         tc class add dev $QOS_WAN_INT parent 1:1 classid 1:99 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
         # cake (when active) or SFQ with a low packet limit (12) - see _qos_add_unauth_leaf()
         _qos_add_unauth_leaf $QOS_WAN_INT 1:99 990: src
+    fi
+
+    # Auto Rate's own pings must not wait behind unpaid phones in 1:99, or the line looks congested. On a shared WAN they pass in 1:98.
+    if qos_autorate_on && [ "$QOS_WAN_SHARED" != "1" ]; then
+        tc class add dev $QOS_WAN_INT parent 1:1 classid 1:96 htb rate 64kbit ceil 256kbit burst 4k quantum 1500 prio 0
+        tc qdisc add dev $QOS_WAN_INT parent 1:96 handle 960: pfifo limit 20
+        for _h in ${AUTORATE_PING_HOSTS:-1.1.1.1 8.8.8.8 9.9.9.9}; do
+            tc filter add dev $QOS_WAN_INT parent 1:0 protocol ip prio 1 u32 match ip protocol 1 0xff match ip dst $_h/32 flowid 1:96 2>/dev/null
+        done
     fi
 
     # D-20: on the shared vendor WAN, br1 traffic without a per-user mark (whitelisted
@@ -2776,7 +2934,7 @@ setup_qos() {
     # ------------------------------------------------------------
     tc qdisc add dev $HOTSPOT_BR root handle 2: htb default 99 r2q 1
     # OPTIMIZATION: Lowered root burst from 32k to 15k to prevent Wi-Fi MAC layer bufferbloat
-    tc class add dev $HOTSPOT_BR parent 2:  classid 2:1  htb rate $GLOBAL_RATE  burst 15k
+    tc class add dev $HOTSPOT_BR parent 2:  classid 2:1  htb rate $_down  burst 15k
     
     # Default unauth class with precise quantum
     tc class add dev $HOTSPOT_BR parent 2:1 classid 2:99 htb rate $UNAUTH_RATE  ceil $GLOBAL_RATE burst 4k quantum 1500
@@ -3459,6 +3617,13 @@ write_coin_config() {
         # re-source of this file, so leaving it out would reset the admin's
         # choice to the inline default on every write_coin_config() call.
         printf 'QOS_QDISC="%s"\n'           "${QOS_QDISC:-auto}"
+        printf 'AUTORATE_ENABLED="%s"\n' "$AUTORATE_ENABLED"
+        printf 'AUTORATE_DL_MIN="%s"\n' "$AUTORATE_DL_MIN"
+        printf 'AUTORATE_DL_RATE="%s"\n' "$AUTORATE_DL_RATE"
+        printf 'AUTORATE_DL_MAX="%s"\n' "$AUTORATE_DL_MAX"
+        printf 'AUTORATE_UL_MIN="%s"\n' "$AUTORATE_UL_MIN"
+        printf 'AUTORATE_UL_RATE="%s"\n' "$AUTORATE_UL_RATE"
+        printf 'AUTORATE_UL_MAX="%s"\n' "$AUTORATE_UL_MAX"
         printf 'INACTIVITY_TIMEOUT="%s"\n'  "$INACTIVITY_TIMEOUT"
         printf 'AUTO_PAUSE_ENABLED="%s"\n'  "${AUTO_PAUSE_ENABLED:-1}"
         # Without this line, every write_coin_config() call (hotspot
@@ -4251,6 +4416,7 @@ fi
         # Data-based rates (spec 3.4 watchdog duties): keep the metering loop alive and honest. Before the expiry sweep, whose auto-switch
         # hook needs a running meter. Builtins only; nothing happens when data is not in use (A-12).
         data_watchdog_duties
+        qos_autorate_ensure
 
         # Has a session run out? Read first, without the lock and without a program; the file is rewritten only when there is something to change
         # (or a row lacks a field, which the rewrite puts right).
